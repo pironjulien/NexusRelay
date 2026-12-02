@@ -28,9 +28,29 @@ public static partial class AppAutomation
     private static readonly string ModeButton = "[...document.querySelectorAll('button[aria-haspopup=menu]')].find(e=>e.getClientRects().length&&(s=>/mode/i.test(s)||" + CodexLabels.JsMatch("switchMode") + ")(e.getAttribute('aria-label')||'')&&['ChatGPT','Codex'].includes((e.innerText||'').trim()))";
     /// <summary>The project named by the composer's project selector, "" when it names none.</summary>
     private static string ProjectName(string? selector) => CodexLabels.Name("changeProject", selector)?.Trim() ?? "";
+    /// <summary>Any non-empty composer draft on a new chat (other than Relay's exact leftover wake text) belongs to the user.</summary>
+    public static bool ShouldDeferExistingDraft(string? previousConversationId, string? composerText)
+        => previousConversationId is null && !string.IsNullOrWhiteSpace(composerText) && !IsRelayDraft(composerText);
+    /// <summary>Returns the unique visible button matching <paramref name="labels"/>, scoped to <paramref name="projectId"/> when given.</summary>
+    public static string UniqueProjectButtonScript(string? projectId, IEnumerable<string> labels)
+    {
+        string serialized = System.Text.Json.JsonSerializer.Serialize(labels.ToArray(), RelayJsonContext.Default.StringArray);
+        if (string.IsNullOrEmpty(projectId))
+            return $"(()=>{{const b=[...document.querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length&&{serialized}.includes((e.getAttribute('aria-label')||'').trim()));return b.length===1?b[0]:null}})()";
+        string container = "[...document.querySelectorAll('[data-sidebar-project-container-id]')].filter(e=>e.getClientRects().length&&!e.parentElement?.closest('[data-sidebar-project-container-id]')&&e.getAttribute('data-sidebar-project-container-id')===" + AppTransport.Quote("project:" + projectId) + ")";
+        return $"(()=>{{const roots={container};if(roots.length!==1)return null;const buttons=[...roots[0].querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length&&{serialized}.includes((e.getAttribute('aria-label')||'').trim()));return buttons.length===1?buttons[0]:null}})()";
+    }
     private static string? Selected(CdpPage page) => (page.Eval(Rows) as JsonArray)?.OfType<JsonObject>().FirstOrDefault(r => AppTransport.Truth(r["active"]))?["id"]?.ToString();
     // Codex 26.10 shows a chat both under its project and in Chats: several rows are fine if they are the same chat.
-    private static bool Open(CdpPage page, string id) => page.Press($"(()=>{{const rows={Rows};const own=rows.filter(r=>r.id==={AppTransport.Quote(id)});if(!own.length||new Set(own.map(r=>r.row)).size!==1)return null;return [...document.querySelectorAll('[data-app-action-sidebar-thread-id]')].find(r=>r.getClientRects().length&&r.getAttribute('data-app-action-sidebar-thread-id')===own[0].row)}})()");
+    private static string ChatRow(string id) => $"(()=>{{const rows={Rows};const own=rows.filter(r=>r.id==={AppTransport.Quote(id)});if(!own.length||new Set(own.map(r=>r.row)).size!==1)return null;return [...document.querySelectorAll('[data-app-action-sidebar-thread-id]')].find(r=>r.getClientRects().length&&r.getAttribute('data-app-action-sidebar-thread-id')===own[0].row)}})()";
+    private static bool Open(CdpPage page, string id) => page.Press(ChatRow(id));
+    public static bool EnsureTopicRowVisible(Func<bool> visible, Func<bool> showSidebar, ref bool sidebarReopened, double timeoutSeconds = 4)
+    {
+        if (visible()) return true;
+        if (!showSidebar()) return false;
+        sidebarReopened = true;
+        return AppTransport.Wait(visible, timeoutSeconds);
+    }
     private static string? Mode(CdpPage page) => page.Eval($"(()=>{{const e={ModeButton};return e?e.innerText.trim():null}})()")?.ToString();
     private static bool SetMode(CdpPage page, string desired)
     {
@@ -41,10 +61,12 @@ public static partial class AppAutomation
     }
     private static bool RestoreProject(CdpPage page, string project)
     {
-        if (page.Eval(CurrentProject)?.ToString() == project) return true;
+        if (page.Eval(CurrentProject)?.ToString() == project)
+            return ProjectName(project) is not { Length: > 0 } currentName || AppTransport.Truth(page.Eval($"!!({UniqueProjectButtonScript(null, CodexLabels.For("newChatIn", currentName))})"));
         if (ProjectName(project) is { Length: > 0 } name)
         {
-            page.Click(CodexLabels.For("newChatIn", name));
+            // Only click when a single visible project button matches the label, avoiding duplicate-name misclicks.
+            if (!page.Press(UniqueProjectButtonScript(null, CodexLabels.For("newChatIn", name)))) return false;
         }
         else
         {
@@ -80,7 +102,7 @@ public static partial class AppAutomation
     public static JsonObject WakeCodex(RelayBox box, List<RelayMessage> messages, Action? beforeSubmit = null)
     {
         if (!AppTransport.Locks["codex"].Wait(0)) return AppTransport.Result("deferred", "Codex interface already in use by Relay");
-        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false;
+        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false, restoreNeeded = false;
         CdpPage? page = null;
         string? previous = null, beforeMode = null;
         string project = "", text = WakeText(messages.Select(m => m.Id));
@@ -96,6 +118,9 @@ public static partial class AppAutomation
             if (ready["status"]?.ToString() != "ready") return result = ready;
             page = new CdpPage(AppTransport.PageUrl("codex") ?? throw new RelayError("Codex main page missing"));
             previous = Selected(page); view = page.Eval(View); beforeMode = Mode(page); project = page.Eval(CurrentProject)?.ToString() ?? "";
+            if (ShouldDeferExistingDraft(previous, page.Eval(ComposerText)?.ToString()))
+                return Outcome("deferred", "An existing user draft is open; nothing overwritten");
+            restoreNeeded = true;
             if (!SetMode(page, "Codex")) return Outcome("failed", "Codex mode not selected");
             var space = CodexSpace.Configured();
             bool explicitSpace = space["explicit"]?.GetValue<bool>() ?? false;
@@ -110,33 +135,38 @@ public static partial class AppAutomation
                 if (!CodexSpace.Owns(known, box)) CodexSpace.RegisterHistory(box);
                 if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(space["path"]!.ToString())) return Outcome("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent");
                 if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return Outcome("deferred", "Topic chat is still working");
-                if (!Open(page, known.Id) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
+                string row = ChatRow(known.Id);
+                bool rowVisible = EnsureTopicRowVisible(() => AppTransport.Truth(page.Eval($"!!({row})")),
+                    () => !Present() && page.Click(CodexLabels.All("showSidebar")), ref sidebarReopened);
+                // A collapsed sidebar hid the original active row when we captured the view.
+                if (sidebarReopened && beforeMode == Mode(page)) previous ??= Selected(page);
+                if (!rowVisible) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
+                if (Present() || !page.Press(row) || !AppTransport.Wait(() => Selected(page) == known.Id))
+                    return Outcome("deferred", "Topic chat could not be selected; no duplicate created");
             }
             else
             {
                 string label = space["label"]!.ToString();
-                string labels = System.Text.Json.JsonSerializer.Serialize(CodexSpace.Labels(space).SelectMany(name => CodexLabels.For("newChatIn", name)).ToArray(), RelayJsonContext.Default.StringArray);
-                string relayButton = $"[...document.querySelectorAll('button,[role=button]')].find(e=>e.getClientRects().length&&{labels}.includes((e.getAttribute('aria-label')||'').trim()))";
+                string[] candidateLabels = CodexSpace.Labels(space).SelectMany(name => CodexLabels.For("newChatIn", name)).ToArray();
+                string relayButton = UniqueProjectButtonScript(null, candidateLabels);
                 if (explicitSpace)
                 {
                     if (ProjectEvidence(page)?["count"]?.GetValue<int>() == 0)
-                    { // Codex 26.10 lists projects only on Home: leave Plugins/Space/Scheduled first, the project identity is then checked as before.
-                        page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)");
+                    { // Codex 26.10 lists projects only on Home and only while the sidebar is expanded.
+                        if (!page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)"))
+                        {
+                            sidebarReopened |= page.Click(CodexLabels.All("showSidebar"));
+                            AppTransport.Wait(() => page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)") || ProjectEvidence(page)?["count"]?.GetValue<int>() > 0, 3);
+                        }
                         AppTransport.Wait(() => ProjectEvidence(page)?["count"]?.GetValue<int>() > 0, 4);
                     }
                     if (!ProjectMatches(ProjectEvidence(page), space)) return Outcome("failed", "Configured project ID/path do not match the visible app project; nothing typed");
-                    string container = "[...document.querySelectorAll('[data-sidebar-project-container-id]')].filter(e=>e.getClientRects().length&&!e.parentElement?.closest('[data-sidebar-project-container-id]')&&e.getAttribute('data-sidebar-project-container-id')===" + AppTransport.Quote("project:" + space["project_id"]) + ")";
-                    relayButton = $"(()=>{{const roots={container};if(roots.length!==1)return null;const buttons=[...roots[0].querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length&&{labels}.includes((e.getAttribute('aria-label')||'').trim()));return buttons.length===1?buttons[0]:null}})()";
-                    string oldProject = ProjectName(project);
-                    // Only a draft with text is the user's to keep; the empty draft a freshly started Codex opens is replaced
-                    // by the verified project button below (its identity is then proven before anything is typed).
-                    if (previous is null && oldProject == label && !string.IsNullOrWhiteSpace(page.Eval(ComposerText)?.ToString()))
-                        return Outcome("deferred", "An existing draft has the same label; its project identity cannot be proven, so it is preserved");
+                    relayButton = UniqueProjectButtonScript(space["project_id"]?.ToString(), candidateLabels);
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 4))
                 {
                     page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)");
-                    sidebarReopened = page.Click(CodexLabels.All("showSidebar"));
+                    sidebarReopened |= page.Click(CodexLabels.All("showSidebar"));
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 2) || Present() || !(page.Press(relayButton) || page.Activate(relayButton)))
                     return Outcome("failed", $"Configured Codex project {CodexSpace.Configured()["label"]} missing: {AppSessions.RelayDirectory}");
@@ -194,16 +224,24 @@ public static partial class AppAutomation
                 try
                 {
                     if (inserted && result["status"]?.ToString() != "started") page.Eval($"(()=>{{const e={Composer};if(e&&(e.value??e.innerText).trim()==={AppTransport.Quote(text.Trim())}){{e.focus();document.execCommand('selectAll');document.execCommand('delete');return true}}return false}})()");
-                    if (!Present())
+                    if (restoreNeeded && !Present())
                     {
-                        result["project_restored"] = RestoreProject(page, project);
-                        if (previous is not null) result["view_restored"] = Open(page, previous) && AppTransport.Wait(() => Selected(page) == previous, 3);
-                        else if (view is JsonArray labels)
-                            foreach (string label in labels.Select(n => n?.ToString() ?? "").Reverse()) if (page.Click(label)) break;
+                        if (previous is not null)
+                        {
+                            bool reopened = Open(page, previous) && AppTransport.Wait(() => Selected(page) == previous, 3);
+                            result["view_restored"] = reopened;
+                            result["project_restored"] = reopened || RestoreProject(page, project);
+                        }
+                        else
+                        {
+                            result["project_restored"] = RestoreProject(page, project);
+                            if (view is JsonArray labels)
+                                foreach (string label in labels.Select(n => n?.ToString() ?? "").Reverse()) if (page.Click(label)) break;
+                        }
                         if (beforeMode is not null) result["mode_restored"] = SetMode(page, beforeMode);
                         if (sidebarReopened) result["sidebar_restored"] = page.Click(CodexLabels.All("hideSidebar"));
                     }
-                    else result["restore_skipped"] = "Julien returned to Codex";
+                    else if (restoreNeeded) result["restore_skipped"] = "Julien returned to Codex";
                 }
                 catch (Exception e) { result["restore_error"] = e.Message; } // Boundary: restoring the user's view is best effort and reported, never thrown from finally.
                 page.Dispose();

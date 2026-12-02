@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Reopen a collapsed Codex sidebar when resuming an existing topic, wait for its verified conversation row, and restore the sidebar after the wake. If the row stays unavailable, defer without starting another chat.
+- `WakeCodex`: expand a collapsed sidebar before checking `ProjectEvidence` in explicit execution space mode, instead of failing before the sidebar toggle is ever reached.
+- `WakeCodex`: defer whenever an unsent user draft is open on a new chat (in any project, before switching modes or chats) and skip view restoration when deferred before modifying the UI.
+- `RestoreProject`: require a unique visible project button before clicking or reporting `project_restored: true` (avoiding duplicate-name misclicks), and reopen an existing conversation directly before falling back to `RestoreProject`.
+- `CodexLabels.json`: add the Simplified Chinese `newChatIn` variant `在 {name} 中开启新聊天` observed alongside `在 {name} 中开始新聊天` in Codex 26.1120.6357.0.
+
 ## [1.18.11] - 2026-12-01
 
 ### Fixed
