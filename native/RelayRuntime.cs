@@ -28,6 +28,9 @@ public sealed class RelayRuntime : IDisposable
     private readonly ConcurrentDictionary<string, Task> workers = new();
     private readonly ConcurrentDictionary<string, double> beats = new();
     private readonly ConcurrentDictionary<string, string> errors = new();
+    private readonly ConcurrentDictionary<string, double> errorSince = new();
+    private readonly Lock healthGate = new();
+    private string healthCause = "";
     private readonly ConcurrentDictionary<string, double> pending = new();
     private readonly Func<string, List<RelayMessage>, Action, JsonObject> waker;
     private readonly Action? tidyOverride;
@@ -148,11 +151,11 @@ public sealed class RelayRuntime : IDisposable
                     }
                     else Step(name);
                 }
-                errors.TryRemove(name, out _);
+                errors.TryRemove(name, out _); errorSince.TryRemove(name, out _);
             }
             catch (Exception e) // Boundary: a worker failure is reported in health and kept in the failure history; the worker loop goes on.
             {
-                errors[name] = $"{e.GetType().Name}: {e.Message}"; Console.Error.WriteLine($"{name}: {e.Message}");
+                errors[name] = $"{e.GetType().Name}: {e.Message}"; errorSince.TryAdd(name, Reservations.Now()); Console.Error.WriteLine($"{name}: {e.Message}");
                 if (e.Data[RecordedKey] is not true)   // a wake that threw is already in the history
                     try { RememberFailure(box, new JsonObject { ["kind"] = "worker", ["worker"] = name, ["reason"] = errors[name] }); }
                     catch (Exception history) when (history is IOException or UnauthorizedAccessException) { /* Health still reports it. */ }
@@ -383,18 +386,40 @@ public sealed class RelayRuntime : IDisposable
     }
     public JsonObject Health()
     {
-        var ages = new JsonObject(); var missing = new JsonArray(); var stuck = new JsonArray();
+        var ages = new JsonObject(); var missing = new JsonArray(); var stuck = new JsonArray(); var since = new JsonObject();
         foreach (string name in Workers)
         {
             if (!workers.TryGetValue(name, out var task) || task.IsCompleted || !beats.TryGetValue(name, out double at)) { missing.Add((JsonNode?)name); continue; }
-            double age = Reservations.Now() - at; ages[name] = Math.Round(age, 1); if (age > 420) stuck.Add((JsonNode?)name);
+            double age = Reservations.Now() - at; ages[name] = Math.Round(age, 1);
+            if (age > 420) { stuck.Add((JsonNode?)name); since[name] = Iso(at); }
         }
-        return new() { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))) };
+        foreach (var (name, at) in errorSince) if (errors.ContainsKey(name)) since[name] ??= Iso(at);
+        return new() { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
     }
+    private static string Iso(double at) => DateTimeOffset.FromUnixTimeMilliseconds((long)(at * 1000)).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
     public JsonObject HealthResponse()
     {
         var health = Health(); bool ok = (health["missing"] as JsonArray)?.Count == 0 && (health["stuck"] as JsonArray)?.Count == 0 && (health["errors"] as JsonObject)?.Count == 0;
-        return new() { ["status"] = ok ? "ok" : "degraded", ["service"] = "nexus-relay", ["runtime"] = "native", ["version"] = RelayPaths.Version, ["pid"] = Environment.ProcessId, ["host"] = RelayPaths.RelayHost(), ["workers"] = health, ["activities"] = RelayActivity.Snapshot() };
+        var response = new JsonObject { ["status"] = ok ? "ok" : "degraded", ["service"] = "nexus-relay", ["runtime"] = "native", ["version"] = RelayPaths.Version, ["pid"] = Environment.ProcessId, ["host"] = RelayPaths.RelayHost(), ["workers"] = health, ["activities"] = RelayActivity.Snapshot() };
+        NoteHealth(ok, health, response["activities"]!);
+        return response;
+    }
+    /// <summary>
+    /// The relay's log (its stderr, which the supervisor dates in nexus-relay.log) gets the health body whenever /health
+    /// turns 503 or its cause changes, and one line when it is back to 200. 30/11 18:13 to 01/12 03:33: the workstation
+    /// supervisor restarted a relay answering 503 and neither side had kept which worker was missing, stuck or failing.
+    /// Logged on cause change only: the supervisor probes every 30 s.
+    /// </summary>
+    private void NoteHealth(bool ok, JsonObject health, JsonNode activities)
+    {
+        string cause = ok ? "" : new JsonObject { ["missing"] = health["missing"]!.DeepClone(), ["stuck"] = health["stuck"]!.DeepClone(), ["errors"] = health["errors"]!.DeepClone() }.ToJsonString();
+        lock (healthGate)
+        {
+            if (cause == healthCause) return;
+            bool wasDegraded = healthCause.Length > 0; healthCause = cause;
+            if (ok) { if (wasDegraded) Console.Error.WriteLine("health: ok again (HTTP 200)"); return; }
+        }
+        Console.Error.WriteLine($"health: degraded (HTTP 503) {new JsonObject { ["workers"] = health.DeepClone(), ["activities"] = activities.DeepClone() }.ToJsonString()}");
     }
     public void Dispose() { if (Interlocked.Exchange(ref disposed, 1) != 0) return; stop.Cancel(); try { Task.WaitAll(workers.Values.ToArray(), 15_000); } catch (AggregateException) { /* Workers end on cancellation; disposal goes on. */ } lock (receiptsGate) { receipts?.Dispose(); receipts = null; } stop.Dispose(); }
 }

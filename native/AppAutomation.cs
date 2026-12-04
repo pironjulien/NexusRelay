@@ -243,7 +243,10 @@ public static partial class AppAutomation
         if (AppTransport.UserPresent("codex") || AppTransport.EmergencyStop() || !AppTransport.Locks["codex"].Wait(0)) return AppTransport.Result("deferred", "Codex in use");
         try
         {
-            var chats = AppSessions.CodexChats().Where(c => !c.Archived && CodexSpace.Owns(c, box)).ToList();
+            List<AppChat> all;
+            try { all = AppSessions.CodexChats(out var gaps); if (gaps.Count > 0) return SchemaRefused(box, "Codex app database schema differs, tidy-up stopped: missing " + string.Join("; ", gaps)); }
+            catch (RelayError e) { return SchemaRefused(box, e.Message + "; tidy-up stopped"); }
+            var chats = all.Where(c => !c.Archived && CodexSpace.Owns(c, box)).ToList();
             if (chats.Count == 0) return AppTransport.Result("nothing");
             // Codex closed (or started without its port) while relay chats wait for archiving is an ordinary state, not
             // a failure: the tidy-up waits for the port like Antigravity's (24/11: 38 stack traces, one every 14 s).
@@ -275,6 +278,16 @@ public static partial class AppAutomation
         }
         catch (Exception e) { Console.Error.WriteLine(e); return AppTransport.Result("failed", e.Message); } // Boundary: automation failures become a "failed" result.
         finally { AppTransport.Locks["codex"].Release(); }
+    }
+    /// <summary>
+    /// A Codex database the tidy-up cannot fully read: nothing is archived (archiving changes Codex's database through its
+    /// interface), and the precise cause is written once to the relay's log, again only when it changes (the tidy-up runs
+    /// every 10 s).
+    /// </summary>
+    static JsonObject SchemaRefused(RelayBox box, string reason)
+    {
+        if (box.State("codex-tidy")?["reason"]?.ToString() != reason) Console.Error.WriteLine($"codex tidy-up: {reason}");
+        return AppTransport.Result("failed", reason);
     }
     public static bool AntigravityTidyReady(RelayBox box, string topic, bool retired, AppTurn turn, double now)
     {

@@ -16,33 +16,63 @@ public static partial class AppSessions
 {
     public static string CodexHome => Environment.GetEnvironmentVariable("CODEX_HOME") ?? System.IO.Path.Join(RelayPaths.UserHome(), ".codex");
     public static string RelayDirectory => CodexSpace.Configured()["path"]!.ToString();
-    public static List<AppChat> CodexChats()
+    public static List<AppChat> CodexChats() => CodexChats(out _);
+    /// <summary>
+    /// Codex's chats, read only. The schema is checked whole before the query (02/12/2026 16:59: "schema is unreadable"
+    /// with no cause, the query assuming `thread_spawn_edges` and SQLite's JSON functions while only two columns were
+    /// checked). Missing required columns of `threads` (id, rollout_path, cwd, archived): a RelayError naming them. Missing
+    /// parts that tell a subagent or headless chat (the spawn-edge table, `source`, the JSON functions): the chats are still
+    /// read without them and <paramref name="gaps"/> names each one, so a writer (the tidy-up) can refuse to act on a
+    /// schema it does not know. Without the started-chat columns (an older schema) every chat counts as started.
+    /// </summary>
+    public static List<AppChat> CodexChats(out List<string> gaps)
     {
+        gaps = [];
         string db = System.IO.Path.Join(CodexHome, "state_5.sqlite");
         if (!File.Exists(db)) return [];
         // Windows ships SQLite. Always read-only, including WAL-backed app databases.
         nint handle = 0, statement = 0;
         try
         {
-            if (SqliteOpen(db, out handle, 1, 0) != 0) throw new RelayError("Codex app database cannot be opened read-only");
+            if (SqliteOpen(db, out handle, 1, 0) != 0) throw new RelayError($"Codex app database cannot be opened read-only: {Failure(handle)}");
             _ = SqliteBusy(handle, 2000);
+            List<string> Names(string sql)
+            {
+                if (SqlitePrepare(handle, sql, -1, out statement, 0) != 0) throw new RelayError($"Codex app database schema cannot be read: {Failure(handle)}");
+                var names = new List<string>(); int step;
+                while ((step = SqliteStep(statement)) == 100) names.Add(Text(statement, 0));
+                _ = SqliteFinalize(statement); statement = 0;
+                if (step != 101) throw new RelayError($"Codex app database schema cannot be read: {Failure(handle)}");
+                return names;
+            }
+            var columns = new HashSet<string>(Names("SELECT name FROM pragma_table_info('threads')"), StringComparer.Ordinal);
+            if (columns.Count == 0) throw new RelayError("Codex app database schema changed: table threads is missing");
+            string[] required = ["id", "rollout_path", "cwd", "archived"];
+            if (required.Where(c => !columns.Contains(c)).ToList() is { Count: > 0 } absent)
+                throw new RelayError($"Codex app database schema changed: threads lacks {string.Join(", ", absent)}");
+            bool edges = Names("SELECT name FROM pragma_table_info('thread_spawn_edges')").Contains("child_thread_id");
+            if (!edges) gaps.Add("table thread_spawn_edges(child_thread_id)");
+            bool source = columns.Contains("source");
+            if (!source) gaps.Add("column threads.source");
+            bool json = SqlitePrepare(handle, "SELECT json_valid('{}'),json_type('{}','$.a')", -1, out statement, 0) == 0;
+            if (statement != 0) { _ = SqliteFinalize(statement); statement = 0; }
+            if (source && !json) gaps.Add("SQLite JSON functions");
             // A chat has started once it holds a first user message or used tokens. has_user_event is not that signal: the
             // Codex app leaves it at 0 even for chats that ran turns (2026-12-01). Columns missing from an older schema
             // count every chat as started.
-            var columns = new HashSet<string>(StringComparer.Ordinal);
-            if (SqlitePrepare(handle, "SELECT name FROM pragma_table_info('threads')", -1, out statement, 0) == 0)
-            {
-                while (SqliteStep(statement) == 100) columns.Add(Text(statement, 0));
-                _ = SqliteFinalize(statement); statement = 0;
-            }
-            string started = columns.Contains("first_user_message") && columns.Contains("tokens_used") ? "(t.first_user_message<>'' OR t.tokens_used>0)" : "1";
-            string sql = "SELECT t.id,t.rollout_path,t.cwd,t.archived,EXISTS(SELECT 1 FROM thread_spawn_edges e WHERE e.child_thread_id=t.id) OR CASE WHEN json_valid(t.source) THEN json_type(t.source,'$.subagent') IS NOT NULL ELSE 0 END,t.source='exec'," + started + " FROM threads t";
-            if (SqlitePrepare(handle, sql, -1, out statement, 0) != 0) throw new RelayError("Codex app database schema is unreadable");
+            // Not a gap: an older schema without them is known and handled.
+            bool startedKnown = columns.Contains("first_user_message") && columns.Contains("tokens_used");
+            string started = startedKnown ? "(t.first_user_message<>'' OR t.tokens_used>0)" : "1";
+            string spawned = edges ? "EXISTS(SELECT 1 FROM thread_spawn_edges e WHERE e.child_thread_id=t.id)" : "0";
+            string subagent = source && json ? "CASE WHEN json_valid(t.source) THEN json_type(t.source,'$.subagent') IS NOT NULL ELSE 0 END" : "0";
+            string headless = source ? "t.source='exec'" : "0";
+            string sql = $"SELECT t.id,t.rollout_path,t.cwd,t.archived,{spawned} OR {subagent},{headless},{started} FROM threads t";
+            if (SqlitePrepare(handle, sql, -1, out statement, 0) != 0) throw new RelayError($"Codex app database query refused: {Failure(handle)}");
             var result = new List<AppChat>();
             int code;
             while ((code = SqliteStep(statement)) == 100)
                 result.Add(new(Text(statement, 0), Text(statement, 1), Text(statement, 2), SqliteInt(statement, 3) != 0, SqliteInt(statement, 4) != 0, SqliteInt(statement, 5) != 0, SqliteInt(statement, 6) != 0));
-            if (code != 101) throw new RelayError("Codex app database read did not finish");
+            if (code != 101) throw new RelayError($"Codex app database read did not finish: {Failure(handle)}");
             return result;
         }
         finally
@@ -52,6 +82,8 @@ public static partial class AppSessions
         }
     }
     private static string Text(nint statement, int i) => Marshal.PtrToStringUTF8(SqliteText(statement, i)) ?? "";
+    /// <summary>SQLite's own code and message for the last failure on a connection (busy, locked, no such table…).</summary>
+    private static string Failure(nint handle) => handle == 0 ? "no connection" : $"SQLite {SqliteErrorCode(handle)} {Marshal.PtrToStringUTF8(SqliteErrorMessage(handle)) ?? ""}".TrimEnd();
     public static bool IsRelay(AppChat chat) => !chat.Child && SameDirectory(chat.Cwd, RelayDirectory);
     private static bool SameDirectory(string left, string right)
     {
@@ -287,4 +319,6 @@ public static partial class AppSessions
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_finalize"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int SqliteFinalize(nint statement);
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_close"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int SqliteClose(nint db);
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_busy_timeout"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int SqliteBusy(nint db, int timeout);
+    [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_extended_errcode"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int SqliteErrorCode(nint db);
+    [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_errmsg"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial nint SqliteErrorMessage(nint db);
 }

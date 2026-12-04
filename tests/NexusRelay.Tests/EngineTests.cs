@@ -495,6 +495,63 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public void A_Codex_schema_without_spawn_edges_is_read_and_the_tidy_up_stops_with_its_precise_cause()
+    {
+        // 02/12/2026 16:59: "Codex app database schema is unreadable", no cause; the query assumed thread_spawn_edges and
+        // threads.source while only two columns were checked.
+        var box = iso.Box();
+        string workspace = Path.Join(iso.Root, "Documents"); Directory.CreateDirectory(workspace);
+        string db = Path.Join(iso.CodexHome, "state_5.sqlite");
+        Sqlite.Run(db, "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER);" +
+            $"INSERT INTO threads VALUES('relay-chat','x',{Sqlite.Q(workspace)},0);");
+        box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["relay-chat"] = new JsonObject { ["verified"] = true, ["topic"] = "tidy", ["workspace"] = workspace } } });
+        Assert.Single(AppSessions.CodexChats(), c => c.Id == "relay-chat" && !c.Child && !c.Headless && c.Started);
+        var previous = Console.Error; var error = new StringWriter();
+        Console.SetError(error);
+        try
+        {
+            var first = AppAutomation.TidyCodex(box);
+            Assert.Equal("failed", first["status"]?.ToString());
+            Assert.Contains("thread_spawn_edges", first["reason"]?.ToString(), StringComparison.Ordinal);
+            Assert.Contains("threads.source", first["reason"]?.ToString(), StringComparison.Ordinal);
+            box.SetState("codex-tidy", first);
+            Assert.Equal(first["reason"]?.ToString(), AppAutomation.TidyCodex(box)["reason"]?.ToString());
+        }
+        finally { Console.SetError(previous); }
+        var lines = error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Single(lines);
+        Assert.Contains("codex tidy-up: ", lines[0], StringComparison.Ordinal);
+        // A required column missing: the error names it, nothing is read.
+        Sqlite.Run(db, "DROP TABLE threads; CREATE TABLE threads(id TEXT,rollout_path TEXT,archived INTEGER);");
+        var refused = Assert.Throws<RelayError>(() => AppSessions.CodexChats());
+        Assert.Contains("threads lacks cwd", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_503_health_writes_its_body_to_the_relay_log_once_per_cause()
+    {
+        // 30/11 18:13 to 01/12 03:33: the relay answered 503, was restarted as frozen, and neither the relay nor the
+        // supervisor had kept which worker was missing, stuck or failing.
+        var box = iso.Box();
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated test adapter"), () => throw new InvalidOperationException("tidy-up broke"));
+        var previous = Console.Error; var error = new StringWriter();
+        Console.SetError(error);
+        try
+        {
+            runtime.Start();
+            Assert.True(AppTransport.Wait(() => runtime.HealthResponse()["status"]?.ToString() == "degraded" && runtime.Health()["errors"]?["rangement"] is not null, 20));
+            runtime.HealthResponse(); runtime.HealthResponse();
+        }
+        finally { Console.SetError(previous); }
+        var health = error.ToString().Split('\n').Where(l => l.StartsWith("health: degraded (HTTP 503) ", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(health);
+        var body = JsonNode.Parse(health[^1]["health: degraded (HTTP 503) ".Length..])!;
+        Assert.Contains("tidy-up broke", body["workers"]?["errors"]?["rangement"]?.ToString(), StringComparison.Ordinal);
+        Assert.NotNull(AppSessions.Epoch(body["workers"]?["since"]?["rangement"]?.ToString()));
+        Assert.True(health.Count <= 2, error.ToString()); // At most the start (workers still missing) and the failing worker.
+    }
+
+    [Fact]
     public void A_new_Codex_chat_is_remembered_once_Codex_writes_its_row()
     {
         // 2026-12-01: the wake's new chat was looked up before Codex wrote its row, never remembered, and the topic's next

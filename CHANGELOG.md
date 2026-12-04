@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.12] - 2026-12-04
+
+### Fixed
+- The Codex chat reader checks the whole schema of Codex's database before its query: the `threads` columns it needs,
+  the `thread_spawn_edges` table, `threads.source`, SQLite's JSON functions and the started-chat columns. A missing
+  optional part no longer fails the read; a missing required column is named. Every SQLite failure carries SQLite's own
+  code and message. On 02/12 the automatic tidy-up of Codex chats failed with "Codex app database schema is unreadable"
+  and no cause.
+- The tidy-up of Codex chats archives nothing when Codex's database schema differs from the expected one, and writes
+  the precise cause once to the relay's log (again only when it changes).
+- When `/health` turns 503, or its cause changes, the relay writes the health body to its log (`nexus-relay.log` under
+  the workstation's supervisor): which worker is missing, stuck or failing, its error and since when (`since`), and the
+  running activities; one line when it is back to 200. On 30/11 and 01/12 the relay was restarted as frozen after 503
+  answers whose cause nobody had kept.
+
 ## [1.18.11] - 2026-12-01
 
 ### Fixed
@@ -1095,7 +1110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.11...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...HEAD
+[1.18.12]: https://github.com/pironjulien/NexusRelay/compare/v1.18.11...v1.18.12
 [1.18.11]: https://github.com/pironjulien/NexusRelay/compare/v1.18.10...v1.18.11
 [1.18.10]: https://github.com/pironjulien/NexusRelay/compare/v1.18.9...v1.18.10
 [1.18.9]: https://github.com/pironjulien/NexusRelay/compare/v1.18.8...v1.18.9
