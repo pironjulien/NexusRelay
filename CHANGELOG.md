@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.13] - 2026-12-10
+
+### Security
+- Built with .NET 11.0.1, Microsoft's security update of 2026-12-08: NexusRelay.exe, compiled ahead of time with Native AOT, embeds the fixed runtime.
+  Nothing changes in how you use it; the update arrives like any other version.
+
 ## [1.18.12] - 2026-12-04
 
 ### Fixed
@@ -1110,7 +1116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...HEAD
+[1.18.13]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...v1.18.13
 [1.18.12]: https://github.com/pironjulien/NexusRelay/compare/v1.18.11...v1.18.12
 [1.18.11]: https://github.com/pironjulien/NexusRelay/compare/v1.18.10...v1.18.11
 [1.18.10]: https://github.com/pironjulien/NexusRelay/compare/v1.18.9...v1.18.10
