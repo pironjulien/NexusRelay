@@ -21,7 +21,9 @@ $labels = [ordered]@{
 
 $package = Get-AppxPackage | Where-Object Name -eq 'OpenAI.Codex' | Sort-Object { [version]$_.Version } | Select-Object -Last 1
 if (-not $package) { throw 'The Codex desktop app (OpenAI.Codex) is not installed on this PC.' }
-$archive = Join-Path $package.InstallLocation 'app\resources\app.asar'
+# Codex 26.1209 moved its interface (and its language tables) from app.asar to webview.asar.
+$archive = @('webview.asar', 'app.asar') | ForEach-Object { Join-Path $package.InstallLocation "app\resources\$_" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $archive) { throw "No Codex interface archive in $($package.InstallLocation)." }
 
 $file = [IO.File]::OpenRead($archive)
 try {

@@ -409,6 +409,23 @@ public sealed class EngineTests : IDisposable
         Assert.Contains($"[{AppTransport.Quote("切换项目：")},\"\"]", CodexLabels.JsMatch("changeProject"));
     }
 
+    // NexusRelay#16: with the sidebar collapsed, a topic's chat row was never visible, so every wake of an existing
+    // topic was deferred. The sidebar is opened once, and only a sidebar Relay opened is closed again.
+    [Fact]
+    public void A_hidden_topic_row_opens_the_collapsed_sidebar_once()
+    {
+        bool opened = false; int probes = 0, clicks = 0;
+        Assert.True(AppAutomation.RevealRow(() => ++probes >= 3, () => ++clicks == 1, ref opened));
+        Assert.True(opened); Assert.Equal(1, clicks);
+        opened = false; clicks = 0;
+        Assert.True(AppAutomation.RevealRow(() => true, () => ++clicks == 1, ref opened));
+        Assert.False(opened); Assert.Equal(0, clicks);
+        Assert.False(AppAutomation.RevealRow(() => false, () => ++clicks == 0, ref opened, 0));
+        Assert.False(opened); Assert.Equal(1, clicks);
+        Assert.False(AppAutomation.RevealRow(() => false, () => true, ref opened, 0));
+        Assert.True(opened);
+    }
+
     [Fact]
     public void Tidy_project_matching_ownership_folding_restart_and_app_guards()
     {

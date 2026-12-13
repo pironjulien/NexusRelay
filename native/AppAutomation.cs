@@ -30,7 +30,46 @@ public static partial class AppAutomation
     private static string ProjectName(string? selector) => CodexLabels.Name("changeProject", selector)?.Trim() ?? "";
     private static string? Selected(CdpPage page) => (page.Eval(Rows) as JsonArray)?.OfType<JsonObject>().FirstOrDefault(r => AppTransport.Truth(r["active"]))?["id"]?.ToString();
     // Codex 26.10 shows a chat both under its project and in Chats: several rows are fine if they are the same chat.
-    private static bool Open(CdpPage page, string id) => page.Press($"(()=>{{const rows={Rows};const own=rows.filter(r=>r.id==={AppTransport.Quote(id)});if(!own.length||new Set(own.map(r=>r.row)).size!==1)return null;return [...document.querySelectorAll('[data-app-action-sidebar-thread-id]')].find(r=>r.getClientRects().length&&r.getAttribute('data-app-action-sidebar-thread-id')===own[0].row)}})()");
+    private static string ChatRow(string id) => $"(()=>{{const rows={Rows};const own=rows.filter(r=>r.id==={AppTransport.Quote(id)});if(!own.length||new Set(own.map(r=>r.row)).size!==1)return null;return [...document.querySelectorAll('[data-app-action-sidebar-thread-id]')].find(r=>r.getClientRects().length&&r.getAttribute('data-app-action-sidebar-thread-id')===own[0].row)}})()";
+    private static bool Open(CdpPage page, string id) => page.Press(ChatRow(id));
+    private const string Home = "[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)";
+    /// <summary>
+    /// The "new chat" button of a Codex project, as a JavaScript expression (the element, or null). It is found by what
+    /// Codex's sidebar component knows, not by its text in one language (#14: a Simplified Chinese interface whose label
+    /// the table did not hold): the button whose label is the <c>newThreadLabel</c> of the project row component, for
+    /// the project with that ID, or, without an ID, with one of those names. The translated labels remain the fallback
+    /// if Codex renames these properties. With an ID the button must be the only one of the only container of that
+    /// project; without, the first one is taken, as before.
+    /// </summary>
+    public static string NewChatButton(string? projectId, IEnumerable<string> names)
+    {
+        string[] all = names.ToArray();
+        string id = projectId is null ? "null" : AppTransport.Quote(projectId);
+        string list = System.Text.Json.JsonSerializer.Serialize(all, RelayJsonContext.Default.StringArray);
+        string labels = System.Text.Json.JsonSerializer.Serialize(all.SelectMany(name => CodexLabels.For("newChatIn", name)).ToArray(), RelayJsonContext.Default.StringArray);
+        return "(()=>{const id=" + id + ",names=" + list + ",labels=" + labels + ";" + """
+            const scope=id===null?[document]:[...document.querySelectorAll('[data-sidebar-project-container-id]')].filter(e=>e.getClientRects().length&&!e.parentElement?.closest('[data-sidebar-project-container-id]')&&e.getAttribute('data-sidebar-project-container-id')==='project:'+id);
+            if(scope.length!==1)return null;const label=e=>(e.getAttribute('aria-label')||'').trim();
+            const buttons=[...scope[0].querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length);
+            const own=e=>{const k=Object.keys(e).find(k=>k.startsWith('__reactFiber'));let f=k?e[k]:null;
+            for(let i=0;i<12&&f;i++,f=f.return){const p=f.memoizedProps||{};if(typeof p.onStartNewThread==='function'&&typeof p.newThreadLabel==='string'){const g=p.group||{};
+            return label(e)!==''&&label(e)===p.newThreadLabel.trim()&&(id===null?names.includes(g.label):g.projectId===id)}}return false};
+            let hits=buttons.filter(own);if(!hits.length)hits=buttons.filter(e=>labels.includes(label(e)));
+            return id===null?hits[0]??null:hits.length===1?hits[0]:null})()
+            """;
+    }
+    /// <summary>
+    /// Makes a sidebar row visible, opening a collapsed sidebar once when the row is hidden (#16: a topic's chat was
+    /// never resumed while the user kept the sidebar collapsed). <paramref name="opened"/> says Relay opened it, so that
+    /// it is closed again afterwards.
+    /// </summary>
+    public static bool RevealRow(Func<bool> visible, Func<bool> openSidebar, ref bool opened, double seconds = 4)
+    {
+        if (visible()) return true;
+        if (!openSidebar()) return false;
+        opened = true;
+        return AppTransport.Wait(visible, seconds);
+    }
     private static string? Mode(CdpPage page) => page.Eval($"(()=>{{const e={ModeButton};return e?e.innerText.trim():null}})()")?.ToString();
     private static bool SetMode(CdpPage page, string desired)
     {
@@ -44,7 +83,7 @@ public static partial class AppAutomation
         if (page.Eval(CurrentProject)?.ToString() == project) return true;
         if (ProjectName(project) is { Length: > 0 } name)
         {
-            page.Click(CodexLabels.For("newChatIn", name));
+            page.Press(NewChatButton(null, [name]));
         }
         else
         {
@@ -110,23 +149,30 @@ public static partial class AppAutomation
                 if (!CodexSpace.Owns(known, box)) CodexSpace.RegisterHistory(box);
                 if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(space["path"]!.ToString())) return Outcome("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent");
                 if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return Outcome("deferred", "Topic chat is still working");
-                if (!Open(page, known.Id) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
+                string row = ChatRow(known.Id);
+                bool visible = RevealRow(() => AppTransport.Truth(page.Eval($"!!({row})")), () => !Present() && page.Click(CodexLabels.All("showSidebar")), ref sidebarReopened);
+                // A collapsed sidebar also hid the user's open chat when the view was read: read it again (same mode only).
+                if (sidebarReopened && previous is null && beforeMode == Mode(page)) previous = Selected(page);
+                if (!visible || Present() || !page.Press(row) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
             }
             else
             {
                 string label = space["label"]!.ToString();
-                string labels = System.Text.Json.JsonSerializer.Serialize(CodexSpace.Labels(space).SelectMany(name => CodexLabels.For("newChatIn", name)).ToArray(), RelayJsonContext.Default.StringArray);
-                string relayButton = $"[...document.querySelectorAll('button,[role=button]')].find(e=>e.getClientRects().length&&{labels}.includes((e.getAttribute('aria-label')||'').trim()))";
+                string relayButton = NewChatButton(null, CodexSpace.Labels(space));
                 if (explicitSpace)
                 {
                     if (ProjectEvidence(page)?["count"]?.GetValue<int>() == 0)
                     { // Codex 26.10 lists projects only on Home: leave Plugins/Space/Scheduled first, the project identity is then checked as before.
-                        page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)");
+                      // Home is in the sidebar: a collapsed sidebar is opened first (#16), else the project was never found.
+                        if (!page.Press(Home) && !Present() && page.Click(CodexLabels.All("showSidebar")))
+                        {
+                            sidebarReopened = true;
+                            AppTransport.Wait(() => page.Press(Home) || ProjectEvidence(page)?["count"]?.GetValue<int>() > 0, 3);
+                        }
                         AppTransport.Wait(() => ProjectEvidence(page)?["count"]?.GetValue<int>() > 0, 4);
                     }
                     if (!ProjectMatches(ProjectEvidence(page), space)) return Outcome("failed", "Configured project ID/path do not match the visible app project; nothing typed");
-                    string container = "[...document.querySelectorAll('[data-sidebar-project-container-id]')].filter(e=>e.getClientRects().length&&!e.parentElement?.closest('[data-sidebar-project-container-id]')&&e.getAttribute('data-sidebar-project-container-id')===" + AppTransport.Quote("project:" + space["project_id"]) + ")";
-                    relayButton = $"(()=>{{const roots={container};if(roots.length!==1)return null;const buttons=[...roots[0].querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length&&{labels}.includes((e.getAttribute('aria-label')||'').trim()));return buttons.length===1?buttons[0]:null}})()";
+                    relayButton = NewChatButton(space["project_id"]!.ToString(), CodexSpace.Labels(space));
                     string oldProject = ProjectName(project);
                     // Only a draft with text is the user's to keep; the empty draft a freshly started Codex opens is replaced
                     // by the verified project button below (its identity is then proven before anything is typed).
@@ -135,8 +181,8 @@ public static partial class AppAutomation
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 4))
                 {
-                    page.Press("[...document.querySelectorAll('[data-sidebar-destination=\"builtin:home\"]')].find(e=>e.getClientRects().length)");
-                    sidebarReopened = page.Click(CodexLabels.All("showSidebar"));
+                    page.Press(Home);
+                    sidebarReopened |= page.Click(CodexLabels.All("showSidebar"));
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 2) || Present() || !(page.Press(relayButton) || page.Activate(relayButton)))
                     return Outcome("failed", $"Configured Codex project {CodexSpace.Configured()["label"]} missing: {AppSessions.RelayDirectory}");
@@ -196,9 +242,13 @@ public static partial class AppAutomation
                     if (inserted && result["status"]?.ToString() != "started") page.Eval($"(()=>{{const e={Composer};if(e&&(e.value??e.innerText).trim()==={AppTransport.Quote(text.Trim())}){{e.focus();document.execCommand('selectAll');document.execCommand('delete');return true}}return false}})()");
                     if (!Present())
                     {
-                        result["project_restored"] = RestoreProject(page, project);
-                        if (previous is not null) result["view_restored"] = Open(page, previous) && AppTransport.Wait(() => Selected(page) == previous, 3);
-                        else if (view is JsonArray labels)
+                        // The user's chat is reopened first: it brings its own project back, without passing through a
+                        // new chat of that project (#16). The project is restored on its own only when there is no chat
+                        // to reopen or it could not be reopened.
+                        bool reopened = previous is not null && Open(page, previous) && AppTransport.Wait(() => Selected(page) == previous, 3);
+                        if (previous is not null) result["view_restored"] = reopened;
+                        result["project_restored"] = reopened || RestoreProject(page, project);
+                        if (previous is null && view is JsonArray labels)
                             foreach (string label in labels.Select(n => n?.ToString() ?? "").Reverse()) if (page.Click(label)) break;
                         if (beforeMode is not null) result["mode_restored"] = SetMode(page, beforeMode);
                         if (sidebarReopened) result["sidebar_restored"] = page.Click(CodexLabels.All("hideSidebar"));
@@ -227,8 +277,7 @@ public static partial class AppAutomation
             if (app == "codex")
             {
                 result["mode"] = Mode(page);
-                var names = CodexSpace.Labels(CodexSpace.Configured());
-                result["relay_project_visible"] = items.OfType<JsonObject>().Any(e => names.Any(name => CodexLabels.For("newChatIn", name).Contains((e["label"]?.ToString() ?? "").Trim(), StringComparer.OrdinalIgnoreCase)));
+                result["relay_project_visible"] = AppTransport.Truth(page.Eval($"!!({NewChatButton(null, CodexSpace.Labels(CodexSpace.Configured()))})"));
                 result["composer_visible"] = page.Eval($"!!({Composer})");
                 result["execution_space"] = CodexSpace.Configured();
                 result["project_evidence"] = ProjectEvidence(page);

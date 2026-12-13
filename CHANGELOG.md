@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.14] - 2026-12-13
+
+### Fixed
+- Codex is woken for a new topic whatever the language of its interface (#14): the project's "new chat" button is
+  found by the project row Codex itself renders (its project ID and the button's own label), no longer by its text
+  in a table of translations. A language, or a variant of one, missing from the table no longer leaves the wake
+  waiting. The translated labels remain the fallback.
+- A topic's existing Codex chat is resumed while the sidebar is collapsed: the sidebar is opened, the chat selected,
+  then the sidebar closed again. Until now every wake of such a topic was deferred.
+- With an explicit Codex project, a collapsed sidebar no longer hides the project: it is opened before Home is
+  reached and the project checked.
+- After a wake, the chat you had open is reopened first; your project is reselected through a new chat only when there
+  was no chat to reopen.
+- `scripts/codex-labels.ps1` reads Codex 26.1209, which moved its interface to `webview.asar`.
+
 ## [1.18.13] - 2026-12-10
 
 ### Security
@@ -1116,7 +1131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...HEAD
+[1.18.14]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...v1.18.14
 [1.18.13]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...v1.18.13
 [1.18.12]: https://github.com/pironjulien/NexusRelay/compare/v1.18.11...v1.18.12
 [1.18.11]: https://github.com/pironjulien/NexusRelay/compare/v1.18.10...v1.18.11

@@ -210,9 +210,25 @@ public sealed class ContractTests : IDisposable
         return null;
     }
 
-    private JsonObject Browser(string scenario = "normal")
+    private JsonObject Browser(string scenario = "normal") => Headless("cards.html", "!!document.getElementById('draft') && Array.isArray(window.__events)", cdp =>
     {
-        string chrome = Chrome() ?? throw new InvalidOperationException("Chrome is required for the card survey tests");
+        cdp.Eval("window.__scenario=" + AppTransport.Quote(scenario));
+        // Antigravity 2.28 keeps empty zero-size typeahead listboxes in the page: they are no open layer.
+        cdp.Eval("(()=>{const l=document.createElement('div');l.setAttribute('role','listbox');l.setAttribute('aria-label','Typeahead menu');l.style.cssText='display:block;position:absolute';document.body.append(l)})()");
+        if (scenario == "draft") cdp.Eval("document.getElementById('draft').value='Synthetic unsent draft'");
+        if (scenario == "running") cdp.Eval("(()=>{const b=document.createElement('button');b.setAttribute('aria-label','Stop execution');document.body.append(b)})()");
+        var page = new ActualPage(cdp, scenario);
+        string[] labels = ["Accueil", "Paramètres", "Historique", "Fichier", "Lecture", "Notifications", "Aucun chat", "Choisir modèle", "Sécurité"];
+        JsonObject? card = null; string? refusal = null;
+        try { card = NativeCards.RunSurvey("antigravity", "fixture-version", new JsonObject(), labels, page, () => scenario is "user-return" or "halt" && (cdp.Eval("window.__events.length")?.GetValue<int>() ?? 0) > 0, ms => Thread.Sleep(Math.Min(ms, 30)), () => scenario == "halt" && (cdp.Eval("window.__events.length")?.GetValue<int>() ?? 0) > 0); }
+        catch (RelayError error) { refusal = error.Message; }
+        return new() { ["card"] = card, ["events"] = cdp.Eval("window.__events")?.DeepClone(), ["view"] = cdp.Eval("({hash:location.hash,menu:document.getElementById('menu').hidden})")?.DeepClone(), ["refusal"] = refusal };
+    });
+
+    /// <summary>Opens a fixture in a fresh, headless, local-only Chrome, waits until <paramref name="ready"/> holds, runs the body.</summary>
+    private JsonObject Headless(string fixture, string ready, Func<CdpPage, JsonObject> body)
+    {
+        string chrome = Chrome() ?? throw new InvalidOperationException("Chrome is required for the page tests");
         string profile = Path.Join(iso.Root, "browser", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(profile);
         var start = new ProcessStartInfo(chrome) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
@@ -221,7 +237,7 @@ public sealed class ContractTests : IDisposable
         // Port 0: Chrome binds a port of its own and writes it to DevToolsActivePort in its profile. A port picked free
         // beforehand could be taken before Chrome bound it, leaving a browser without debugger (27/11, CI: no answer for
         // 45 s while Chrome kept running).
-        foreach (string arg in new[] { "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, new Uri(Paths.Fixture("cards.html")).AbsoluteUri })
+        foreach (string arg in new[] { "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, new Uri(Paths.Fixture(fixture)).AbsoluteUri })
             start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
         int port = 0;
@@ -249,22 +265,12 @@ public sealed class ContractTests : IDisposable
             // The target can appear in /json/list before its first navigation commits. Its initial empty document
             // already reports readyState=complete, so wait for the actual fixture and its handlers, not that state alone.
             until = DateTime.UtcNow.AddSeconds(45);
-            while (!AppTransport.Truth(cdp.Eval("document.readyState === 'complete' && !!document.getElementById('draft') && Array.isArray(window.__events)")))
+            while (!AppTransport.Truth(cdp.Eval($"document.readyState === 'complete' && ({ready})")))
             {
-                Assert.True(DateTime.UtcNow < until, "Chrome did not load the card survey fixture within 20 seconds");
+                Assert.True(DateTime.UtcNow < until, $"Chrome did not load the fixture {fixture} within 45 seconds");
                 Thread.Sleep(20);
             }
-            cdp.Eval("window.__scenario=" + AppTransport.Quote(scenario));
-            // Antigravity 2.28 keeps empty zero-size typeahead listboxes in the page: they are no open layer.
-            cdp.Eval("(()=>{const l=document.createElement('div');l.setAttribute('role','listbox');l.setAttribute('aria-label','Typeahead menu');l.style.cssText='display:block;position:absolute';document.body.append(l)})()");
-            if (scenario == "draft") cdp.Eval("document.getElementById('draft').value='Synthetic unsent draft'");
-            if (scenario == "running") cdp.Eval("(()=>{const b=document.createElement('button');b.setAttribute('aria-label','Stop execution');document.body.append(b)})()");
-            var page = new ActualPage(cdp, scenario);
-            string[] labels = ["Accueil", "Paramètres", "Historique", "Fichier", "Lecture", "Notifications", "Aucun chat", "Choisir modèle", "Sécurité"];
-            JsonObject? card = null; string? refusal = null;
-            try { card = NativeCards.RunSurvey("antigravity", "fixture-version", new JsonObject(), labels, page, () => scenario is "user-return" or "halt" && (cdp.Eval("window.__events.length")?.GetValue<int>() ?? 0) > 0, ms => Thread.Sleep(Math.Min(ms, 30)), () => scenario == "halt" && (cdp.Eval("window.__events.length")?.GetValue<int>() ?? 0) > 0); }
-            catch (RelayError error) { refusal = error.Message; }
-            return new() { ["card"] = card, ["events"] = cdp.Eval("window.__events")?.DeepClone(), ["view"] = cdp.Eval("({hash:location.hash,menu:document.getElementById('menu').hidden})")?.DeepClone(), ["refusal"] = refusal };
+            return body(cdp);
         }
         finally { CloseChrome(process, port); }
     }
@@ -310,6 +316,39 @@ public sealed class ContractTests : IDisposable
     }
 
     private static List<string> Events(JsonObject result) => (result["events"] as JsonArray ?? []).Select(e => e!.ToString()).ToList();
+
+    // NexusRelay#14: the project's "new chat" button was found by its label only, so an interface language (or a variant
+    // of it, #16) missing from the table left a new topic's wake waiting forever. It is now found by the project row's
+    // own component, whatever its text; the labels remain the fallback.
+    [Fact]
+    public void Codex_new_chat_button_is_found_whatever_the_interface_language()
+    {
+        var found = Headless("codex-sidebar.html", "window.__ready === true", cdp =>
+        {
+            string Id(string expression) => cdp.Eval($"(()=>{{const e={expression};return e?e.id:'none'}})()")!.ToString();
+            return new()
+            {
+                ["relay"] = Id(AppAutomation.NewChatButton("p-relay", ["Nexus Relay"])),
+                ["relay_by_name"] = Id(AppAutomation.NewChatButton(null, ["Nexus Relay"])),
+                ["other"] = Id(AppAutomation.NewChatButton("p-other", ["Nexus Relay"])),
+                ["legacy"] = Id(AppAutomation.NewChatButton("p-legacy", ["Legacy"])),
+                ["legacy_by_name"] = Id(AppAutomation.NewChatButton(null, ["Legacy"])),
+                ["duplicate"] = Id(AppAutomation.NewChatButton("p-dup", ["Dup"])),
+                ["hidden"] = Id(AppAutomation.NewChatButton("p-hidden", ["Hidden"])),
+                ["absent"] = Id(AppAutomation.NewChatButton("p-none", ["Nexus Relay"])),
+                ["unknown_name"] = Id(AppAutomation.NewChatButton(null, ["Elsewhere"])),
+            };
+        });
+        Assert.Equal("relay-new", found["relay"]?.ToString());          // by project ID, never the project menu beside it
+        Assert.Equal("relay-new", found["relay_by_name"]?.ToString());  // by project name when no ID is configured
+        Assert.Equal("other-new", found["other"]?.ToString());          // the ID decides, not the configured name
+        Assert.Equal("legacy-new", found["legacy"]?.ToString());        // without the component, the translated label
+        Assert.Equal("legacy-new", found["legacy_by_name"]?.ToString());
+        Assert.Equal("none", found["duplicate"]?.ToString());           // two containers for one ID: nothing is clicked
+        Assert.Equal("none", found["hidden"]?.ToString());
+        Assert.Equal("none", found["absent"]?.ToString());
+        Assert.Equal("none", found["unknown_name"]?.ToString());
+    }
 
     [Fact]
     public void Survey_walks_real_menus_pages_subpages_and_restores_the_view_without_clicking_actions()
