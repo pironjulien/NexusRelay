@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.22] - 2026-12-13
+
+### Fixed
+- A worker failure is recorded with its start before its message, so /health never shows an error without the time
+  it began (a health read between the two, on another thread, made a CI run of 1.18.21 red; 1.18.21 was not promoted).
+
 ## [1.18.21] - 2026-12-13
 
 ### Fixed
@@ -1219,7 +1225,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...HEAD
+[1.18.22]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...v1.18.22
 [1.18.21]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...v1.18.21
 [1.18.20]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...v1.18.20
 [1.18.19]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...v1.18.19

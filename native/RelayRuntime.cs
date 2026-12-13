@@ -188,7 +188,9 @@ public sealed class RelayRuntime : IDisposable
             }
             catch (Exception e) // Boundary: a worker failure is reported in health and kept in the failure history; the worker loop goes on.
             {
-                errors[name] = $"{e.GetType().Name}: {e.Message}"; errorSince.TryAdd(name, Reservations.Now()); Console.Error.WriteLine($"{name}: {e.Message}");
+                // Since first: a health read between the two (other thread) never shows an error without its start
+                // (CI 13/12/2026, A_503_health_writes_its_body_to_the_relay_log_once_per_cause).
+                errorSince.TryAdd(name, Reservations.Now()); errors[name] = $"{e.GetType().Name}: {e.Message}"; Console.Error.WriteLine($"{name}: {e.Message}");
                 if (e.Data[RecordedKey] is not true)   // a wake that threw is already in the history
                     try { RememberFailure(box, new JsonObject { ["kind"] = "worker", ["worker"] = name, ["reason"] = errors[name] }); }
                     catch (Exception history) when (history is IOException or UnauthorizedAccessException) { /* Health still reports it. */ }
