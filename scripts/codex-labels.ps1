@@ -18,6 +18,15 @@ $labels = [ordered]@{
     archive       = 'Archiver', 'Archive'
     switchMode    = 'Changer de mode, mode actuel : {mode}', 'Switch mode, current mode: {mode}'
 }
+# Key = Codex's message id, English default: labels found by their id in the key list Codex ships beside its tables
+# (locales\keys.<key set>.json), for labels Codex does not translate in every language (a language without it shows
+# the English default, which is always kept; an id missing from the key list, translated nowhere, keeps it alone).
+$labelIds = [ordered]@{
+    # Codex 26.1209: the project menu of the composer replaces the clear-project button.
+    clearProject = 'composer.localCwdDropdown.clearProject', "Don't work in a project"
+    # Codex 26.1209: the sidebar toggle reads "Pin sidebar" while a collapsed sidebar is shown as a preview.
+    pinSidebar   = 'app.sidebar.pinPreview', 'Pin sidebar'
+}
 
 $package = Get-AppxPackage | Where-Object Name -eq 'OpenAI.Codex' | Sort-Object { [version]$_.Version } | Select-Object -Last 1
 if (-not $package) { throw 'The Codex desktop app (OpenAI.Codex) is not installed on this PC.' }
@@ -43,6 +52,12 @@ try {
         $text = [IO.StreamReader]::new([IO.Compression.GZipStream]::new($packed, [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd()
         $tables[$entry.Groups[1].Value] = ConvertFrom-Json $text -NoEnumerate
     }
+    # The message ids of that key set, in the tables' order.
+    $keyList = [regex]::Match($index, '"keys\.' + $keySet + '\.json\.codex-gzip":\{"size":(\d+),"offset":"(\d+)"')
+    if (-not $keyList.Success) { throw "No key list for the key set $keySet in $archive." }
+    $file.Position = $start + [long]$keyList.Groups[2].Value
+    $packed = [IO.MemoryStream]::new($reader.ReadBytes([int]$keyList.Groups[1].Value))
+    $ids = ConvertFrom-Json ([IO.StreamReader]::new([IO.Compression.GZipStream]::new($packed, [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd()) -NoEnumerate
 }
 finally { $file.Dispose() }
 
@@ -67,6 +82,15 @@ foreach ($key in $labels.Keys) {
     }
     else { $result[$key] = @($texts) }
 }
+if ($ids.Count -ne $french.Count) { throw 'The key list and the language tables no longer have the same length.' }
+foreach ($key in $labelIds.Keys) {
+    $id, $english = $labelIds[$key]
+    $texts = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+    $null = $texts.Add($english)
+    $i = [Array]::IndexOf([object[]]$ids, $id)
+    if ($i -ge 0) { foreach ($table in $tables.Values) { if ($table[$i] -is [string] -and $table[$i].Trim().Length -gt 0) { $null = $texts.Add($table[$i].Trim()) } } }
+    $result[$key] = @($texts)
+}
 $json = ($result | ConvertTo-Json -Depth 4) -replace "`r`n", "`n"
 [IO.File]::WriteAllText([IO.Path]::GetFullPath($Output), $json + "`n", [Text.UTF8Encoding]::new($false))
-"{0}: {1} languages, {2}" -f [IO.Path]::GetFullPath($Output), $result.languages, (($labels.Keys | ForEach-Object { "$_=$($result[$_].Count)" }) -join ' ')
+"{0}: {1} languages, {2}" -f [IO.Path]::GetFullPath($Output), $result.languages, ((@($labels.Keys) + @($labelIds.Keys) | ForEach-Object { "$_=$($result[$_].Count)" }) -join ' ')

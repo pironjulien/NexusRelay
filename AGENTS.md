@@ -39,7 +39,15 @@ These rules apply to Claude, Codex and Antigravity alike.
   a `tool_use` then one with text) and a Stop hook given by `--settings`: that is how the transcript was read at the
   moment the hook starts (28/11/2026).
 - The Claude desktop app stops a session's process after its first turn unless Remote Control is on for it
-  (`set_remote_control`); `clear_session` also stops the process, and with it the inbox. Pin the relay session so a
+  (`set_remote_control`); `clear_session` also stops the process, and with it the inbox. Claude Code 2.1.340 and later
+  turn Remote Control off when the PC signs in to another Claude account (the user shares accounts on one PC): the relay
+  session stays in the app, but its process and inbox end after its next turn. `status()` (`agents.claude.relay_session`)
+  and `selftest` (`claude_session`) say "process ended", or "Remote Control looks off" while it still runs (no
+  `bridgeSessionId` in its registry entry, an undocumented field seen on 2.1.345).
+- Claude Code 2.1.333 and later end a turn after 8 stop-hook continuations in a row without a tool call
+  (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`), asyncRewake wakes included whatever their delay. The relay's Stop hook stops one
+  wake short of it and leaves the answers unread in the inbox (state `rewake-capped`, shown by `status()`); a tool call
+  or the user's next prompt resets the count. Pin the relay session so a
   tidy-up does not archive or delete it.
 - The Claude desktop app refuses a CDP port and offers no external way to create a session; a turn woken by a message
   cannot call `start_session` either. A reply to Claude goes back to the requesting conversation (Stop hook), never to
@@ -48,7 +56,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   the first agent found when `host` was missing reset it three times.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.
 - A bare YAML value containing `: ` in a SKILL.md front matter makes Antigravity reject the skill every 10 s; quote it.
-- After a PC restart, Antigravity's sidecar is dead until Antigravity starts again: check with `selftest`.
+- Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts
+  again with it. `status()` and `selftest` give the reason (`sidecar.reason`, `stopped_at`).
 - Microsoft Defender (30/11/2026, 1.18.1 and 1.18.2 quarantined as `Trojan:Win32/Bearfoos.A!ml`): the verdict is tied
   to the exact file (one byte changed and the same engine runs), it comes minutes after the first runs (1.18.1 ran
   for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded the 23 KB table
@@ -57,8 +66,11 @@ These rules apply to Claude, Codex and Antigravity alike.
   `NexusRelay.exe --version`, then `--install --prepare-only` and `--promote-only` with `USERPROFILE` and
   `LOCALAPPDATA` set to a temporary folder (the engine copies itself and runs its copies; no task, no daemon), and
   run those copies again 8 minutes later. Always without a window, never a file marked "Internet".
-- The edit hooks of Codex and Antigravity must never be able to block editing: both apps take a failed hook command
-  as a refusal. Their lines end with `|| echo … >>%USERPROFILE%\.nexus\nexus-relay\hook-failures.log 2>nul & exit /b 0`
+- The edit hooks of Codex and Antigravity must never be able to block editing. Codex takes a failed hook command as a
+  refusal. Antigravity logs a hook that exits in error and ignores it (fail open; antigravity.google/docs/hooks says
+  nothing of it, checked 13/12/2026): its only refusal is `"decision": "deny"` in the hook's JSON output, which is what
+  the edit guard writes. Its matchers compare the active tool names verbatim (`edit_file`, `write_file`): retired names
+  (`write_to_file`, `replace_file_content`…) match nothing. Both lines still end with `|| echo … >>%USERPROFILE%\.nexus\nexus-relay\hook-failures.log 2>nul & exit /b 0`
   (`Registration.FailOpen`: a dated trace, then exit 0 in every case; no quote or parenthesis in it, cmd.exe would
   strip quotes or fail on a profile path with a parenthesis), Claude's `|| { echo … >>…; true; } 2>/dev/null`
   (`Registration.ClaudeFailOpen`). NexusSystem's `CodexRelayUsesTheNativeEditGuard` and

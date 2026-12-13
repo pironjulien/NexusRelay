@@ -211,6 +211,42 @@ public sealed class ReviewTests : IDisposable
     }
 
     [Fact]
+    public void Wakes_in_a_row_stop_short_of_Claude_Codes_cap_and_leave_the_answers_in_the_inbox()
+    {
+        // Claude Code 2.1.333: after eight stop-hook continuations in a row without a tool call, the next wake is dropped,
+        // while the hook has already marked its answers read.
+        var box = iso.Box();
+        var env = new Dictionary<string, string?> { ["CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"] = "3" };
+        string ask = Tool("send", new() { ["to"] = "codex", ["text"] = "Question", ["topic"] = "reveil-plafond" }, "claude")["id"]!.ToString();
+        Tool("reply", new() { ["id"] = ask, ["text"] = "Réponse tardive" }, "codex");
+        string stop = Transcript(ask);
+        var entry = JsonNode.Parse(stop)!;
+        string session = entry["session_id"]!.ToString(), transcript = entry["transcript_path"]!.ToString();
+        string lease = Path.Join(box.Root, "rewake", session + ".json");
+        RelayBox.WriteState(lease, new JsonObject { ["turn"] = "old", ["delivered"] = new JsonArray(), ["streak"] = 2, ["offset"] = new FileInfo(transcript).Length, ["woken_at"] = Reservations.Now() + 5 });
+
+        Assert.Equal(0, Native.Run(["--await-replies", "claude"], stop, env: env).Code);
+        Assert.False(box.IsRead(box.Replies(ask)[0]));   // left for inbox() and the next prompt's notice
+        var capped = box.State(HostRewake.CappedState)!;
+        Assert.Equal(session, capped["session"]?.ToString());
+        Assert.Equal(box.Replies(ask)[0].Id, capped["answers"]![0]!.ToString());
+        Assert.Null(capped["resolved_at"]);
+
+        // A tool call in the conversation resets the count: the next turn end wakes it.
+        File.AppendAllLines(transcript, [new JsonObject { ["type"] = "assistant", ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_y", ["name"] = "Read" }) } }.ToJsonString()]);
+        var woken = Native.Run(["--await-replies", "claude"], stop, env: env);
+        Assert.Equal(2, woken.Code);
+        Assert.Contains("Réponse tardive", woken.Err);
+        Assert.Equal(1, RelayBox.ReadJson(lease)!["streak"]!.GetValue<int>());
+        Assert.NotNull(box.State(HostRewake.CappedState)!["resolved_at"]);
+        Assert.True(HostRewake.ToolCallSince(transcript, 0));
+        Assert.False(HostRewake.ToolCallSince(transcript, new FileInfo(transcript).Length));
+        // So does the user's prompt: the notice hook leaves its mark.
+        Assert.Equal(0, Native.Run(["--notice"], new JsonObject { ["session_id"] = session, ["hook_event_name"] = "UserPromptSubmit" }.ToJsonString()).Code);
+        Assert.True(File.Exists(HostRewake.PromptMark(box, session)));
+    }
+
+    [Fact]
     public void Host_rewake_under_host_all_wakes_claude_on_answers()
     {
         var box = iso.Box();

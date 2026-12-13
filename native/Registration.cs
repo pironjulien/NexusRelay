@@ -34,8 +34,10 @@ public static partial class Registration
     public const string LegacyMark = "nexus_relay.edit_guard";
     public const int TimeoutS = 15;
     public const string CodexMatcher = "apply_patch";
-    // edit_file and write_file: real names seen in Antigravity's log on 27/10; the other three: its documentation
-    public const string AgyMatcher = "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content";
+    // Antigravity's active file-editing tools (antigravity.google/docs/hooks, 13/12/2026; also seen in its log on 27/10).
+    // Its matchers compare the active name verbatim and never map retired names (write_to_file, replace_file_content,
+    // multi_replace_file_content, view_file) to the new ones: listing those matched nothing.
+    public const string AgyMatcher = "edit_file|write_file";
     public const string AgyName = "nexus-relay-edit-guard";
     public const string Plugin = "provided by the nexus-relay plugin";
     public static readonly (string Event, string Codex, string Phase)[] Events =

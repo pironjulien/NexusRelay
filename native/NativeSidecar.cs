@@ -253,7 +253,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         // A new message wakes the loop at once; the timeout still runs retries, error watch and restart checks.
         using var changed = new AutoResetEvent(false);
         using var watcher = MessagesWatcher(new RelayBox().Root, changed);
-        double tidied = 0;
+        double tidied = 0; string stopped = "stopped by an error";
         try
         {
             while (true)
@@ -266,11 +266,18 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
                     try { var tidy = AppAutomation.TidyAntigravity(sidecar.Box); tidy["at"] = RelayBox.NowIso(); sidecar.Box.SetState("agy-tidy", tidy); }
                     catch (Exception e) { Console.Error.WriteLine($"sidecar tidy: {e.Message}"); } // Boundary: a failed tidy never stops deliveries.
                 }
-                if (RelayPaths.RestartWanted(Path.Join(RelayPaths.RelayHome(), "sidecar-restart.request"), loaded)) return 0;
-                if (appHost?.HasExited == true) return 0;
+                if (RelayPaths.RestartWanted(Path.Join(RelayPaths.RelayHome(), "sidecar-restart.request"), loaded)) { stopped = "restart requested for a new engine"; return 0; }
+                if (appHost?.HasExited == true) { stopped = StoppedWithAntigravity; return 0; }
                 changed.WaitOne(watcher is null ? IdleStep / 5 : IdleStep);
             }
         }
-        finally { cancelled.Cancel(); beat.GetAwaiter().GetResult(); }
+        finally
+        {
+            cancelled.Cancel(); beat.GetAwaiter().GetResult();
+            // Why it stopped, for status() and selftest: a dead heartbeat alone does not say whether Antigravity was closed.
+            try { new RelayBox().SetState("sidecar-stopped", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["reason"] = stopped }); }
+            catch (IOException e) { Console.Error.WriteLine(e.Message); }
+        }
     }
+    public const string StoppedWithAntigravity = "Antigravity closed";
 }

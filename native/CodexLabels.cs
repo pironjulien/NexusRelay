@@ -14,7 +14,7 @@ namespace NexusRelay;
 public static class CodexLabels
 {
     public const string FileName = "CodexLabels.json";
-    private static readonly string[] Keys = ["newChatIn", "newChat", "changeProject", "showSidebar", "hideSidebar", "archiveChat", "archive", "switchMode"];
+    private static readonly string[] Keys = ["newChatIn", "newChat", "changeProject", "showSidebar", "hideSidebar", "archiveChat", "archive", "switchMode", "clearProject", "pinSidebar"];
     private static readonly JsonObject Table = Load(Path.Join(AppContext.BaseDirectory, FileName));
 
     /// <summary>French and English only: what the relay knew until 1.18.0.</summary>

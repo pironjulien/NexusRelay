@@ -1487,15 +1487,9 @@ public sealed partial class McpServer
                 aObj["last_wake"] = box.State($"wake-{agent}")?.DeepClone();
             agents[agent] = aObj;
         }
-        var claudeSession = ClaudeInbox.Find();
-        agents["claude"]!["relay_session"] = claudeSession is null
-            ? new JsonObject
-            {
-                ["open"] = false, ["folder"] = ClaudeInbox.ProjectDirectory(),
-                // The Claude app stops an idle session's process after its turn; Remote Control keeps it, and its inbox, alive.
-                ["hint"] = "Open the pinned \"Nexus Relay\" Code session in this folder (Auto mode) and turn Remote Control on for it, so the Claude app keeps its process, and its inbox, running between turns.",
-            }
-            : new JsonObject { ["open"] = true, ["folder"] = ClaudeInbox.ProjectDirectory(), ["session"] = claudeSession.HostSessionId };
+        agents["claude"]!["relay_session"] = ClaudeInbox.Diagnose();
+        if (box.State(HostRewake.CappedState) is JsonObject capped && capped["resolved_at"] is null)
+            agents["claude"]!["rewake_capped"] = capped;
         agents["codex"]!["port"] = AppTransport.PageUrl("codex") is null ? "closed" : "open";
         agents["codex"]!["credits"] = AppSessions.CodexUsage();
         agents["codex"]!["routeur"] = CodexRouter.Inspect();
@@ -1571,6 +1565,7 @@ public sealed partial class McpServer
             ["landmarks"] = new JsonObject { ["codex"] = AppAutomation.Inspect("codex"), ["antigravity"] = new JsonObject { ["status"] = "not used", ["reason"] = "Reached through its sidecar's official agentapi and Conversation API, no debugging port" } },
             ["bell"] = Runtime?.Health(),
             ["sidecar"] = RelayRuntime.SidecarHealth(box),
+            ["claude_session"] = ClaudeInbox.Diagnose(),
             ["cartes"] = NativeCards.Overview(),
         };
         if (args["to"]?.GetValue<string>() is not string target) return result;

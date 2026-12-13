@@ -253,6 +253,9 @@ public sealed class RegistrationTests : IDisposable
         var entry = data[Registration.AgyName]!;
         Assert.Equal(Exe + " --edit-guard antigravity" + Registration.FailOpen("antigravity"), entry["PreToolUse"]![0]!["hooks"]![0]!["command"]?.ToString());
         Assert.Contains("--finish-tool", entry["PostToolUse"]![0]!["hooks"]![0]!["command"]!.ToString());
+        // Antigravity's active edit tools only: its matchers never map retired names (write_to_file, replace_file_content…).
+        foreach (string phase in new[] { "PreToolUse", "PostToolUse" })
+            Assert.Equal(["edit_file", "write_file"], entry[phase]![0]!["matcher"]!.ToString().Split('|').Order(StringComparer.Ordinal));
         Assert.Contains("--finish-session", entry["Stop"]![0]!["command"]!.ToString());
         Assert.Equal("already declared", Registration.AntigravityHooks(home, Exe, Backups));
         Write(path, new JsonObject { [Registration.AgyName] = new JsonObject { ["enabled"] = false, ["PreToolUse"] = new JsonArray() } });

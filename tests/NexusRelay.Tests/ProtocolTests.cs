@@ -151,7 +151,9 @@ public sealed class ProtocolTests : IDisposable
         Directory.CreateDirectory(Path.Join(claudeHome, ".nexus", "nexus-relay"));
         var hooks = JsonNode.Parse(File.ReadAllText(Path.Join(Paths.Repo(), "plugin", "hooks", "hooks.json")))!["hooks"]!.AsObject();
         var short_ = hooks.SelectMany(e => e.Value!.AsArray()).SelectMany(g => g!["hooks"]!.AsArray()).Where(h => h!["asyncRewake"] is null).Select(h => h!["command"]!.ToString()).ToList();
-        Assert.Equal(7, short_.Count);
+        Assert.Equal(8, short_.Count);
+        // An interrupted turn has no Stop: Interrupt (Claude Code 2.1.335) releases the conversation's leases too.
+        Assert.Contains("--edit-guard claude --finish-session", hooks["Interrupt"]!.AsArray().Single()!["hooks"]!.AsArray().Single()!["command"]!.ToString(), StringComparison.Ordinal);
         foreach (string line in short_)
         {
             string hook = line.Contains("--notice", StringComparison.Ordinal) ? "notice" : "edit_guard";
@@ -160,7 +162,7 @@ public sealed class ProtocolTests : IDisposable
             Assert.True(ran.Code == 0, $"{line} -> {ran.Code} {ran.Err}");
         }
         var traces = File.ReadAllLines(Path.Join(claudeHome, ".nexus", "nexus-relay", Registration.HookFailures));
-        Assert.Equal(7, traces.Length);
+        Assert.Equal(8, traces.Length);
         Assert.Equal(2, traces.Count(l => l.EndsWith(" notice claude", StringComparison.Ordinal)));
         Assert.All(traces, l => Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z (edit_guard|notice) claude$", l));
 

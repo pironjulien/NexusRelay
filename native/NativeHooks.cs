@@ -12,6 +12,9 @@ public static class NativeHooks
             var entry = JsonNode.Parse(Console.In.ReadToEnd()) as JsonObject ?? new();
             string session = new((entry["session_id"]?.ToString() ?? "sans-session").Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').Take(80).ToArray());
             var box = new RelayBox();
+            // A user prompt resets the count of the Stop hook's wakes in a row (HostRewake.WakesInARow).
+            if (entry["hook_event_name"]?.ToString() == "UserPromptSubmit" && session != "sans-session")
+                RelayBox.WriteState(HostRewake.PromptMark(box, session), new JsonObject { ["at"] = RelayBox.NowIso() });
             var pending = box.Unread("claude").Where(m => m.Topic != "selftest" && (m.ReplyTo is null || box.State("waited")?[m.ReplyTo] is not JsonValue until || !until.TryGetValue<double>(out double expiry) || expiry <= Reservations.Now())).ToList();
             string path = Path.Join(box.Root, "hook", session + ".json");
             string folder = Path.GetDirectoryName(path)!;

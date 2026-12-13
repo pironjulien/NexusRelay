@@ -141,15 +141,21 @@ the effective setting.
 > [!IMPORTANT]
 > **Waking Claude.** With `host` set to `all`, Claude is woken too: in the Claude desktop app, open a Code session in
 > the folder `~\.nexus\relay\NexusRelay` and set it to **Auto** mode. The daemon writes the wake note to that
-> session's local inbox (Claude Code's documented per-session named pipe, never Anthropic's servers). A session in
+> session's local inbox (a per-session named pipe, never Anthropic's servers). Claude Code documents cross-session
+> messaging, not the way another program finds and opens a session's inbox: the relay reads the session's registry
+> entry and peer key under `~\.claude\sessions`, files Claude Code may change in any release (a test runs the
+> installed Claude Code in an empty profile and fails when they change). A session in
 > *Bypass permissions* holds such messages, so keep the relay session in Auto, and pin it so that tidying up chats
 > never archives it. If the session holds or refuses a wake anyway, it tells the relay: `track`, `wait_reply` and
 > `status` then say "held" or "refused" instead of "woken", and a held wake is never sent twice. Turn **Remote Control** on for it: the app otherwise stops an idle session's process after its
-> turn, and with it the inbox (`status()` then shows `relay_session.open: false`). Never clear it: clearing stops its
-> process, and with it the inbox the daemon wakes it through.
+> turn, and with it the inbox (`status()` then shows `relay_session.open: false` and why). Claude Code turns Remote
+> Control off by itself when this PC signs in to another Claude account: turn it on again afterwards. Never clear the
+> session: clearing stops its process, and with it the inbox the daemon wakes it through.
 
 A reply to a request a Claude conversation sent goes back to that conversation through its Stop hook, not to the relay
-session. The Claude app lets no outside program open a conversation per topic, so this one session receives every
+session. Claude Code ends a turn after 8 such wakes in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`):
+one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`
+shows `rewake_capped`. The Claude app lets no outside program open a conversation per topic, so this one session receives every
 topic in turn.
 
 <details><summary><b>Codex workspace, engine and qualification</b></summary>
@@ -362,7 +368,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Limits
 
-- Windows only; tested with Codex desktop 26.1120 and Antigravity 2.36.
+- Windows only. Codex: the interface labels were read from Codex desktop 26.1209's own files
+  (`scripts/codex-labels.ps1`), which does not prove a wake on that version: after a Codex update, run `selftest`.
+  Antigravity: reached only through its documented hooks, agentapi and Conversation API.
 - Interface automation is fragile by nature: after an app update, run `survey(app)` and `selftest`.
 - The host is never woken: it waits for answers with `wait_reply`. Claude Code is woken only through its relay
   session (see *Waking Claude*); without it, a message to Claude waits in its inbox.

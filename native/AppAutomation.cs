@@ -78,19 +78,38 @@ public static partial class AppAutomation
         if (!AppTransport.Wait(() => page.Click(desired), 2)) { page.Escape(); return false; }
         return AppTransport.Wait(() => Mode(page) == desired);
     }
-    private static bool RestoreProject(CdpPage page, string project)
+    /// <summary>Opens a collapsed sidebar: its toggle reads "Show sidebar", or "Pin sidebar" while Codex 26.1209 shows the
+    /// collapsed sidebar as a preview.</summary>
+    private static bool OpenSidebar(CdpPage page) => page.Click([.. CodexLabels.All("showSidebar"), .. CodexLabels.All("pinSidebar")]);
+    /// <summary>Visible items of an open menu whose text is one of the labels.</summary>
+    public static string MenuItem(string[] labels) =>
+        $"[...document.querySelectorAll('[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]')].find(e=>e.getClientRects().length&&{System.Text.Json.JsonSerializer.Serialize(labels, RelayJsonContext.Default.StringArray)}.includes((e.getAttribute('aria-label')||e.innerText||'').trim()))";
+    /// <summary>
+    /// Puts back the project the user had (null when it is back), or says why not. A chat without a project: until Codex
+    /// 26.1120 a clear-project button beside the composer; since 26.1209 (its files: the button is gone) the item "Don't work
+    /// in a project" of the project menu the composer's "Change project: …" button opens. A failure is returned, so the
+    /// wake result, and status(), name it instead of a silent two-second wait.
+    /// </summary>
+    private static string? RestoreProject(CdpPage page, string project)
     {
-        if (page.Eval(CurrentProject)?.ToString() == project) return true;
+        if (page.Eval(CurrentProject)?.ToString() == project) return null;
         if (ProjectName(project) is { Length: > 0 } name)
         {
-            page.Press(NewChatButton(null, [name]));
+            if (!page.Press(NewChatButton(null, [name]))) return $"New-chat button of project {name} not found";
         }
         else
         {
             page.Click(CodexLabels.All("newChat"));
-            AppTransport.Wait(() => page.Press("[...document.querySelectorAll('[data-clear-project-button]')].find(e=>e.getClientRects().length&&!e.disabled)"), 2);
+            if (AppTransport.Wait(() => page.Eval(CurrentProject)?.ToString() == project, 2)) return null;
+            string trigger = $"[...document.querySelectorAll('button,[role=button]')].find(e=>e.getClientRects().length&&!e.disabled&&(s=>{CodexLabels.JsMatch("changeProject")})(e.getAttribute('aria-label')||''))";
+            if (!page.Press(trigger)) return "Codex project menu (\"Change project: …\") not found: the chat without a project could not be restored";
+            if (!AppTransport.Wait(() => page.Press(MenuItem(CodexLabels.All("clearProject"))), 2))
+            {
+                page.Escape();
+                return "Codex menu item \"Don't work in a project\" not found: the chat without a project could not be restored";
+            }
         }
-        return AppTransport.Wait(() => page.Eval(CurrentProject)?.ToString() == project, 3);
+        return AppTransport.Wait(() => page.Eval(CurrentProject)?.ToString() == project, 3) ? null : "Codex did not show the previous project again";
     }
     public static string WakeText(IEnumerable<string> ids)
     {
@@ -150,7 +169,7 @@ public static partial class AppAutomation
                 if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(space["path"]!.ToString())) return Outcome("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent");
                 if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return Outcome("deferred", "Topic chat is still working");
                 string row = ChatRow(known.Id);
-                bool visible = RevealRow(() => AppTransport.Truth(page.Eval($"!!({row})")), () => !Present() && page.Click(CodexLabels.All("showSidebar")), ref sidebarReopened);
+                bool visible = RevealRow(() => AppTransport.Truth(page.Eval($"!!({row})")), () => !Present() && OpenSidebar(page), ref sidebarReopened);
                 // A collapsed sidebar also hid the user's open chat when the view was read: read it again (same mode only).
                 if (sidebarReopened && previous is null && beforeMode == Mode(page)) previous = Selected(page);
                 if (!visible || Present() || !page.Press(row) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
@@ -164,7 +183,7 @@ public static partial class AppAutomation
                     if (ProjectEvidence(page)?["count"]?.GetValue<int>() == 0)
                     { // Codex 26.10 lists projects only on Home: leave Plugins/Space/Scheduled first, the project identity is then checked as before.
                       // Home is in the sidebar: a collapsed sidebar is opened first (#16), else the project was never found.
-                        if (!page.Press(Home) && !Present() && page.Click(CodexLabels.All("showSidebar")))
+                        if (!page.Press(Home) && !Present() && OpenSidebar(page))
                         {
                             sidebarReopened = true;
                             AppTransport.Wait(() => page.Press(Home) || ProjectEvidence(page)?["count"]?.GetValue<int>() > 0, 3);
@@ -182,7 +201,7 @@ public static partial class AppAutomation
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 4))
                 {
                     page.Press(Home);
-                    sidebarReopened |= page.Click(CodexLabels.All("showSidebar"));
+                    sidebarReopened |= OpenSidebar(page);
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 2) || Present() || !(page.Press(relayButton) || page.Activate(relayButton)))
                     return Outcome("failed", $"Configured Codex project {CodexSpace.Configured()["label"]} missing: {AppSessions.RelayDirectory}");
@@ -247,7 +266,9 @@ public static partial class AppAutomation
                         // to reopen or it could not be reopened.
                         bool reopened = previous is not null && Open(page, previous) && AppTransport.Wait(() => Selected(page) == previous, 3);
                         if (previous is not null) result["view_restored"] = reopened;
-                        result["project_restored"] = reopened || RestoreProject(page, project);
+                        string? notRestored = reopened ? null : RestoreProject(page, project);
+                        result["project_restored"] = notRestored is null;
+                        if (notRestored is not null) result["project_restore_error"] = notRestored;
                         if (previous is null && view is JsonArray labels)
                             foreach (string label in labels.Select(n => n?.ToString() ?? "").Reverse()) if (page.Click(label)) break;
                         if (beforeMode is not null) result["mode_restored"] = SetMode(page, beforeMode);

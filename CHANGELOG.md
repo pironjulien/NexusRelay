@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.15] - 2026-12-13
+
+### Fixed
+- No more false "degraded" health (HTTP 503) after the PC wakes from sleep: the relay measured its workers' ages on the
+  wall clock, so the first check after a night's sleep found them 80,366 s old although they had just resumed. Ages now
+  count only the time the PC was awake, the relay's log says "resumed after sleep", and its health lines name the
+  engine version.
+- Antigravity's edit guard matches only the edit tools Antigravity still has (`edit_file`, `write_file`); the retired
+  names it listed (`write_to_file`, `replace_file_content`, `multi_replace_file_content`) matched nothing.
+- When Antigravity's sidecar is not running, `status()` and `selftest` say why: Antigravity is closed (the sidecar runs
+  only inside it and starts again with it), the sidecar was stopped for a new engine, or it ended without a word. The
+  sidecar records why it stops.
+- A long exchange between agents no longer loses answers to Claude Code's limit of 8 Stop-hook wakes in a row
+  (Claude Code 2.1.333, `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): one wake short of it, the answers stay unread in Claude's
+  inbox instead of being marked read and dropped, `status()` shows `rewake_capped`, and the user's next prompt lists
+  them. A tool call or a prompt in the conversation resets the count.
+- An interrupted Claude turn releases the conversation's edit leases at once (Claude Code 2.1.335 `Interrupt` hook)
+  instead of waiting for their expiry. Older Claude Code versions ignore this hook.
+- `status()` and `selftest` say when Claude's relay session exists but its process has ended, or when Remote Control
+  looks off for it (Claude Code 2.1.340 turns Remote Control off when the PC signs in to another Claude account).
+- Codex 26.1209: after a wake, a chat without a project is restored through the project menu's "Don't work in a
+  project" item (the clear-project button is gone), and a collapsed sidebar shown as a preview is opened through its
+  "Pin sidebar" button. A restore that fails is named in the wake result (`project_restore_error`) instead of a silent
+  wait. The interface labels were read again from Codex 26.1209's files.
+- The README no longer says the relay was tested with a Codex version whose labels were only read from its files, and
+  says that the way the relay reaches a Claude session's inbox is not documented by Claude Code; a test runs the
+  installed Claude Code in an empty profile and fails when those files change.
+
 ## [1.18.14] - 2026-12-13
 
 ### Fixed
@@ -1132,6 +1160,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `agree`/`disagree`.
 
 [Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...HEAD
+[1.18.15]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...v1.18.15
 [1.18.14]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...v1.18.14
 [1.18.13]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...v1.18.13
 [1.18.12]: https://github.com/pironjulien/NexusRelay/compare/v1.18.11...v1.18.12

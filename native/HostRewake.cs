@@ -7,13 +7,27 @@ namespace NexusRelay;
 /// <summary>Claude Code `Stop` hook run with asyncRewake: once the host's turn is over, waits in the background for
 /// the answers to the requests this conversation sent and still has open, then exits 2 so Claude Code wakes the
 /// conversation with them (the host no longer blocks on wait_reply). The requests are read from the conversation's
-/// transcript (results of the send tool); a newer turn end of the same conversation takes over the wait.</summary>
+/// transcript (results of the send tool); a newer turn end of the same conversation takes over the wait.
+/// <para>Claude Code 2.1.333 and later end a turn after eight stop-hook continuations in a row, asyncRewake wakes
+/// included whatever their delay; a tool call resets the count (code.claude.com/docs/en/hooks, Stop input;
+/// CLAUDE_CODE_STOP_HOOK_BLOCK_CAP changes it). A wake past that cap would be dropped while its answers are already marked
+/// read: the hook counts its own wakes of the conversation since the last tool call or user prompt, and one wake short of
+/// the cap leaves the answers unread in the inbox instead (the next prompt's notice lists them), records it in the
+/// "rewake-capped" state that status() shows, and journals it.</para></summary>
 public static partial class HostRewake
 {
     public const double MaxWaitSeconds = 55 * 60;   // the hook's timeout in hooks.json is 3600 s
     public const double PartialAfterSeconds = 10 * 60;
     public const double MaxAgeSeconds = 6 * 3600;
     private const int MaxShown = 6000;
+    public const int DefaultBlockCap = 8;
+    public const string CappedState = "rewake-capped";
+    /// <summary>Claude Code's cap on stop-hook continuations in a row (its own variable, inherited by the hook).</summary>
+    public static int BlockCap() => int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"), out int cap) && cap > 0 ? cap : DefaultBlockCap;
+    /// <summary>Wakes allowed in a row: one less than the cap, which leaves room for any other Stop hook's continuation.</summary>
+    public static int WakesInARow() => Math.Max(1, BlockCap() - 1);
+    /// <summary>The user's prompt resets the count: the notice hook (UserPromptSubmit) leaves this mark.</summary>
+    public static string PromptMark(RelayBox box, string session) => Path.Join(box.Root, "rewake", session + ".prompt");
 
     [GeneratedRegex(@"\d{8}T\d{9}-[0-9a-f]{6}", RegexOptions.Compiled)]
     private static partial Regex IdRegex();
@@ -42,15 +56,26 @@ public static partial class HostRewake
             string turn = RelayBox.RandomHex(6);
             string lease = Path.Join(box.Root, "rewake", session + ".json");
             // Answers already brought to this conversation by an earlier wake, in case its transcript does not keep them.
-            var delivered = (RelayBox.ReadJson(lease)?["delivered"] as JsonArray ?? []).Select(n => n?.ToString() ?? "").ToHashSet(StringComparer.Ordinal);
-            RelayBox.WriteState(lease, new JsonObject { ["turn"] = turn, ["pid"] = Environment.ProcessId, ["at"] = RelayBox.NowIso(), ["delivered"] = new JsonArray(delivered.Order().Select(d => (JsonNode)d).ToArray()) });
+            var previous = RelayBox.ReadJson(lease);
+            var delivered = (previous?["delivered"] as JsonArray ?? []).Select(n => n?.ToString() ?? "").ToHashSet(StringComparer.Ordinal);
+            // Wakes in a row of this conversation: the transcript's length at the last wake, and when it was.
+            int streak = previous?["streak"]?.GetValue<int>() ?? 0;
+            long offset = previous?["offset"]?.GetValue<long>() ?? 0;
+            double wokenAt = previous?["woken_at"]?.GetValue<double>() ?? 0;
+            JsonObject Lease(JsonObject fields)
+            {
+                fields["turn"] = turn; fields["at"] = RelayBox.NowIso(); fields["delivered"] = new JsonArray(delivered.Order().TakeLast(200).Select(d => (JsonNode)d).ToArray());
+                fields["streak"] = streak; fields["offset"] = offset; fields["woken_at"] = wokenAt;
+                return fields;
+            }
+            RelayBox.WriteState(lease, Lease(new JsonObject { ["pid"] = Environment.ProcessId }));
             bool Superseded() => RelayBox.ReadJson(lease)?["turn"]?.ToString() != turn;
 
             // The transcript is written asynchronously: the last sends of the turn may land a moment after Stop.
-            // Kept on 28/11/2026: Claude Code 2.1.331 makes Claude Desktop write the last reply before Stop hooks run,
-            // but no minimum Claude Code version is required and the desktop app still ships 2.1.330. Measured on
-            // 2.1.330 (26 isolated SDK turns, a tool call then a final reply): the transcript already held both when
-            // the hook started, which proves nothing for the desktop app's own writes or under load.
+            // Kept: Claude Code 2.1.331 and later make Claude Desktop write the last reply before Stop hooks run (the
+            // workstation runs 2.1.345 on 13/12/2026), but no minimum Claude Code version is required. Measured on
+            // 2.1.330 (26 isolated SDK turns, a tool call then a final reply, 28/11/2026): the transcript already held
+            // both when the hook started, which proves nothing for older desktop apps or under load.
             var (sent, seen) = Conversation(transcript);
             seen.UnionWith(delivered);
             var pending = Pending(box, me, sent, seen);
@@ -84,11 +109,21 @@ public static partial class HostRewake
                     known.UnionWith(delivered);
                     if (Superseded())
                         return 0;   // a newer turn end took the wait over while the transcript was read
+                    if (ToolCallSince(transcript, offset) || PromptSince(box, session, wokenAt))
+                        streak = 0;
+                    if (streak >= WakesInARow() && WouldWake(box, answered, closed, timeout, known))
+                    {
+                        Capped(box, me, session, streak, pending, answered, closed);
+                        return 0;   // the answers stay unread: inbox() and the next prompt's notice bring them
+                    }
                     int code = Wake(box, pending, answered, closed, timeout, known);
                     if (code == 2 && !Superseded())
                     {
                         delivered.UnionWith(answered.Select(m => AnswerOf(box, m)!.Id));
-                        RelayBox.WriteState(lease, new JsonObject { ["turn"] = turn, ["at"] = RelayBox.NowIso(), ["delivered"] = new JsonArray(delivered.Order().TakeLast(200).Select(d => (JsonNode)d).ToArray()) });
+                        streak++; offset = new FileInfo(transcript).Exists ? new FileInfo(transcript).Length : 0; wokenAt = Reservations.Now();
+                        RelayBox.WriteState(lease, Lease(new JsonObject()));
+                        if (box.State(CappedState) is JsonObject capped && capped["session"]?.ToString() == session && capped["resolved_at"] is null)
+                        { capped["resolved_at"] = RelayBox.NowIso(); box.SetState(CappedState, capped); }
                     }
                     var rest = pending.Except(answered).Except(closed).ToList();
                     if (code == 2 || timeout || rest.Count == 0)
@@ -151,6 +186,46 @@ public static partial class HostRewake
             }
         }
         return (ids.Distinct(StringComparer.Ordinal).ToList(), seen);
+    }
+
+    /// <summary>Whether the conversation called a tool after the given point of its transcript (Claude Code resets its
+    /// count of stop-hook continuations on a tool call).</summary>
+    public static bool ToolCallSince(string transcript, long offset)
+    {
+        if (!File.Exists(transcript))
+            return false;
+        using var stream = new FileStream(transcript, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (offset > stream.Length)
+            return true;   // a rewritten transcript (compaction): the count starts again
+        stream.Seek(offset, SeekOrigin.Begin);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (reader.ReadLine() is string line)
+            if (line.Contains("\"type\":\"tool_use\"", StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
+    private static bool PromptSince(RelayBox box, string session, double wokenAt)
+    {
+        string mark = PromptMark(box, session);
+        return File.Exists(mark) && new DateTimeOffset(File.GetLastWriteTimeUtc(mark)).ToUnixTimeMilliseconds() / 1000.0 > wokenAt;
+    }
+
+    private static bool WouldWake(RelayBox box, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
+        => timeout || closed.Count > 0 || answered.Any(m => AnswerOf(box, m) is { Info: false } answer && !seen.Contains(answer.Id));
+
+    private static void Capped(RelayBox box, string me, string session, int streak, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed)
+    {
+        var answers = answered.Select(m => AnswerOf(box, m)!).Where(a => !a.Info).Select(a => (JsonNode)a.Id).ToArray();
+        string reason = $"Claude Code ends a turn after {BlockCap()} stop-hook wakes in a row without a tool call (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP): after {streak} wakes, these answers were left unread in the inbox instead of being dropped.";
+        box.SetState(CappedState, new JsonObject
+        {
+            ["session"] = session, ["at"] = RelayBox.NowIso(), ["wakes_in_a_row"] = streak, ["cap"] = BlockCap(),
+            ["answers"] = new JsonArray(answers), ["requests"] = new JsonArray(pending.Select(m => (JsonNode)m.Id).ToArray()),
+            ["closed"] = new JsonArray(closed.Select(m => (JsonNode)m.Id).ToArray()), ["reason"] = reason,
+            ["hint"] = "inbox() lists them; the next user prompt's notice names them; a tool call or a prompt in that conversation lets the Stop hook wake it again.",
+        });
+        Journal.Note(me, "await_replies", null, "✗", null, "rewake cap reached: answers left in the inbox");
     }
 
     private static RelayMessage? AnswerOf(RelayBox box, RelayMessage ask)

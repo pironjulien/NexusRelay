@@ -167,6 +167,14 @@ public sealed class EngineTests : IDisposable
         Assert.True(RelayRuntime.NeedsWake(request), "Under host all, a peer request to Claude wakes its relay session");
         Assert.False(RelayRuntime.NeedsWake(box.Post("codex", "claude", "Réponse", "claude-wake", replyTo: request.Id)), "A reply belongs to the asking Claude conversation (Stop hook)");
         Assert.Equal("deferred", ClaudeInbox.Wake([request])["status"]?.ToString());
+        Assert.Equal("absent", ClaudeInbox.Diagnose()["state"]?.ToString());
+        // The session's entry left behind by a process that ended (Remote Control off or cut by another account's sign-in).
+        File.WriteAllText(Path.Join(sessions, "999998.json"), new JsonObject { ["pid"] = 999998, ["cwd"] = project, ["messagingSocketPath"] = @"\\.\pipe\cc-msg-" + new string('c', 32), ["updatedAt"] = 1797167837988 }.ToJsonString());
+        var ended = ClaudeInbox.Diagnose();
+        Assert.Equal("process ended", ended["state"]?.ToString());
+        Assert.False(AppTransport.Truth(ended["open"]));
+        Assert.Contains("another Claude account", ended["hint"]?.ToString(), StringComparison.Ordinal);
+        File.Delete(Path.Join(sessions, "999998.json"));
 
         string pipe = "cc-msg-" + Guid.NewGuid().ToString("N"), token = Guid.NewGuid().ToString("N");
         int pid = Environment.ProcessId;
@@ -174,6 +182,13 @@ public sealed class EngineTests : IDisposable
         File.WriteAllText(Path.Join(sessions, $"{pid}.{new string('a', 64)}.key"), new JsonObject { ["peerToken"] = token, ["procStartFt"] = "1" }.ToJsonString());
         File.WriteAllText(Path.Join(sessions, "999999.json"), new JsonObject { ["pid"] = 999999, ["cwd"] = Path.Join(iso.Root, "elsewhere"), ["messagingSocketPath"] = @"\\.\pipe\cc-msg-" + new string('b', 32) }.ToJsonString());
         Assert.Equal("local_test", ClaudeInbox.Find()?.HostSessionId);
+        var open = ClaudeInbox.Diagnose();
+        Assert.Equal("open", open["state"]?.ToString());
+        Assert.False(AppTransport.Truth(open["remote_control"]));   // no bridgeSessionId: its process ends after the next turn
+        Assert.Contains("Remote Control looks off", open["hint"]?.ToString(), StringComparison.Ordinal);
+        File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = "1", ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1, ["bridgeSessionId"] = "session_test" }.ToJsonString());
+        Assert.True(AppTransport.Truth(ClaudeInbox.Diagnose()["remote_control"]));
+        Assert.Null(ClaudeInbox.Diagnose()["hint"]);
 
         using var server = new System.IO.Pipes.NamedPipeServerStream(pipe, System.IO.Pipes.PipeDirection.In);
         var lines = Task.Run(() => { server.WaitForConnection(); using var reader = new StreamReader(server, Encoding.UTF8); return new[] { reader.ReadLine(), reader.ReadLine() }; });
@@ -382,6 +397,13 @@ public sealed class EngineTests : IDisposable
             Assert.Contains(chinese, CodexLabels.All(key));
             Assert.DoesNotContain(CodexLabels.All(key), text => text.Contains('{'));
         }
+        // Codex 26.1209 (read from its files): the project menu item that replaced the clear-project button, and the
+        // sidebar toggle of a previewed collapsed sidebar, which no language translates.
+        Assert.Contains("Ne pas travailler dans un projet", CodexLabels.All("clearProject"));
+        Assert.Contains("Don't work in a project", CodexLabels.All("clearProject"));
+        Assert.Contains("Pin sidebar", CodexLabels.All("pinSidebar"));
+        foreach (var (key, texts) in CodexLabels.BuiltIn())
+            Assert.All(texts!.AsArray(), text => Assert.True(CodexLabels.All(key).Contains(text!.ToString()) || key == "changeProject", $"{key}: the shipped table lacks the built-in \"{text}\""));
         // The table is a file beside the engine (never inside it: Defender quarantined the engines that embedded it).
         // Missing, unreadable or incomplete, the French and English texts still wake Codex.
         string folder = Path.Join(Path.GetTempPath(), "nexusrelay-labels-" + Guid.NewGuid().ToString("N"));
@@ -564,8 +586,47 @@ public sealed class EngineTests : IDisposable
         Assert.NotEmpty(health);
         var body = JsonNode.Parse(health[^1]["health: degraded (HTTP 503) ".Length..])!;
         Assert.Contains("tidy-up broke", body["workers"]?["errors"]?["rangement"]?.ToString(), StringComparison.Ordinal);
+        Assert.Equal(RelayPaths.Version, body["version"]?.ToString());   // which engine answered 503
         Assert.NotNull(AppSessions.Epoch(body["workers"]?["since"]?["rangement"]?.ToString()));
         Assert.True(health.Count <= 2, error.ToString()); // At most the start (workers still missing) and the failing worker.
+    }
+
+    [Fact]
+    public void A_dead_sidecar_says_why()
+    {
+        // 13/12/2026: status() showed a dead pid and a 3,048 s heartbeat; Antigravity had been closed at 14:18.
+        var box = iso.Box();
+        Assert.Contains("never started", RelayRuntime.SidecarHealth(box, () => true)["reason"]?.ToString(), StringComparison.Ordinal);
+        box.SetState("sidecar", new() { ["at"] = "2026-12-13T13:18:12Z", ["pid"] = 13876, ["runtime"] = "native" });
+        box.SetState("sidecar-loop", new() { ["at"] = "2026-12-13T13:17:57Z", ["pid"] = 13876, ["runtime"] = "native" });
+        Assert.StartsWith("Antigravity is not running", RelayRuntime.SidecarHealth(box, () => false)["reason"]?.ToString(), StringComparison.Ordinal);
+        Assert.Contains("without a word", RelayRuntime.SidecarHealth(box, () => true)["reason"]?.ToString(), StringComparison.Ordinal);
+        box.SetState("sidecar-stopped", new() { ["at"] = "2026-12-13T13:18:14Z", ["pid"] = 13876, ["reason"] = NativeSidecar.StoppedWithAntigravity });
+        var health = RelayRuntime.SidecarHealth(box, () => true);
+        Assert.Contains(NativeSidecar.StoppedWithAntigravity, health["reason"]?.ToString(), StringComparison.Ordinal);
+        Assert.Equal("2026-12-13T13:18:14Z", health["stopped_at"]?.ToString());
+    }
+
+    [Fact]
+    public void Health_stays_ok_after_a_sleep_and_logs_the_resume()
+    {
+        // 08/12/2026: after a night's sleep the first probe measured the workers' ages on the wall clock (80,366 s) and
+        // /health answered 503 "stuck" although the workers had just resumed.
+        var box = iso.Box(); double slept = 0;
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated test adapter"), () => { }, wall: () => Reservations.Now() + Volatile.Read(ref slept));
+        var previous = Console.Error; var error = new StringWriter();
+        Console.SetError(error);
+        try
+        {
+            runtime.Start();
+            Assert.True(AppTransport.Wait(() => runtime.HealthResponse()["status"]?.ToString() == "ok", 10), runtime.HealthResponse().ToJsonString());
+            Volatile.Write(ref slept, 80_366);   // the wall clock jumps, the awake time does not
+            var health = runtime.HealthResponse();
+            Assert.Equal("ok", health["status"]?.ToString());
+            Assert.Empty((JsonArray)health["workers"]!["stuck"]!);
+            Assert.True(AppTransport.Wait(() => error.ToString().Contains("health: resumed after sleep (", StringComparison.Ordinal), 15), error.ToString());
+        }
+        finally { Console.SetError(previous); }
     }
 
     [Fact]

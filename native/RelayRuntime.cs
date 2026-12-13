@@ -1,7 +1,20 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
 namespace NexusRelay;
+
+/// <summary>
+/// Time the PC has been awake, in seconds: Windows' unbiased interrupt time, which stops while the PC sleeps or
+/// hibernates. The relay's health measures its workers' ages with it. 08/12/2026: measured on the wall clock, every
+/// worker looked 80,366 s old at the first probe after a night's sleep and /health answered 503 "stuck" although the
+/// workers had just resumed.
+/// </summary>
+public static partial class RelayClock
+{
+    public static double Awake() => QueryUnbiasedInterruptTime(out ulong ticks) ? ticks / 10_000_000.0 : Environment.TickCount64 / 1000.0;
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool QueryUnbiasedInterruptTime(out ulong unbiasedTime);
+}
 
 public sealed class RelayActivity : IDisposable
 {
@@ -13,12 +26,12 @@ public sealed class RelayActivity : IDisposable
     private RelayActivity(long id) { this.id = id; }
     public static RelayActivity? Enter(string label)
     {
-        lock (Gate) { if (closed) return null; long id = ++next; Running[id] = (label, Reservations.Now()); return new(id); }
+        lock (Gate) { if (closed) return null; long id = ++next; Running[id] = (label, RelayClock.Awake()); return new(id); }
     }
     public void Dispose() { lock (Gate) Running.Remove(id); }
     public static void BeginClosing() { lock (Gate) closed = true; }
     public static bool CloseIfIdle() { lock (Gate) { if (Running.Count == 0) { closed = true; } return Running.Count == 0 && closed; } }
-    public static JsonArray Snapshot() { lock (Gate) return new JsonArray(Running.Values.OrderBy(x => x.At).Select(x => (JsonNode)new JsonObject { ["quoi"] = x.Label, ["depuis_s"] = Math.Round(Reservations.Now() - x.At, 1) }).ToArray()); }
+    public static JsonArray Snapshot() { lock (Gate) return new JsonArray(Running.Values.OrderBy(x => x.At).Select(x => (JsonNode)new JsonObject { ["quoi"] = x.Label, ["depuis_s"] = Math.Round(RelayClock.Awake() - x.At, 1) }).ToArray()); }
 }
 
 public sealed class RelayRuntime : IDisposable
@@ -26,7 +39,11 @@ public sealed class RelayRuntime : IDisposable
     private readonly RelayBox box;
     private readonly CancellationTokenSource stop = new();
     private readonly ConcurrentDictionary<string, Task> workers = new();
-    private readonly ConcurrentDictionary<string, double> beats = new();
+    // Each worker's last beat: the PC's awake time (ages) and the wall clock (dates shown to the user).
+    private readonly ConcurrentDictionary<string, (double Awake, double Wall)> beats = new();
+    private readonly Func<double> awake;
+    private readonly Func<double> wall;
+    private (double Awake, double Wall)? lastTick;
     private readonly ConcurrentDictionary<string, string> errors = new();
     private readonly ConcurrentDictionary<string, double> errorSince = new();
     private readonly Lock healthGate = new();
@@ -37,8 +54,24 @@ public sealed class RelayRuntime : IDisposable
     private readonly Lock receiptsGate = new();
     private ClaudeReceipts? receipts;
     private int disposed;
-    public RelayRuntime(RelayBox? box = null, Func<string, List<RelayMessage>, Action, JsonObject>? waker = null, Action? tidy = null)
-    { this.box = box ?? new(); this.waker = waker ?? Wake; tidyOverride = tidy; }
+    public RelayRuntime(RelayBox? box = null, Func<string, List<RelayMessage>, Action, JsonObject>? waker = null, Action? tidy = null, Func<double>? awake = null, Func<double>? wall = null)
+    { this.box = box ?? new(); this.waker = waker ?? Wake; tidyOverride = tidy; this.awake = awake ?? RelayClock.Awake; this.wall = wall ?? Reservations.Now; }
+    private void Beat(string name) { beats[name] = (awake(), wall()); NoteResume(); }
+    /// <summary>
+    /// One line in the relay's log when the PC comes back from sleep: the wall clock moved on while the awake time did
+    /// not. It explains a gap in the log and tells a reader that the ages in /health do not count that time.
+    /// </summary>
+    private void NoteResume()
+    {
+        var now = (Awake: awake(), Wall: wall()); double asleep;
+        lock (healthGate)
+        {
+            var previous = lastTick; lastTick = now;
+            if (previous is not { } before) return;
+            asleep = (now.Wall - before.Wall) - (now.Awake - before.Awake);
+        }
+        if (asleep >= 60) Console.Error.WriteLine($"health: resumed after sleep ({Math.Round(asleep)} s asleep, ages count awake time only)");
+    }
     public void Start()
     {
         foreach (string name in Workers)
@@ -128,7 +161,7 @@ public sealed class RelayRuntime : IDisposable
     {
         while (!stop.IsCancellationRequested)
         {
-            beats[name] = Reservations.Now();
+            Beat(name);
             using var activity = RelayActivity.Enter(name == "rangement" ? "rangement et diagnostic des tours" : $"réveil de {name}");
             if (activity is null) return;
             try
@@ -144,7 +177,7 @@ public sealed class RelayRuntime : IDisposable
                             WatchCodex();
                             // Antigravity needs no debugging port any more: its sidecar archives through the official
                             // Conversation API, and deliveries go through its agentapi.
-                            NativeCards.RefreshDue(box, () => beats[name] = Reservations.Now());
+                            NativeCards.RefreshDue(box, () => Beat(name));
                             NativeUpdater.RefreshDue();
                             box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box)));
                         }
@@ -161,7 +194,7 @@ public sealed class RelayRuntime : IDisposable
                     catch (Exception history) when (history is IOException or UnauthorizedAccessException) { /* Health still reports it. */ }
             }
             activity.Dispose();
-            beats[name] = Reservations.Now();
+            Beat(name);
             try { await Task.Delay(TimeSpan.FromSeconds(name == "rangement" ? 10 : 2), stop.Token); } catch (OperationCanceledException) { /* Stopping: the loop condition ends the worker. */ }
         }
     }
@@ -350,13 +383,31 @@ public sealed class RelayRuntime : IDisposable
             last["status"] = status; last["reason"] = reason; last["receipt_at"] = RelayBox.NowIso(); box.SetState("wake-claude", last);
         }
     }
-    public static JsonObject SidecarHealth(RelayBox box)
+    /// <summary>
+    /// The sidecar's health and, when it is not alive, why. Antigravity starts its sidecar and the sidecar ends with it
+    /// (it reaches Antigravity only through Antigravity's own agentapi): a closed Antigravity is the usual cause, and the
+    /// sidecar comes back by itself when Antigravity starts again. 13/12/2026: status() showed a dead pid and a 3,048 s
+    /// heartbeat without saying that Antigravity had been closed at 14:18.
+    /// </summary>
+    public static JsonObject SidecarHealth(RelayBox box, Func<bool>? antigravityRunning = null)
     {
         var beat = box.State("sidecar"); var loop = box.State("sidecar-loop");
         double age = Reservations.Now() - (AppSessions.Epoch(beat?["at"]?.ToString()) ?? 0);
         double loopAge = Reservations.Now() - (AppSessions.Epoch(loop?["at"]?.ToString()) ?? 0);
         bool pid = int.TryParse(beat?["pid"]?.ToString(), out int process) && RelayBox.PidAlive(process);
-        return new() { ["alive"] = pid && age < 30 && loopAge < 300, ["pid"] = process, ["pid_alive"] = pid, ["heartbeat_age_s"] = Math.Round(age, 1), ["loop_age_s"] = Math.Round(loopAge, 1), ["runtime"] = beat?["runtime"]?.DeepClone() };
+        bool alive = pid && age < 30 && loopAge < 300;
+        var health = new JsonObject { ["alive"] = alive, ["pid"] = process, ["pid_alive"] = pid, ["heartbeat_age_s"] = Math.Round(age, 1), ["loop_age_s"] = Math.Round(loopAge, 1), ["runtime"] = beat?["runtime"]?.DeepClone() };
+        if (alive) return health;
+        var stopped = box.State("sidecar-stopped");
+        bool said = beat is not null && stopped?["pid"]?.ToString() == beat["pid"]?.ToString();
+        bool running = (antigravityRunning ?? (() => AppLifecycle.IsRunning("antigravity")))();
+        health["stopped_at"] = said ? stopped!["at"]?.DeepClone() : null;
+        health["reason"] = !running
+            ? "Antigravity is not running: its sidecar runs only inside Antigravity and starts again with it; messages to Antigravity wait in its inbox until then"
+            : said ? $"Sidecar stopped ({stopped!["reason"]}) while Antigravity runs: restart Antigravity to start it again"
+            : beat is null ? "Antigravity has never started the relay's sidecar: check the nexus-relay plugin in Antigravity"
+            : "Sidecar ended without a word (killed or crashed) while Antigravity runs: restart Antigravity to start it again";
+        return health;
     }
     private void WatchCodex()
     {
@@ -389,9 +440,9 @@ public sealed class RelayRuntime : IDisposable
         var ages = new JsonObject(); var missing = new JsonArray(); var stuck = new JsonArray(); var since = new JsonObject();
         foreach (string name in Workers)
         {
-            if (!workers.TryGetValue(name, out var task) || task.IsCompleted || !beats.TryGetValue(name, out double at)) { missing.Add((JsonNode?)name); continue; }
-            double age = Reservations.Now() - at; ages[name] = Math.Round(age, 1);
-            if (age > 420) { stuck.Add((JsonNode?)name); since[name] = Iso(at); }
+            if (!workers.TryGetValue(name, out var task) || task.IsCompleted || !beats.TryGetValue(name, out var at)) { missing.Add((JsonNode?)name); continue; }
+            double age = awake() - at.Awake; ages[name] = Math.Round(age, 1);
+            if (age > 420) { stuck.Add((JsonNode?)name); since[name] = Iso(at.Wall); }
         }
         foreach (var (name, at) in errorSince) if (errors.ContainsKey(name)) since[name] ??= Iso(at);
         return new() { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
@@ -417,9 +468,9 @@ public sealed class RelayRuntime : IDisposable
         {
             if (cause == healthCause) return;
             bool wasDegraded = healthCause.Length > 0; healthCause = cause;
-            if (ok) { if (wasDegraded) Console.Error.WriteLine("health: ok again (HTTP 200)"); return; }
+            if (ok) { if (wasDegraded) Console.Error.WriteLine($"health: ok again (HTTP 200) {RelayPaths.Version}"); return; }
         }
-        Console.Error.WriteLine($"health: degraded (HTTP 503) {new JsonObject { ["workers"] = health.DeepClone(), ["activities"] = activities.DeepClone() }.ToJsonString()}");
+        Console.Error.WriteLine($"health: degraded (HTTP 503) {new JsonObject { ["version"] = RelayPaths.Version, ["workers"] = health.DeepClone(), ["activities"] = activities.DeepClone() }.ToJsonString()}");
     }
     public void Dispose() { if (Interlocked.Exchange(ref disposed, 1) != 0) return; stop.Cancel(); try { Task.WaitAll(workers.Values.ToArray(), 15_000); } catch (AggregateException) { /* Workers end on cancellation; disposal goes on. */ } lock (receiptsGate) { receipts?.Dispose(); receipts = null; } stop.Dispose(); }
 }

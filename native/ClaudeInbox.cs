@@ -5,9 +5,13 @@ using System.Text.Json.Nodes;
 namespace NexusRelay;
 
 /// <summary>Wakes Claude's relay session (the Claude desktop app's Code session opened in ~\.nexus\relay\NexusRelay)
-/// through Claude Code's documented per-session inbox: a local named pipe, never Anthropic's servers. The session
-/// publishes its pipe in ~\.claude\sessions\&lt;pid&gt;.json and the peer key in &lt;pid&gt;.&lt;sha256&gt;.key; a connection
-/// sends {"type":"auth","token":peerToken} then one {"type":"user"} line. Delivery needs the receiving session to run
+/// through Claude Code's per-session inbox: a local named pipe, never Anthropic's servers. Cross-session messaging
+/// itself is documented; the way one process finds and authenticates to another session's pipe is not: the session
+/// publishes its pipe in ~\.claude\sessions\&lt;pid&gt;.json (messagingSocketPath, procStart, hostSessionId; also
+/// peerProtocol and peerFeatures since 2.1.34x) and the peer key in &lt;pid&gt;.&lt;sha256&gt;.key (peerToken, procStartFt),
+/// files Claude Code writes for its own peers and may change in any release (ClaudeFormatTests runs the installed
+/// Claude Code in an empty profile and fails when these fields move); a connection sends
+/// {"type":"auth","token":peerToken} then one {"type":"user"} line. Delivery needs the receiving session to run
 /// in a prompting mode (Auto): a bypass session holds peer messages that assert no permission class. A session that
 /// holds or refuses the wake says so on the reply pipe (ClaudeReceipts); an accepted wake gets no answer.</summary>
 public static class ClaudeInbox
@@ -46,6 +50,54 @@ public static class ClaudeInbox
             candidates.Add((at, new(pid, pipe, token, entry["hostSessionId"]?.ToString())));
         }
         return candidates.OrderByDescending(c => c.At).Select(c => c.Session).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// What status() and selftest say of Claude's relay session: open (process alive, inbox and key found), Remote
+    /// Control seen or not, or why it cannot be woken. The Claude desktop app stops a session's process after its turn
+    /// unless Remote Control is on for it, and Claude Code 2.1.340 and later turn Remote Control off when this PC signs in
+    /// to another Claude account (accounts shared on one PC): the session then exists in the app but its process, and its
+    /// inbox, end after the next turn. Remote Control is read from the registry entry's bridgeSessionId (present when the
+    /// app bridges the session; seen on 2.1.345, undocumented).
+    /// </summary>
+    public static JsonObject Diagnose()
+    {
+        string dir = SessionsDirectory(), project = RelayBox.PlainPath(ProjectDirectory());
+        var result = new JsonObject { ["folder"] = ProjectDirectory() };
+        var live = Find();
+        var entries = new List<JsonObject>();
+        if (Directory.Exists(dir))
+            foreach (string file in Directory.EnumerateFiles(dir, "*.json"))
+            {
+                try { if (JsonNode.Parse(File.ReadAllText(file)) is JsonObject entry && entry["cwd"]?.ToString() is string cwd && RelayBox.PlainPath(cwd) == project) entries.Add(entry); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { /* Boundary: an entry being rewritten is skipped. */ }
+            }
+        const string reopen = "Open the pinned \"Nexus Relay\" Code session in this folder (Auto mode) and turn Remote Control on for it, so the Claude app keeps its process, and its inbox, running between turns. Remote Control goes off by itself when this PC signs in to another Claude account (Claude Code 2.1.340+).";
+        if (live is not null)
+        {
+            var entry = entries.FirstOrDefault(e => e["pid"]?.ToString() == live.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            bool bridged = entry?["bridgeSessionId"] is JsonValue;
+            result["open"] = true; result["state"] = "open"; result["session"] = live.HostSessionId; result["pid"] = live.Pid;
+            result["version"] = entry?["version"]?.DeepClone(); result["remote_control"] = bridged;
+            if (!bridged) result["hint"] = "Remote Control looks off for the relay session: the Claude app will stop its process, and its inbox, after its next turn. " + reopen;
+            return result;
+        }
+        result["open"] = false;
+        var alive = entries.Where(e => int.TryParse(e["pid"]?.ToString(), out int pid) && RelayBox.PidAlive(pid)).ToList();
+        if (alive.Count > 0)
+        {
+            var entry = alive[0];
+            result["state"] = entry["messagingSocketPath"] is null ? "no inbox" : "no peer key";
+            result["pid"] = entry["pid"]?.DeepClone(); result["session"] = entry["hostSessionId"]?.DeepClone(); result["version"] = entry["version"]?.DeepClone();
+            result["hint"] = entry["messagingSocketPath"] is null
+                ? "The relay session runs but publishes no inbox: cross-session messaging is off for it (settings or a restricted session)."
+                : "The relay session runs but its peer key was not found or belongs to another process: Claude Code may have changed its key format (ClaudeFormatTests).";
+            return result;
+        }
+        result["state"] = entries.Count > 0 ? "process ended" : "absent";
+        if (entries.Count > 0) result["last_seen"] = entries.Max(e => double.TryParse(e["updatedAt"]?.ToString(), out double at) ? at : 0) is double ms && ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) : null;
+        result["hint"] = (entries.Count > 0 ? "The relay session exists but its process has ended (Remote Control off or cut, or the app closed): messages wait in Claude's inbox. " : "") + reopen;
+        return result;
     }
 
     /// <summary>"\\.\pipe\LOCAL\cc-msg-…" → "LOCAL\cc-msg-…"; anything else is not a Claude Code inbox.</summary>

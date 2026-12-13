@@ -879,15 +879,19 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Empty(Directory.EnumerateDirectories(State, "bin.old-*"));
     }
 
-    // The README named Codex 26.1021 a month after the relay had moved on: the Codex version it says it was tested
-    // with is the one the interface labels were read from (scripts\codex-labels.ps1), so both move together.
+    // The README named Codex 26.1021 a month after the relay had moved on, then "tested with 26.1120" for labels only
+    // read from its files: the version it names is the one the interface labels were read from
+    // (scripts\codex-labels.ps1), so both move together.
     [Fact]
     public void The_readme_names_the_Codex_version_the_labels_were_read_from()
     {
         string source = JsonNode.Parse(File.ReadAllText(Path.Join(Repo, "native", "CodexLabels.json")))!["source"]!.ToString();
         var version = System.Text.RegularExpressions.Regex.Match(source, @"^OpenAI\.Codex (\d+\.\d+)\.");
         Assert.True(version.Success, source);
-        Assert.Contains($"tested with Codex desktop {version.Groups[1].Value} and Antigravity ", File.ReadAllText(Path.Join(Repo, "README.md")), StringComparison.Ordinal);
+        // Read from the app's files, never "tested": the table proves the labels, not a wake on that version.
+        string readme = File.ReadAllText(Path.Join(Repo, "README.md"));
+        Assert.Contains($"labels were read from Codex desktop {version.Groups[1].Value}'s own files", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("tested with Codex", readme, StringComparison.Ordinal);
     }
 
     // 30/11/2026: Defender had quarantined the engine of the stable copy; the next update failed and the installer
