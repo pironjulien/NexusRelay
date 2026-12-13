@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.20] - 2026-12-13
+
+### Fixed
+- A Codex wake right after Relay started Codex waits for Codex's sidebar to finish loading its projects and chats
+  before saying "Topic chat is not visible": it watches the list until the topic's row or the relay project's
+  new-chat button appears, or until the list has stopped changing for 2 s, at most 30 s. A wake 5 s after a restart
+  found the list still empty and waited 5 minutes for the next try, past the self-test's limit (Codex answered 23 s
+  after it).
+
 ## [1.18.19] - 2026-12-13
 
 ### Fixed
@@ -1201,7 +1210,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...HEAD
+[1.18.20]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...v1.18.20
 [1.18.19]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...v1.18.19
 [1.18.18]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...v1.18.18
 [1.18.17]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...v1.18.17

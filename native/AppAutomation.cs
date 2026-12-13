@@ -138,6 +138,28 @@ public static partial class AppAutomation
         : stored.Draft is not null ? "Julien has an unsent new-chat draft saved in Codex (hidden from the current view); a new topic would carry it into the relay's project; nothing touched"
         : null;
     private const string SettingsShown ="[...document.querySelectorAll('[data-settings-panel-slug]')].some(e=>e.getClientRects().length)";
+    /// <summary>What Codex's sidebar lists at this instant (projects, chat rows): it grows while the list loads.</summary>
+    private const string SidebarList = "(()=>{const v=s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length).length;return v('[data-sidebar-project-container-id]')+'|'+v('[data-app-action-sidebar-thread-row]')})()";
+    /// <summary>
+    /// After Relay started Codex, waits until the topic's chat row is shown or the sidebar's list has finished loading:
+    /// the list counts as loaded once it shows something and has not changed for <paramref name="quiet"/> seconds,
+    /// never longer than <paramref name="most"/> seconds. 13/12/2026 17:03: a wake 5 s after Codex restarted found the
+    /// list still empty and gave up ("Topic chat is not visible"); the next wake, 5 minutes later, found the row.
+    /// </summary>
+    public static bool WaitForLoadedList(Func<bool> visible, Func<string?> list, Func<double> clock, Action<int> sleep, double quiet = 2, double most = 30)
+    {
+        double start = clock(), since = start; string? last = list();
+        while (true)
+        {
+            if (visible()) return true;
+            double now = clock();
+            if (now - start >= most) return false;
+            if (last is { Length: > 0 } shown && shown != "0|0" && now - since >= quiet) return false;
+            sleep(250);
+            string? current = list();
+            if (current != last) { last = current; since = clock(); }
+        }
+    }
     public static bool RevealRow(Func<bool> visible, Func<bool> openSidebar, ref bool opened, double seconds = 4)
     {
         if (visible()) return true;
@@ -251,6 +273,11 @@ public static partial class AppAutomation
                 if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(space["path"]!.ToString())) return Outcome("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent");
                 if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return Outcome("deferred", "Topic chat is still working");
                 string row = ChatRow(known.Id);
+                if (AppTransport.Truth(ready["launched"]))
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    WaitForLoadedList(() => Present() || AppTransport.Truth(page.Eval($"!!({row})")), () => page.Eval(SidebarList)?.ToString(), () => clock.Elapsed.TotalSeconds, Thread.Sleep);
+                }
                 bool visible = RevealRow(() => AppTransport.Truth(page.Eval($"!!({row})")), () => !Present() && OpenSidebar(page), ref sidebarReopened);
                 // A collapsed sidebar also hid the user's open chat when the view was read: read it again (same mode only).
                 if (sidebarReopened && previous is null && beforeMode == Mode(page)) previous = Selected(page);
@@ -261,6 +288,11 @@ public static partial class AppAutomation
             {
                 string label = space["label"]!.ToString();
                 string relayButton = NewChatButton(null, CodexSpace.Labels(space));
+                if (AppTransport.Truth(ready["launched"]))
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    WaitForLoadedList(() => Present() || AppTransport.Truth(page.Eval($"!!({relayButton})")), () => page.Eval(SidebarList)?.ToString(), () => clock.Elapsed.TotalSeconds, Thread.Sleep);
+                }
                 if (explicitSpace)
                 {
                     if (ProjectEvidence(page)?["count"]?.GetValue<int>() == 0)

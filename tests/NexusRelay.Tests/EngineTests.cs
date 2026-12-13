@@ -805,6 +805,30 @@ public sealed class EngineTests : IDisposable
         Assert.NotNull(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":{\"text\":\"x\"}}}")));
     }
 
+    // 13/12/2026 17:03: a wake 5 s after Relay restarted Codex found its sidebar list still loading and deferred with
+    // "Topic chat is not visible". It now waits for the row while the list is still growing, bounded.
+    [Fact]
+    public void After_a_launch_the_wake_waits_for_the_sidebar_list_to_load_not_a_fixed_delay()
+    {
+        (bool Found, double At) Run(Func<double, string?> list, Func<double, bool> row)
+        {
+            double t = 0;
+            bool found = AppAutomation.WaitForLoadedList(() => row(t), () => list(t), () => t, ms => t += ms / 1000.0);
+            return (found, t);
+        }
+        // Empty for 6 s, then projects, then rows; the topic row appears at 9 s: found, though later than any 4 s wait.
+        var loading = Run(t => t < 6 ? "0|0" : t < 7.5 ? "3|0" : "3|5", t => t >= 9);
+        Assert.True(loading.Found); Assert.InRange(loading.At, 9, 9.5);
+        // A loaded list without the row: stops 2 s after the list stopped changing, not after the bound.
+        var absent = Run(t => t < 1 ? "0|0" : "3|5", _ => false);
+        Assert.False(absent.Found); Assert.InRange(absent.At, 3, 3.5);
+        // A list that never shows anything: bounded at 30 s.
+        var never = Run(_ => "0|0", _ => false);
+        Assert.False(never.Found); Assert.InRange(never.At, 30, 30.5);
+        // Already shown: no wait at all.
+        Assert.Equal((true, 0.0), Run(_ => "3|5", _ => true));
+    }
+
     // 13/12/2026 17:33: Codex's updater restarted it without the debugging port and without any visible window; the
     // relay asked only visible windows to close, so it never got its port back. A windowless Codex is asked to close
     // (session-end, as its update does) only when no turn runs and its saved state proves no unsent draft.
