@@ -431,6 +431,22 @@ public sealed class EngineTests : IDisposable
         Assert.Contains($"[{AppTransport.Quote("切换项目：")},\"\"]", CodexLabels.JsMatch("changeProject"));
     }
 
+    // 13/12/2026: a wake that met the user in Codex was reported as a missing project (a failure) instead of a deferral.
+    [Fact]
+    public void A_user_in_Codex_defers_the_new_chat_step_instead_of_reporting_a_missing_project()
+    {
+        int presses = 0;
+        bool Press() { presses++; return true; }
+        Assert.Equal(("deferred", "Julien is using Codex or emergency stop active"), AppAutomation.NewChatStop(true, true, Press, "missing"));
+        Assert.Equal(("deferred", "Julien is using Codex or emergency stop active"), AppAutomation.NewChatStop(true, false, Press, "missing"));
+        Assert.Equal(0, presses);
+        Assert.Equal(("failed", "missing"), AppAutomation.NewChatStop(false, false, Press, "missing"));
+        Assert.Equal(0, presses);
+        Assert.Null(AppAutomation.NewChatStop(false, true, Press, "missing"));
+        Assert.Equal(1, presses);
+        Assert.Equal("failed", AppAutomation.NewChatStop(false, true, () => false, "missing")?.Status);
+    }
+
     // NexusRelay#16: with the sidebar collapsed, a topic's chat row was never visible, so every wake of an existing
     // topic was deferred. The sidebar is opened once, and only a sidebar Relay opened is closed again.
     [Fact]

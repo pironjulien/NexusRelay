@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.16] - 2026-12-13
+
+### Fixed
+- A Codex wake that meets the user in Codex is deferred and says so: it was reported as a failure, "Configured Codex
+  project Nexus Relay missing", although the project was there (seen in a real self-test on Codex 26.1209).
+
 ## [1.18.15] - 2026-12-13
 
 ### Fixed
@@ -1159,7 +1165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...HEAD
+[1.18.16]: https://github.com/pironjulien/NexusRelay/compare/v1.18.15...v1.18.16
 [1.18.15]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...v1.18.15
 [1.18.14]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...v1.18.14
 [1.18.13]: https://github.com/pironjulien/NexusRelay/compare/v1.18.12...v1.18.13

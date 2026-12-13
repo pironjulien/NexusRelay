@@ -63,6 +63,17 @@ public static partial class AppAutomation
     /// never resumed while the user kept the sidebar collapsed). <paramref name="opened"/> says Relay opened it, so that
     /// it is closed again afterwards.
     /// </summary>
+    // Why the new-chat step stops, if it does. The user taking over Codex is a deferral, never a missing project: on
+    // 13/12/2026 a wake that met Julien in Codex was logged as "Configured Codex project Nexus Relay missing" and counted
+    // as a failure. The button is pressed only when it was found and the user is away.
+    public static (string Status, string Reason)? NewChatStop(bool userPresent, bool buttonFound, Func<bool> press, string missingReason)
+    {
+        if (userPresent) return ("deferred", "Julien is using Codex or emergency stop active");
+        if (!buttonFound) return ("failed", missingReason);
+        if (!press()) return ("failed", "The project's new-chat button did not respond; nothing typed");
+        return null;
+    }
+
     public static bool RevealRow(Func<bool> visible, Func<bool> openSidebar, ref bool opened, double seconds = 4)
     {
         if (visible()) return true;
@@ -172,7 +183,8 @@ public static partial class AppAutomation
                 bool visible = RevealRow(() => AppTransport.Truth(page.Eval($"!!({row})")), () => !Present() && OpenSidebar(page), ref sidebarReopened);
                 // A collapsed sidebar also hid the user's open chat when the view was read: read it again (same mode only).
                 if (sidebarReopened && previous is null && beforeMode == Mode(page)) previous = Selected(page);
-                if (!visible || Present() || !page.Press(row) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
+                if (Present()) return Outcome("deferred", "Julien is using Codex or emergency stop active");
+                if (!visible || !page.Press(row) || !AppTransport.Wait(() => Selected(page) == known.Id)) return Outcome("deferred", "Topic chat is not visible; no duplicate created");
             }
             else
             {
@@ -203,8 +215,10 @@ public static partial class AppAutomation
                     page.Press(Home);
                     sidebarReopened |= OpenSidebar(page);
                 }
-                if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 2) || Present() || !(page.Press(relayButton) || page.Activate(relayButton)))
-                    return Outcome("failed", $"Configured Codex project {CodexSpace.Configured()["label"]} missing: {AppSessions.RelayDirectory}");
+                bool buttonFound = AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 2);
+                if (NewChatStop(Present(), buttonFound, () => page.Press(relayButton) || page.Activate(relayButton),
+                        $"Configured Codex project {CodexSpace.Configured()["label"]} missing: {AppSessions.RelayDirectory}") is { } stop)
+                    return Outcome(stop.Status, stop.Reason);
                 if (explicitSpace && !AppTransport.Wait(() => Selected(page) is null && ProjectName(page.Eval(CurrentProject)?.ToString()) == label))
                     return Outcome("failed", "New draft in the configured project was not confirmed; nothing typed");
             }
