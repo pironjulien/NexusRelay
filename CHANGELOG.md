@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.19] - 2026-12-13
+
+### Fixed
+- The relay gets Codex's debugging port back after Codex updates itself. Codex's updater closes it and Windows restarts
+  it with the arguments Codex registers (`--codex-update-attempt=…`), without the port and with no visible window
+  (notification area only). The relay asked only visible windows to close, so nothing was asked and every wake waited
+  ("Normal close was not confirmed"). With no visible window, no turn running and no unsent draft in Codex's saved
+  state, it now asks Codex's hidden windows to close with the same session-end messages Codex's update uses (Codex
+  saves each window, then closes), and starts it again with the port. Nothing is ever forced: a refusal, a running turn,
+  a draft or an unreadable state leaves Codex as it is, with that reason.
+
 ## [1.18.18] - 2026-12-13
 
 ### Fixed
@@ -1190,7 +1201,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...HEAD
+[1.18.19]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...v1.18.19
 [1.18.18]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...v1.18.18
 [1.18.17]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...v1.18.17
 [1.18.16]: https://github.com/pironjulien/NexusRelay/compare/v1.18.15...v1.18.16

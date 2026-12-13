@@ -151,8 +151,27 @@ public static partial class AppLifecycle
             using (var processes = Processes(app))
             {
                 var identities = processes.Select(p => (Process: p, Born: p.StartTime.ToUniversalTime().Ticks, Path: p.MainModule!.FileName)).ToList();
-                var ids = identities.Select(i => i.Process.Id).ToHashSet(); var windows = new List<nint>();
-                ForEachWindow(hwnd => { GetWindowThreadProcessId(hwnd, out uint pid); if (ids.Contains((int)pid) && IsWindowVisible(hwnd) && GetWindow(hwnd, 4) == 0) { windows.Add(hwnd); } });
+                var ids = identities.Select(i => i.Process.Id).ToHashSet(); var windows = new List<nint>(); var hidden = new List<nint>();
+                ForEachWindow(hwnd => { GetWindowThreadProcessId(hwnd, out uint pid); if (ids.Contains((int)pid) && GetWindow(hwnd, 4) == 0) { if (IsWindowVisible(hwnd)) windows.Add(hwnd); else if (ClassName(hwnd) == "Chrome_WidgetWin_1") hidden.Add(hwnd); } });
+                // 13/12/2026 17:33: Codex's own updater (Store route) closed Codex and Windows restarted it with the arguments
+                // Codex registers (RegisterApplicationRestart: --codex-update-attempt=…), without the debugging port, in
+                // its notification area: no visible window. WM_CLOSE went only to visible windows, so nothing was asked
+                // to close and every wake waited. Codex closes itself on the session-end messages the Store's update
+                // used (it saves each window on query-session-end and closes on session-end): with no window Julien
+                // could be using, no turn running and no unsent draft in its saved state, Relay asks the same.
+                if (app == "codex" && windows.Count == 0)
+                {
+                    if (HiddenCloseGuard(hidden.Count, Busy(app), AppAutomation.StoredNewChatDraft(AppAutomation.CodexStateFile)) is string held) return AppTransport.Result("deferred", held);
+                    foreach (nint window in hidden)
+                    {
+                        if (AppTransport.UserPresent(app) || AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Julien returned to Codex; nothing closed");
+                        if (SendMessageTimeoutW(window, 0x0011 /* WM_QUERYENDSESSION */, 0, EndSessionCloseApp, 0x0002 /* SMTO_ABORTIFHUNG */, 5000, out nint agreed) == 0 || agreed == 0)
+                            return AppTransport.Result("deferred", "Codex (no visible window) did not agree to close; nothing forced");
+                    }
+                    foreach (nint window in hidden) SendMessageTimeoutW(window, 0x0016 /* WM_ENDSESSION */, 1, EndSessionCloseApp, 0x0002, 5000, out _);
+                    if (!AppTransport.Wait(() => !Running(app), 10))
+                        foreach (nint window in hidden) PostMessageW(window, 0x0010, 0, 0); // after session-end Codex closes instead of hiding
+                }
                 foreach (nint window in windows)
                 {
                     if (RestartGuard(app, frozen, AppTransport.UserPresent(app) || AppTransport.EmergencyStop(), Busy(app), true) is string changed) return AppTransport.Result("deferred", changed);
@@ -218,6 +237,18 @@ public static partial class AppLifecycle
         return new() { ["status"] = ready ? "ready" : "failed", ["reason"] = ready ? null : $"{app} port did not become available", ["launched"] = true, ["restarted"] = restarted, ["frozen"] = frozen };
     }
     public static bool IsRunning(string app) => Running(app);
+    private const nint EndSessionCloseApp = 0x1; // ENDSESSION_CLOSEAPP: an installer or update needs the app closed.
+    /// <summary>
+    /// Why a Codex with no visible window must not be asked to close, or null when it may: it has at least one hidden
+    /// window to receive the request, no turn is running, and its saved state proves there is no unsent new-chat draft.
+    /// Without a visible window Julien cannot be typing in it.
+    /// </summary>
+    public static string? HiddenCloseGuard(int hiddenWindows, bool busy, (bool Proven, string? Draft) stored) =>
+        hiddenWindows == 0 ? "Codex runs without any window to ask to close; nothing forced"
+        : busy ? "An agent is working in Codex or its activity is unknown; restart postponed"
+        : !stored.Proven ? "Codex's saved state cannot be read, so an unsent draft cannot be ruled out; nothing closed"
+        : stored.Draft is not null ? "Julien has an unsent new-chat draft saved in Codex; nothing closed"
+        : null;
     /// <summary>
     /// Starts a closed Antigravity as it is, without a debugging port (the relay reaches it through its sidecar's
     /// official agentapi and Conversation API), its windows minimized without taking Julien's foreground. A running
@@ -303,5 +334,9 @@ public static partial class AppLifecycle
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShowWindowAsync(nint hwnd, int command);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetForegroundWindow(nint hwnd);
     [LibraryImport("user32.dll")] private static partial nint GetWindow(nint hwnd, uint command);
+    /// <summary>Electron's application windows (BrowserWindow): the ones Codex listens to for session-end.</summary>
+    private static unsafe string ClassName(nint hwnd) { char* buffer = stackalloc char[256]; int length = GetClassNameW(hwnd, buffer, 256); return new string(buffer, 0, Math.Max(0, length)); }
+    [LibraryImport("user32.dll")] private static unsafe partial int GetClassNameW(nint hwnd, char* name, int length);
+    [LibraryImport("user32.dll")] private static partial nint SendMessageTimeoutW(nint hwnd, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessageW(nint hwnd, uint message, nint wParam, nint lParam);
 }

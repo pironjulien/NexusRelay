@@ -805,6 +805,20 @@ public sealed class EngineTests : IDisposable
         Assert.NotNull(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":{\"text\":\"x\"}}}")));
     }
 
+    // 13/12/2026 17:33: Codex's updater restarted it without the debugging port and without any visible window; the
+    // relay asked only visible windows to close, so it never got its port back. A windowless Codex is asked to close
+    // (session-end, as its update does) only when no turn runs and its saved state proves no unsent draft.
+    [Fact]
+    public void A_windowless_codex_is_asked_to_close_only_when_nothing_of_julien_can_be_lost()
+    {
+        var none = (true, (string?)null);
+        Assert.Null(AppLifecycle.HiddenCloseGuard(2, false, none));
+        Assert.Contains("working", AppLifecycle.HiddenCloseGuard(2, true, none));
+        Assert.Contains("unsent new-chat draft", AppLifecycle.HiddenCloseGuard(2, false, (true, "texte")));
+        Assert.Contains("cannot be read", AppLifecycle.HiddenCloseGuard(2, false, (false, null)));
+        Assert.Contains("nothing forced", AppLifecycle.HiddenCloseGuard(0, false, none));
+    }
+
     [Fact]
     public void A_label_scan_timeout_defers_the_map_and_keeps_health_ok()
     {
