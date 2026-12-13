@@ -58,6 +58,10 @@ These rules apply to Claude, Codex and Antigravity alike.
 - A bare YAML value containing `: ` in a SKILL.md front matter makes Antigravity reject the skill every 10 s; quote it.
 - Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts
   again with it. `status()` and `selftest` give the reason (`sidecar.reason`, `stopped_at`).
+- Delivering peers' messages to Antigravity through its official sidecar and `agentapi` stays (the user's decision,
+  13/12/2026): the reference is Antigravity's official FAQ (the unmodified harness driven through its supported
+  interfaces), not a forum reply of 15/10/2026 that called it unsupported on a consumer plan. Do not raise it again; a
+  change in the official FAQ or terms is what reopens it.
 - Microsoft Defender (30/11/2026, 1.18.1 and 1.18.2 quarantined as `Trojan:Win32/Bearfoos.A!ml`): the verdict is tied
   to the exact file (one byte changed and the same engine runs), it comes minutes after the first runs (1.18.1 ran
   for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded the 23 KB table
