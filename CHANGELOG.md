@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.21] - 2026-12-13
+
+### Fixed
+- A Codex wake no longer gives up while Codex rests on its Settings, which replace the app's sidebar (no chat row, no
+  project, no sidebar toggle): every wake of a known topic said "Topic chat is not visible" within 50 ms. The wake
+  leaves Settings by their own "Back to app" button, and at the end opens them again from Codex's application menu, on
+  the Settings page that was open. The labels (settingsBack, openSettings, openSettingsMenu) are read from Codex
+  26.1209.5187 in every language it ships, and the built-in French and English table now holds every key.
+
 ## [1.18.20] - 2026-12-13
 
 ### Fixed
@@ -1210,7 +1219,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...HEAD
+[1.18.21]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...v1.18.21
 [1.18.20]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...v1.18.20
 [1.18.19]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...v1.18.19
 [1.18.18]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...v1.18.18

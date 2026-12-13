@@ -26,6 +26,11 @@ $labelIds = [ordered]@{
     clearProject = 'composer.localCwdDropdown.clearProject', "Don't work in a project"
     # Codex 26.1209: the sidebar toggle reads "Pin sidebar" while a collapsed sidebar is shown as a preview.
     pinSidebar   = 'app.sidebar.pinPreview', 'Pin sidebar'
+    # Codex 26.1209: Settings replaces the app's sidebar; a wake leaves it by its back button and opens it again from the
+    # application menu (Settings, or Settings… in the command menu).
+    settingsBack = 'settings.nav.back', 'Back to app'
+    openSettings = 'codex.command.settings', 'Settings'
+    openSettingsMenu = 'codex.commandMenuTitle.settings', 'Settings…'
 }
 
 $package = Get-AppxPackage | Where-Object Name -eq 'OpenAI.Codex' | Sort-Object { [version]$_.Version } | Select-Object -Last 1

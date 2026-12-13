@@ -137,6 +137,29 @@ public static partial class AppAutomation
         !stored.Proven ? "Codex's saved state cannot be read, so the absence of an unsent new-chat draft of Julien's cannot be proven; nothing touched"
         : stored.Draft is not null ? "Julien has an unsent new-chat draft saved in Codex (hidden from the current view); a new topic would carry it into the relay's project; nothing touched"
         : null;
+    /// <summary>The application menus of Codex's own menu bar (File, Edit…), as elements that open a menu.</summary>
+    private const string MenuBarTriggers = "[...document.querySelectorAll('[role=menubar] [role=menuitem][aria-haspopup]')].filter(e=>e.getClientRects().length)";
+    /// <summary>
+    /// Opens Codex's Settings again from its application menu (as Julien would), then the Settings page he had open
+    /// (its navigation entry marked current when the wake started). False when it could not be done.
+    /// </summary>
+    private static bool ReopenSettings(CdpPage page, JsonArray? view)
+    {
+        string[] entries = [.. CodexLabels.All("openSettings"), .. CodexLabels.All("openSettingsMenu")];
+        int menus = (page.Eval(MenuBarTriggers + ".length")?.GetValue<int>()) ?? 0;
+        bool opened = false;
+        for (int i = 0; i < menus && !opened; i++)
+        {
+            if (AppTransport.UserPresent("codex") || AppTransport.EmergencyStop()) return false;
+            if (!page.Press(MenuBarTriggers + $"[{i}]")) continue;
+            opened = AppTransport.Wait(() => page.Press(MenuItem(entries)), 1);
+            if (!opened) page.Escape();
+        }
+        if (!opened || !AppTransport.Wait(() => AppTransport.Truth(page.Eval(SettingsShown)), 3)) return false;
+        foreach (string label in (view ?? []).Select(n => n?.ToString() ?? "").Reverse())
+            if (page.Press($"[...document.querySelectorAll('[data-settings-panel-slug]')].find(e=>e.getClientRects().length&&(e.getAttribute('aria-label')||e.innerText||'').trim()==={AppTransport.Quote(label)})")) break;
+        return true;
+    }
     private const string SettingsShown ="[...document.querySelectorAll('[data-settings-panel-slug]')].some(e=>e.getClientRects().length)";
     /// <summary>What Codex's sidebar lists at this instant (projects, chat rows): it grows while the list loads.</summary>
     private const string SidebarList = "(()=>{const v=s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length).length;return v('[data-sidebar-project-container-id]')+'|'+v('[data-app-action-sidebar-thread-row]')})()";
@@ -235,7 +258,8 @@ public static partial class AppAutomation
     public static JsonObject WakeCodex(RelayBox box, List<RelayMessage> messages, Action? beforeSubmit = null)
     {
         if (!AppTransport.Locks["codex"].Wait(0)) return AppTransport.Result("deferred", "Codex interface already in use by Relay");
-        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false, touched = false;
+        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false, touched = false, settingsLeft = false;
+        JsonNode? settingsView = null;
         CdpPage? page = null;
         string? previous = null, beforeMode = null;
         string project = "", text = WakeText(messages.Select(m => m.Id));
@@ -264,6 +288,18 @@ public static partial class AppAutomation
             // no gesture until Codex's persisted state proves there is none.
             if (known is null && NewTopicHold(StoredNewChatDraft(CodexStateFile)) is string hold) return Outcome("deferred", hold);
             touched = true;
+            // Codex's Settings replace the app's sidebar: no chat row, no project, no sidebar toggle. Julien left Codex
+            // there (13/12/2026: every wake of a known topic then said "Topic chat is not visible" within 50 ms). Leave
+            // Settings by its own back button, then come back to the same Settings page at the end.
+            if (AppTransport.Truth(page.Eval(SettingsShown)))
+            {
+                settingsView = view;
+                if (!page.Click(CodexLabels.All("settingsBack")) || !AppTransport.Wait(() => !AppTransport.Truth(page.Eval(SettingsShown)), 3))
+                    return Outcome("deferred", "Codex shows its Settings and their \"Back to app\" button did not respond");
+                settingsLeft = true;
+                AppTransport.Wait(() => Selected(page) is not null || page.Eval(SidebarList)?.ToString() is string shown && shown != "0|0", 3);
+                previous = Selected(page); view = page.Eval(View); beforeMode = Mode(page); project = page.Eval(CurrentProject)?.ToString() ?? "";
+            }
             if (!SetMode(page, "Codex")) return Outcome("failed", "Codex mode not selected");
             if (known is not null)
             {
@@ -389,6 +425,7 @@ public static partial class AppAutomation
                             foreach (string label in labels.Select(n => n?.ToString() ?? "").Reverse()) if (page.Click(label)) break;
                         if (beforeMode is not null) result["mode_restored"] = SetMode(page, beforeMode);
                         if (sidebarReopened) result["sidebar_restored"] = page.Click(CodexLabels.All("hideSidebar"));
+                        if (settingsLeft) result["settings_restored"] = ReopenSettings(page, settingsView as JsonArray);
                     }
                     else result["restore_skipped"] = "Julien returned to Codex";
                 }

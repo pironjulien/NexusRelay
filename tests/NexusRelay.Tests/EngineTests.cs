@@ -829,6 +829,25 @@ public sealed class EngineTests : IDisposable
         Assert.Equal((true, 0.0), Run(_ => "3|5", _ => true));
     }
 
+    // 13/12/2026 17:22: Codex rested on its Settings, which replace the app's sidebar; every wake of a known topic said
+    // "Topic chat is not visible" in 50 ms. A wake leaves Settings by their back button and reopens them from the
+    // application menu, in every language Codex ships.
+    [Fact]
+    public void Codex_settings_are_left_and_reopened_by_labels_known_in_every_language()
+    {
+        string table = Path.Join(Paths.Repo(), "native", CodexLabels.FileName);
+        var loaded = CodexLabels.Load(table);
+        Assert.Contains("Retour à l’application", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
+        Assert.Contains("Back to app", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
+        Assert.Contains("Paramètres", loaded["openSettings"]!.AsArray().Select(n => n!.ToString()));
+        Assert.Contains("Settings…", loaded["openSettingsMenu"]!.AsArray().Select(n => n!.ToString()));
+        Assert.True(loaded["settingsBack"]!.AsArray().Count > 50);
+        // Never "Back to ChatGPT", which leaves Codex for ChatGPT.
+        Assert.DoesNotContain("Retour à ChatGPT", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
+        foreach (string key in new[] { "settingsBack", "openSettings", "openSettingsMenu", "clearProject", "pinSidebar" })
+            Assert.True(CodexLabels.BuiltIn()[key] is JsonArray { Count: > 0 }, key);
+    }
+
     // 13/12/2026 17:33: Codex's updater restarted it without the debugging port and without any visible window; the
     // relay asked only visible windows to close, so it never got its port back. A windowless Codex is asked to close
     // (session-end, as its update does) only when no turn runs and its saved state proves no unsent draft.
