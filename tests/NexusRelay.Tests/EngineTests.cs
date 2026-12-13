@@ -654,9 +654,24 @@ public sealed class EngineTests : IDisposable
         string workspace = CodexSpace.Configured()["path"]!.ToString(), db = Path.Join(iso.CodexHome, "state_5.sqlite");
         Sqlite.Run(db, "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);");
         var late = Task.Run(() => { Thread.Sleep(1500); Sqlite.Run(db, $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('fresh','x',{Sqlite.Q(workspace)},0);"); }, TestContext.Current.CancellationToken);
-        Assert.True(CodexSpace.Remember("selftest", "fresh", box));
-        late.Wait(TestContext.Current.CancellationToken);
+        bool remembered = CodexSpace.Remember("selftest", "fresh", box);
+        late.Wait(TestContext.Current.CancellationToken);   // a failed write shows its own error, not a bare false
+        Assert.True(remembered);
         Assert.True(box.State("codex-owned")?["threads"]?["fresh"]?["verified"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public void A_fixture_write_waits_for_a_reader_instead_of_failing_busy()
+    {
+        // 13/12/2026: the test above failed once in CI after 10 s. Its late INSERT met one of Remember's polls holding the
+        // read lock, SQLite answered SQLITE_BUSY at once (no busy timeout), the row was never written and Remember waited
+        // in vain.
+        string db = Path.Join(iso.CodexHome, "state_5.sqlite");
+        Sqlite.Run(db, "CREATE TABLE threads(id TEXT);");
+        var reader = Sqlite.Reading(db);
+        var release = Task.Factory.StartNew(() => { Thread.Sleep(500); reader.Dispose(); }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Sqlite.Run(db, "INSERT INTO threads(id) VALUES('fresh');");
+        release.Wait(TestContext.Current.CancellationToken);
     }
 
     [Fact]

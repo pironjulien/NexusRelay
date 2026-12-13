@@ -15,12 +15,27 @@ internal static partial class Sqlite
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_open_v2", StringMarshalling = StringMarshalling.Utf8), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int Open(string path, out nint db, int flags, nint vfs);
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_exec", StringMarshalling = StringMarshalling.Utf8), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int Exec(nint db, string sql, nint callback, nint arg, out nint error);
     [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_close"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int Close(nint db);
+    [LibraryImport("winsqlite3.dll", EntryPoint = "sqlite3_busy_timeout"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])] private static partial int BusyTimeout(nint db, int milliseconds);
     public static string Q(string text) => "'" + text.Replace("'", "''") + "'";
     public static void Run(string path, string sql)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         Assert.Equal(0, Open(path, out nint db, 0x02 | 0x04, 0));
+        // A write waits for the engine's reads (each poll holds the read lock for one query) rather than failing at once
+        // with SQLITE_BUSY; 10 s, the longest wait of a test that polls while a fixture writes.
+        Assert.Equal(0, BusyTimeout(db, 10_000));
         try { Assert.Equal(0, Exec(db, sql, 0, 0, out _)); } finally { _ = Close(db); }
+    }
+    /// <summary>A reader inside a transaction (shared lock held) until disposed, as the engine's polls hold one.</summary>
+    public static IDisposable Reading(string path)
+    {
+        Assert.Equal(0, Open(path, out nint db, 0x01, 0));
+        Assert.Equal(0, Exec(db, "BEGIN; SELECT count(*) FROM sqlite_master;", 0, 0, out _));
+        return new Reader(db);
+    }
+    private sealed class Reader(nint db) : IDisposable
+    {
+        public void Dispose() { _ = Exec(db, "COMMIT;", 0, 0, out _); _ = Close(db); }
     }
 }
 
