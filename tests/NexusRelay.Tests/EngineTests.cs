@@ -776,6 +776,35 @@ public sealed class EngineTests : IDisposable
         Assert.False(AppAutomation.KeepsUserDraft(false, null, "Ctrl+N", settingsShown: true)); // a Settings field, no draft
     }
 
+    // Codex left on Settings (or any view without the composer) still keeps its new-chat draft in its saved state: a new
+    // topic's wake reads it before any gesture and waits while it holds Julien's text, or while its absence cannot be shown.
+    [Fact]
+    public void A_new_topic_waits_for_a_hidden_new_chat_draft_saved_by_codex()
+    {
+        string file = Path.Join(iso.Root, ".codex-global-state.json");
+        (bool, string?) Stored(string atoms) { File.WriteAllText(file, "{\"electron-persisted-atom-state\":" + atoms + "}"); return AppAutomation.StoredNewChatDraft(file); }
+        static string Doc(string text) => "{\"prompt\":{\"document\":{\"type\":\"doc\",\"attrs\":{},\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":" + System.Text.Json.JsonSerializer.Serialize(text) + "}]}]},\"plainTextMode\":false},\"pullRequestChecks\":[]}";
+        const string id = "client-new-thread:47e80813-024b-4d43-a685-e756b53ad9ed";
+        string identities = "\"draft-thread-identities-v1\":{\"new-conversation\":\"" + id + "\"}";
+        // Julien's hidden draft: held, with a clear reason.
+        var hidden = Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc("Texte que Julien n'a pas envoyé") + "}}");
+        Assert.Equal((true, "Texte que Julien n'a pas envoyé"), hidden);
+        Assert.Contains("unsent new-chat draft", AppAutomation.NewTopicHold(hidden));
+        // No draft for the new-chat thread (drafts of existing chats are theirs), an empty one, or Relay's leftover: go on.
+        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"local:019a\":" + Doc("brouillon d'un chat existant") + "}}")));
+        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc("   ") + "}}")));
+        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc(AppAutomation.WakeText(["20261213T150000000-000001"])) + "}}")));
+        Assert.Null(AppAutomation.NewTopicHold(Stored("{\"composer-prompt-drafts-v2\":{}}")));                    // no new-chat thread yet
+        // Absence not provable: no file, unreadable JSON, unknown shapes.
+        File.Delete(file);
+        Assert.NotNull(AppAutomation.NewTopicHold(AppAutomation.StoredNewChatDraft(file)));
+        File.WriteAllText(file, "{not json");
+        Assert.NotNull(AppAutomation.NewTopicHold(AppAutomation.StoredNewChatDraft(file)));
+        Assert.NotNull(AppAutomation.NewTopicHold(Stored("null")));
+        Assert.NotNull(AppAutomation.NewTopicHold(Stored("{\"draft-thread-identities-v1\":[]}")));
+        Assert.NotNull(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":{\"text\":\"x\"}}}")));
+    }
+
     [Fact]
     public void A_label_scan_timeout_defers_the_map_and_keeps_health_ok()
     {

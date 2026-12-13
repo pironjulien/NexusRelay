@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.18] - 2026-12-13
+
+### Fixed
+- A Codex wake for a new topic makes no gesture (mode, project) while Julien's unsent new-chat draft is hidden from the
+  current view (Codex left on its Settings, or showing another chat): before any gesture it reads Codex's saved state
+  (`.codex-global-state.json`, read only) and waits while that draft holds Julien's text, or while its absence cannot
+  be shown (file missing or unreadable, unknown shape), with that reason. Drafts of existing chats, an empty draft and
+  Relay's own leftover wake text never hold a wake.
+
 ## [1.18.17] - 2026-12-13
 
 ### Fixed
@@ -1181,7 +1190,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.18...HEAD
+[1.18.18]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...v1.18.18
 [1.18.17]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...v1.18.17
 [1.18.16]: https://github.com/pironjulien/NexusRelay/compare/v1.18.15...v1.18.16
 [1.18.15]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...v1.18.15

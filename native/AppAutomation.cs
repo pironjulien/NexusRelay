@@ -90,7 +90,54 @@ public static partial class AppAutomation
     /// </summary>
     public static bool KeepsUserDraft(bool knownTopic, string? previousChat, string? composer, bool settingsShown = false) =>
         !knownTopic && previousChat is null && !settingsShown && !string.IsNullOrWhiteSpace(composer) && !IsRelayDraft(composer);
-    private const string SettingsShown = "[...document.querySelectorAll('[data-settings-panel-slug]')].some(e=>e.getClientRects().length)";
+    /// <summary>Codex's persisted interface state: its new-chat draft survives there while no composer shows it.</summary>
+    public static string CodexStateFile => Path.Join(AppSessions.CodexHome, ".codex-global-state.json");
+    /// <summary>
+    /// The text of the new-chat draft Codex keeps, read only from its persisted state
+    /// (<c>electron-persisted-atom-state</c>: <c>draft-thread-identities-v1</c> names the new-chat threads,
+    /// <c>composer-prompt-drafts-v2</c> keeps each one's prompt as a rich-text document). <c>Proven</c> is false when the
+    /// absence of a draft cannot be shown: file missing or unreadable, or a shape this engine does not know. A Relay
+    /// leftover wake text is not a draft of Julien's.
+    /// </summary>
+    public static (bool Proven, string? Draft) StoredNewChatDraft(string stateFile)
+    {
+        JsonObject? atoms;
+        try
+        {
+            using var stream = new FileStream(stateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            atoms = (JsonNode.Parse(stream) as JsonObject)?["electron-persisted-atom-state"] as JsonObject;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return (false, null); }
+        if (atoms is null) return (false, null);
+        if (atoms["draft-thread-identities-v1"] is not JsonObject identities) return atoms.ContainsKey("draft-thread-identities-v1") ? (false, null) : (true, null);
+        var drafts = atoms["composer-prompt-drafts-v2"];
+        if (drafts is not null and not JsonObject) return (false, null);
+        foreach (var (_, id) in identities)
+        {
+            if (id?.GetValueKind() != System.Text.Json.JsonValueKind.String) return (false, null);
+            if (drafts?[id.ToString()] is not JsonNode draft) continue;
+            if (draft["prompt"] is not JsonObject prompt) return (false, null);
+            var text = new System.Text.StringBuilder();
+            void Walk(JsonNode? node, int depth)
+            {
+                if (depth > 64 || node is null) return;
+                if (node is JsonObject item) { if (item["text"] is JsonValue value && value.TryGetValue<string>(out string? piece)) text.Append(piece); foreach (var (_, child) in item) if (child is JsonObject or JsonArray) Walk(child, depth + 1); }
+                else if (node is JsonArray list) { text.Append('\n'); foreach (var child in list) Walk(child, depth + 1); }
+            }
+            Walk(prompt["document"] ?? prompt, 0);
+            string found = text.ToString().Trim();
+            // A draft with something other than text (an image, a file) is Julien's too.
+            bool attachments = draft.AsObject().Any(p => p.Key != "prompt" && p.Value is JsonArray { Count: > 0 } && p.Key != "pullRequestChecks");
+            if (found.Length > 0 && !IsRelayDraft(found) || attachments) return (true, found.Length > 0 ? found : "(attachments)");
+        }
+        return (true, null);
+    }
+    /// <summary>Why a new topic's wake waits for the stored new-chat draft, or null when it may go on.</summary>
+    public static string? NewTopicHold((bool Proven, string? Draft) stored) =>
+        !stored.Proven ? "Codex's saved state cannot be read, so the absence of an unsent new-chat draft of Julien's cannot be proven; nothing touched"
+        : stored.Draft is not null ? "Julien has an unsent new-chat draft saved in Codex (hidden from the current view); a new topic would carry it into the relay's project; nothing touched"
+        : null;
+    private const string SettingsShown ="[...document.querySelectorAll('[data-settings-panel-slug]')].some(e=>e.getClientRects().length)";
     public static bool RevealRow(Func<bool> visible, Func<bool> openSidebar, ref bool opened, double seconds = 4)
     {
         if (visible()) return true;
@@ -191,6 +238,9 @@ public static partial class AppAutomation
             // Checked before any gesture (mode, project, chat): only a new topic is held, and only by Julien's new-chat text.
             if (KeepsUserDraft(known is not null, previous, page.Eval(ComposerText)?.ToString(), AppTransport.Truth(page.Eval(SettingsShown))))
                 return Outcome("deferred", "Julien's unsent draft is open in a new chat (Codex keeps one new-chat draft for every project); nothing touched");
+            // The same draft may be hidden (Settings or another page open, an existing chat shown): a new topic's wake makes
+            // no gesture until Codex's persisted state proves there is none.
+            if (known is null && NewTopicHold(StoredNewChatDraft(CodexStateFile)) is string hold) return Outcome("deferred", hold);
             touched = true;
             if (!SetMode(page, "Codex")) return Outcome("failed", "Codex mode not selected");
             if (known is not null)
