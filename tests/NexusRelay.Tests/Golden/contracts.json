@@ -2204,11 +2204,13 @@
      "labels": [
       "Nouveau chat",
       "New chat"
-     ]
+     ],
+     "needs": "app_view"
     },
     "MODE": {
      "popup": "menu",
-     "aria_re": "^(Changer de mode|Switch mode)"
+     "aria_re": "^(Changer de mode|Switch mode)",
+     "needs": "app_view"
     },
     "CHAT_ACTIONS": {
      "popup": "menu",

@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.17] - 2026-12-13
+
+### Fixed
+- Codex's interface map no longer reports its new-chat button and mode switch as gone on Codex 26.1209. The survey read
+  its label index from `app.asar` only, where 26.1209 keeps just its native menus (275 labels instead of the whole
+  interface, now in `webview.asar` as one gzip table per language): every other label was masked, and the mode switch
+  could not be recognised. It also began while Codex showed its Settings, whose sidebar replaces the app's: landmarks
+  that live in the app's sidebar are now "unverifiable" there, never "gone". A map made by the earlier survey for the
+  installed Codex is surveyed again once.
+- A Codex wake for a new topic waits, before any gesture, while Julien has typed an unsent draft in a new chat: Codex
+  26.1209 keeps one new-chat draft for every project, so the wake would have carried it into the relay's project and
+  switched modes and projects around it. Resuming a known topic, and drafts kept in existing chats, never hold a wake
+  (thanks to Doplars, #16).
+- Restoring Julien's project by its name opens a project only when its new-chat button is unique (or Codex shows the
+  same project twice): two projects with that name open neither (#16).
+
 ## [1.18.16] - 2026-12-13
 
 ### Fixed
@@ -1165,7 +1181,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.17...HEAD
+[1.18.17]: https://github.com/pironjulien/NexusRelay/compare/v1.18.16...v1.18.17
 [1.18.16]: https://github.com/pironjulien/NexusRelay/compare/v1.18.15...v1.18.16
 [1.18.15]: https://github.com/pironjulien/NexusRelay/compare/v1.18.14...v1.18.15
 [1.18.14]: https://github.com/pironjulien/NexusRelay/compare/v1.18.13...v1.18.14

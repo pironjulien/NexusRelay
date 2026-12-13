@@ -25,7 +25,10 @@ public static partial class NativeCards
     private static string Norm(string value) => Regex.Replace(string.Concat(value.Normalize(NormalizationForm.FormKD).ToLowerInvariant().Replace("ß","ss",StringComparison.Ordinal).Where(c=>CharUnicodeInfo.GetUnicodeCategory(c)!=UnicodeCategory.NonSpacingMark)), @"\s+", " ").Trim();
     private static void CheckApp(string app) { if (app is not ("codex" or "antigravity")) throw new RelayError("Expected app codex or antigravity"); }
     public static bool Complete(JsonObject? card) => card?["elements"] is JsonArray { Count: > 0 } && card["live"]?["status"]?.ToString() == "complet" && AppTransport.Truth(card["live"]?["view_restored"]);
-    public static bool Fresh(JsonObject? card, string version) => card?["version"]?.ToString() == version && Complete(card);
+    /// <summary>Survey format: 2 reads Codex 26.1209's label tables (webview.asar) and records whether the start view
+    /// showed the app's sidebar. A card of an earlier format for the installed version is surveyed again once.</summary>
+    public const int CardFormat = 2;
+    public static bool Fresh(JsonObject? card, string version) => card?["version"]?.ToString() == version && Complete(card) && (card["format"] is JsonValue format && format.TryGetValue<int>(out int value) ? value : 1) >= CardFormat;
     public static List<JsonObject> Cards(string app)
     {
         CheckApp(app);
@@ -109,7 +112,7 @@ public static partial class NativeCards
         foreach(var pair in Ui["landmarks"]![app]!.AsObject())
         {
             var rule=pair.Value!.AsObject();var hits=items.Where(e=>Matches(e,rule)).ToList();
-            if(hits.Count==0&&rule["needs"] is JsonValue need&&context is not null&&!AppTransport.Truth(context[need.ToString()])){result[pair.Key]=new JsonObject{["unverified"]=RelayPaths.Tr("unverifiable: no chat open at the start of the survey","non vérifiable : aucun chat ouvert au départ du relevé")};continue;}
+            if(hits.Count==0&&rule["needs"] is JsonValue need&&context is not null&&!AppTransport.Truth(context[need.ToString()])){result[pair.Key]=new JsonObject{["unverified"]=need.ToString()=="app_view"?RelayPaths.Tr("unverifiable: the survey started without the app's sidebar (Settings open or sidebar collapsed)","non vérifiable : relevé commencé sans la barre latérale de l'appli (Paramètres ouverts ou barre repliée)"):RelayPaths.Tr("unverifiable: no chat open at the start of the survey","non vérifiable : aucun chat ouvert au départ du relevé")};continue;}
             var empty=items.FirstOrDefault(e=>(rule["unless"] as JsonArray??[]).Any(label=>label?.ToString()==e["aria"]?.ToString()||label?.ToString()==e["text"]?.ToString()));
             if(hits.Count==0&&empty is not null){result[pair.Key]=new JsonObject{["unverified"]=RelayPaths.Tr($"unverifiable: “{Label(empty)}” ({WherePath(empty)})",$"non vérifiable : « {Label(empty)} » ({WherePath(empty)})")};continue;}
             var paths=hits.Select(WherePath).Distinct().OrderBy(p=>p.Count(c=>c=='>')).ThenBy(p=>!p.StartsWith("vue de départ",StringComparison.Ordinal)).ThenBy(p=>p,StringComparer.Ordinal).ToList();
@@ -198,6 +201,21 @@ public static partial class NativeCards
         if(BitConverter.ToUInt32(head,0)!=4||headerSize<8||length>headerSize-8||8L+headerSize>stream.Length)throw new IOException("ASAR header bounds invalid");
         var jsonHeader=reader.ReadBytes((int)length);if(jsonHeader.Length!=length)throw new IOException("Truncated ASAR header");
         var tree = JsonNode.Parse(jsonHeader) as JsonObject ?? throw new IOException("ASAR header invalid"); var result = new JsonObject();
+        // Codex 26.1209 moved its interface to webview.asar, where each language is a gzip JSON array of texts
+        // (<language>.keys.<key set>.<content>.json.codex-gzip) in the order of its key set's id list
+        // (keys.<key set>.json.codex-gzip). Read from app.asar alone, the index of 26.1209 held only the 275 native menu
+        // labels: every other label was masked to "*", and the MODE landmark ("Changer de mode, mode actuel : {mode}")
+        // could no longer be recognised.
+        JsonObject? tables = null; var keyLists = new Dictionary<string, JsonObject>(StringComparer.Ordinal); string? keySet = null;
+        string Read(JsonObject child, bool packed)
+        {
+            if(!long.TryParse(child["offset"]!.ToString(),out long offset)||child["size"] is not JsonValue lengthNode||!lengthNode.TryGetValue<int>(out int size)||offset<0||size<0||size>16*1024*1024||offset>stream.Length-(8L+headerSize)||size>stream.Length-(8L+headerSize)-offset)throw new IOException("ASAR locale asset bounds invalid");
+            stream.Position = 8L + headerSize + offset;var asset=reader.ReadBytes(size);if(asset.Length!=size)throw new IOException("Truncated ASAR locale asset");
+            if (!packed) return Encoding.UTF8.GetString(asset);
+            using var gzip = new System.IO.Compression.GZipStream(new MemoryStream(asset), System.IO.Compression.CompressionMode.Decompress); using var plain = new MemoryStream(); var buffer = new byte[81920]; int read;
+            while ((read = gzip.Read(buffer)) > 0) { plain.Write(buffer, 0, read); if (plain.Length > 64 * 1024 * 1024) throw new IOException("ASAR locale table exceeds bound"); }
+            return Encoding.UTF8.GetString(plain.ToArray());
+        }
         void Walk(JsonObject node, string prefix,int depth=0)
         {
             if(depth>64)throw new IOException("ASAR hierarchy exceeds bound");
@@ -207,14 +225,37 @@ public static partial class NativeCards
                 if (child["files"] is JsonObject) { Walk(child, name,depth+1); continue; }
                 bool locale = name.StartsWith("/webview/assets/", StringComparison.Ordinal) && key.StartsWith(language + "-", StringComparison.Ordinal) && name.EndsWith(".js", StringComparison.Ordinal);
                 bool menu = name == "/native-menu-locales/" + language + ".json";
-                if ((!locale && !menu) || child["offset"] is null) continue;
-                if(!long.TryParse(child["offset"]!.ToString(),out long offset)||child["size"] is not JsonValue lengthNode||!lengthNode.TryGetValue<int>(out int size)||offset<0||size<0||size>16*1024*1024||offset>stream.Length-(8L+headerSize)||size>stream.Length-(8L+headerSize)-offset)throw new IOException("ASAR locale asset bounds invalid");
-                stream.Position = 8L + headerSize + offset;var asset=reader.ReadBytes(size);if(asset.Length!=size)throw new IOException("Truncated ASAR locale asset");string source = Encoding.UTF8.GetString(asset);
+                bool inLocales = name.StartsWith("/webview/assets/locales/", StringComparison.Ordinal) && key.EndsWith(".json.codex-gzip", StringComparison.Ordinal);
+                var table = inLocales ? Regex.Match(key, "^" + Regex.Escape(language) + @"\.keys\.([0-9a-f]+)\.[0-9a-f]+\.json\.codex-gzip$", RegexOptions.None, TimeSpan.FromSeconds(1)) : Match.Empty;
+                var ids = inLocales ? Regex.Match(key, @"^keys\.([0-9a-f]+)\.json\.codex-gzip$", RegexOptions.None, TimeSpan.FromSeconds(1)) : Match.Empty;
+                if ((!locale && !menu && !table.Success && !ids.Success) || child["offset"] is null) continue;
+                if (table.Success) { keySet = table.Groups[1].Value; tables = child; continue; }
+                if (ids.Success) { keyLists[ids.Groups[1].Value] = child; continue; }
+                string source = Read(child, false);
                 if (menu) foreach (var (entry, text) in (JsonNode.Parse(source) as JsonObject ?? new()).Select(e => (e.Key, e.Value is JsonValue v && v.TryGetValue<string>(out string? t) ? t : null)).Where(p => p.Item2 is not null)) result["menu:" + entry] = text;
                 if (locale) foreach (Match match in LocaleEntry().Matches(source)) result[match.Groups[1].Value] = Unescape(match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value);
             }
         }
-        Walk(tree, ""); return result;
+        Walk(tree, "");
+        if (tables is not null && keySet is not null)
+        {
+            if (!keyLists.TryGetValue(keySet, out var list)) throw new IOException($"ASAR key list {keySet} missing for {language}");
+            var texts = JsonNode.Parse(Read(tables, true)) as JsonArray ?? throw new IOException("ASAR locale table is not a list");
+            var names = JsonNode.Parse(Read(list, true)) as JsonArray ?? throw new IOException("ASAR key list is not a list");
+            if (texts.Count != names.Count) throw new IOException($"ASAR locale table of {language} has {texts.Count} texts for {names.Count} keys");
+            for (int i = 0; i < names.Count; i++) if (names[i] is JsonValue id && id.TryGetValue<string>(out string? entry) && texts[i] is JsonValue value && value.TryGetValue<string>(out string? text)) result[entry] = text;
+        }
+        return result;
+    }
+    /// <summary>The label index of an installed Codex: its interface archive (webview.asar since 26.1209, app.asar
+    /// before) and its native menus (app.asar).</summary>
+    private static readonly string[] CodexArchives = ["app.asar", "webview.asar"];
+    public static JsonObject CodexIndexOf(string resources, string language)
+    {
+        var index = new JsonObject();
+        foreach (string archive in CodexArchives.Select(name => Path.Join(resources, name)).Where(File.Exists))
+            foreach (var (key, value) in CodexIndex(archive, language).ToList()) index[key] = value?.DeepClone();
+        return index;
     }
     public static JsonObject Survey(string app, Action? heartbeat = null)
     {
@@ -229,7 +270,7 @@ public static partial class NativeCards
             if (AppTransport.Truth(page.Eval(Ui["draft"]!.ToString())) || (page.Eval(Ui["layers"]!.ToString())?.GetValue<int>() ?? 0) != 0 || app=="antigravity"&&AppTransport.Truth(page.Eval(Ui["agy_running"]!.ToString()))) return AppTransport.Result("deferred", "Existing draft, open menu or running turn is preserved");
             string version = AppVersion(executable) ?? File.GetLastWriteTimeUtc(executable).ToString("O");
             JsonObject index; var known = new HashSet<string>();
-            if (app == "codex") { string language = page.Eval("document.documentElement.lang")?.ToString() ?? "fr-FR"; index = CodexIndex(Path.Join(Path.GetDirectoryName(executable)!, "resources", "app.asar"), language); }
+            if (app == "codex") { string language = page.Eval("document.documentElement.lang")?.ToString() ?? "fr-FR"; index = CodexIndexOf(Path.Join(Path.GetDirectoryName(executable)!, "resources"), language); }
             else
             {
                 const string bundle = """
@@ -274,6 +315,9 @@ public static partial class NativeCards
             var before = page.Eval(viewScript); var View0 = before?.DeepClone(); (View0 as JsonObject)?.Remove("layers"); bool restored = false; string outcome = "complet";
             // Antigravity marks no open conversation with aria-current: its conversation view or sidebar rows tell instead.
             bool chatShown = spec["chat_view"]?.ToString() is {Length:>0} chatView && AppTransport.Truth(page.Eval("!!document.querySelector(" + AppTransport.Quote(chatView) + ")"));
+            // Codex's sidebar holds its new-chat button and mode switch: a survey that starts on Settings (13/12/2026,
+            // Codex 26.1209) or with the sidebar collapsed cannot see them, which is not their disappearance.
+            bool appView = AppTransport.Truth(page.Eval("[...document.querySelectorAll(" + AppTransport.Quote(spec["pages"]!.ToString()) + ")].some(e=>e.getClientRects().length)"));
             // After an interruption the survey still undoes its own navigation, never the user's, and nothing under an emergency stop.
             var stop = blocked; var halt = halted ?? (() => false); var owned = new List<JsonNode?>();
             JsonNode? View() { var view = page.Eval(viewScript)?.DeepClone(); (view as JsonObject)?.Remove("layers"); return view; }
@@ -357,9 +401,9 @@ public static partial class NativeCards
                     catch (Exception e) { outcome = "interrompu : " + e.Message; } // Boundary: a failed view restore is reported in the card, never thrown.
                 }
             }
-            var live = new JsonObject { ["status"] = outcome, ["pages"] = pages, ["menus"] = visitedMenus.Count, ["view_restored"] = restored, ["chat_open"] = chatShown || (before?["current"] as JsonArray ?? []).OfType<JsonObject>().Any(e=>e["data"]?["data-app-action-sidebar-thread-id"] is not null) };
+            var live = new JsonObject { ["status"] = outcome, ["pages"] = pages, ["menus"] = visitedMenus.Count, ["view_restored"] = restored, ["app_view"] = appView, ["chat_open"] = chatShown ||(before?["current"] as JsonArray ?? []).OfType<JsonObject>().Any(e=>e["data"]?["data-app-action-sidebar-thread-id"] is not null) };
             var marks = LandmarkStatus(app,elements.OfType<JsonObject>(),live);
-            return new JsonObject { ["app"] = app, ["version"] = version, ["surveyed_at"] = RelayBox.NowIso(), ["elements"] = elements, ["index"] = index.DeepClone(), ["landmarks"] = marks, ["live"] = live };
+            return new JsonObject { ["app"] = app, ["version"] = version, ["format"] = CardFormat, ["surveyed_at"] = RelayBox.NowIso(), ["elements"] = elements, ["index"] = index.DeepClone(), ["landmarks"] = marks, ["live"] = live };
     }
     // A packaged app (Codex) ships a Chromium executable whose file version is Chromium's: its package folder
     // (WindowsApps\Name_Version_Arch__Publisher) carries the app version, which changes with every update.

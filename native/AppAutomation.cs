@@ -39,7 +39,10 @@ public static partial class AppAutomation
     /// the table did not hold): the button whose label is the <c>newThreadLabel</c> of the project row component, for
     /// the project with that ID, or, without an ID, with one of those names. The translated labels remain the fallback
     /// if Codex renames these properties. With an ID the button must be the only one of the only container of that
-    /// project; without, the first one is taken, as before.
+    /// project. Without an ID (restoring the user's project by its name, a wake without an explicit project) the button
+    /// must also be unique: several buttons are accepted only when Codex says they start a chat in one same project
+    /// (the same project shown twice); two projects with that name, or two buttons known by label only, give none, so
+    /// that no other project is ever opened by mistake.
     /// </summary>
     public static string NewChatButton(string? projectId, IEnumerable<string> names)
     {
@@ -51,11 +54,13 @@ public static partial class AppAutomation
             const scope=id===null?[document]:[...document.querySelectorAll('[data-sidebar-project-container-id]')].filter(e=>e.getClientRects().length&&!e.parentElement?.closest('[data-sidebar-project-container-id]')&&e.getAttribute('data-sidebar-project-container-id')==='project:'+id);
             if(scope.length!==1)return null;const label=e=>(e.getAttribute('aria-label')||'').trim();
             const buttons=[...scope[0].querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length);
-            const own=e=>{const k=Object.keys(e).find(k=>k.startsWith('__reactFiber'));let f=k?e[k]:null;
+            const group=e=>{const k=Object.keys(e).find(k=>k.startsWith('__reactFiber'));let f=k?e[k]:null;
             for(let i=0;i<12&&f;i++,f=f.return){const p=f.memoizedProps||{};if(typeof p.onStartNewThread==='function'&&typeof p.newThreadLabel==='string'){const g=p.group||{};
-            return label(e)!==''&&label(e)===p.newThreadLabel.trim()&&(id===null?names.includes(g.label):g.projectId===id)}}return false};
-            let hits=buttons.filter(own);if(!hits.length)hits=buttons.filter(e=>labels.includes(label(e)));
-            return id===null?hits[0]??null:hits.length===1?hits[0]:null})()
+            return label(e)!==''&&label(e)===p.newThreadLabel.trim()&&(id===null?names.includes(g.label):g.projectId===id)?g:null}}return null};
+            let hits=buttons.filter(e=>group(e)),projects=new Set(hits.map(e=>group(e).projectId));
+            if(!hits.length){hits=buttons.filter(e=>labels.includes(label(e)));projects=new Set();}
+            if(hits.length===1)return hits[0];
+            return id===null&&hits.length>1&&projects.size===1&&!projects.has(undefined)&&!projects.has(null)?hits[0]:null})()
             """;
     }
     /// <summary>
@@ -74,6 +79,18 @@ public static partial class AppAutomation
         return null;
     }
 
+    /// <summary>
+    /// Whether a wake must wait to keep Julien's unsent draft. Codex 26.1209 keeps a single draft for every new chat (its
+    /// persisted "draft-thread-identities-v1" holds one "new-conversation" thread, whose text "composer-prompt-drafts-v2"
+    /// keeps), whatever the project: a wake that starts a new topic while Julien has typed text in a new chat would carry
+    /// that text into the relay's project, switch modes and projects around it, and then find it in its own composer.
+    /// A draft in an existing chat is kept by Codex under that chat's own key, and resuming a known topic opens another
+    /// chat without touching the new-chat draft: neither waits. Relay's own leftover wake text is not Julien's, and a
+    /// text field of Codex's Settings (shortcuts, voice, instructions) is no chat draft.
+    /// </summary>
+    public static bool KeepsUserDraft(bool knownTopic, string? previousChat, string? composer, bool settingsShown = false) =>
+        !knownTopic && previousChat is null && !settingsShown && !string.IsNullOrWhiteSpace(composer) && !IsRelayDraft(composer);
+    private const string SettingsShown = "[...document.querySelectorAll('[data-settings-panel-slug]')].some(e=>e.getClientRects().length)";
     public static bool RevealRow(Func<bool> visible, Func<bool> openSidebar, ref bool opened, double seconds = 4)
     {
         if (visible()) return true;
@@ -149,7 +166,7 @@ public static partial class AppAutomation
     public static JsonObject WakeCodex(RelayBox box, List<RelayMessage> messages, Action? beforeSubmit = null)
     {
         if (!AppTransport.Locks["codex"].Wait(0)) return AppTransport.Result("deferred", "Codex interface already in use by Relay");
-        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false;
+        bool entered = false, inserted = false, userReturned = false, sidebarReopened = false, touched = false;
         CdpPage? page = null;
         string? previous = null, beforeMode = null;
         string project = "", text = WakeText(messages.Select(m => m.Id));
@@ -165,13 +182,17 @@ public static partial class AppAutomation
             if (ready["status"]?.ToString() != "ready") return result = ready;
             page = new CdpPage(AppTransport.PageUrl("codex") ?? throw new RelayError("Codex main page missing"));
             previous = Selected(page); view = page.Eval(View); beforeMode = Mode(page); project = page.Eval(CurrentProject)?.ToString() ?? "";
-            if (!SetMode(page, "Codex")) return Outcome("failed", "Codex mode not selected");
             var space = CodexSpace.Configured();
             bool explicitSpace = space["explicit"]?.GetValue<bool>() ?? false;
             string? topic = messages.FirstOrDefault()?.Topic;
             string? existing = topic is null ? null : box.TopicState(topic, "codex")?["conversation"]?.ToString();
             AppChat? known = existing is null ? null : AppSessions.CodexChats().FirstOrDefault(c => c.Id == existing && !c.Archived);
             if (known is not null && CodexSpace.Owns(known, box) && RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(space["path"]!.ToString())) known = null; // Explicit execution-space migration: keep the verified old chat, start only in the chosen workspace.
+            // Checked before any gesture (mode, project, chat): only a new topic is held, and only by Julien's new-chat text.
+            if (KeepsUserDraft(known is not null, previous, page.Eval(ComposerText)?.ToString(), AppTransport.Truth(page.Eval(SettingsShown))))
+                return Outcome("deferred", "Julien's unsent draft is open in a new chat (Codex keeps one new-chat draft for every project); nothing touched");
+            touched = true;
+            if (!SetMode(page, "Codex")) return Outcome("failed", "Codex mode not selected");
             if (known is not null)
             {
                 // A chat the relay opened but failed to remember is registered from its journal's proof (the relay wake
@@ -204,11 +225,8 @@ public static partial class AppAutomation
                     }
                     if (!ProjectMatches(ProjectEvidence(page), space)) return Outcome("failed", "Configured project ID/path do not match the visible app project; nothing typed");
                     relayButton = NewChatButton(space["project_id"]!.ToString(), CodexSpace.Labels(space));
-                    string oldProject = ProjectName(project);
-                    // Only a draft with text is the user's to keep; the empty draft a freshly started Codex opens is replaced
-                    // by the verified project button below (its identity is then proven before anything is typed).
-                    if (previous is null && oldProject == label && !string.IsNullOrWhiteSpace(page.Eval(ComposerText)?.ToString()))
-                        return Outcome("deferred", "An existing draft has the same label; its project identity cannot be proven, so it is preserved");
+                    // Julien's text in a new chat already held the wake back before any gesture (KeepsUserDraft); the
+                    // empty draft a freshly started Codex opens is replaced by the verified project button below.
                 }
                 if (!AppTransport.Wait(() => AppTransport.Truth(page.Eval($"!!({relayButton})")), 4))
                 {
@@ -268,7 +286,9 @@ public static partial class AppAutomation
         { result = AppTransport.Result(entered ? "uncertain" : "failed", e.Message); return result; }
         finally
         {
-            if (page is not null)
+            // Nothing to restore when the wake stopped before its first gesture.
+            if (page is not null && !touched) page.Dispose();
+            else if (page is not null)
             {
                 try
                 {

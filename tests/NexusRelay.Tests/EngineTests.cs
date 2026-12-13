@@ -702,6 +702,80 @@ public sealed class EngineTests : IDisposable
         Assert.Equal("Dernier", index["last"]?.ToString());
     }
 
+    static byte[] Gzip(string text)
+    {
+        using var packed = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) gzip.Write(Encoding.UTF8.GetBytes(text));
+        return packed.ToArray();
+    }
+
+    // 13/12/2026: Codex 26.1209 moved its interface to webview.asar, one gzip table of texts per language in the order of
+    // its key set's id list. Read from app.asar alone, the index held only the 275 native menu labels: the mode switch's
+    // label was masked to "*" and the MODE landmark reported gone although the wake still found the switch.
+    [Fact]
+    public void Codex_label_index_reads_the_language_tables_of_webview_asar()
+    {
+        string resources = Path.Join(iso.Root, "codex-resources"); Directory.CreateDirectory(resources);
+        ContractTests.Asar(Path.Join(resources, "app.asar"), [("native-menu-locales/fr-FR.json", Encoding.UTF8.GetBytes("""{"codex.command.newThread": "Nouveau chat"}"""))]);
+        ContractTests.Asar(Path.Join(resources, "webview.asar"),
+        [
+            ("webview/assets/locales/keys.aa11.json.codex-gzip", Gzip("""["sidebarElectron.productMode.trigger","threadHeader.moreActions"]""")),
+            ("webview/assets/locales/keys.bb22.json.codex-gzip", Gzip("""["other.key"]""")),
+            ("webview/assets/locales/fr-FR.keys.aa11.0123abcd.json.codex-gzip", Gzip("""["Changer de mode, mode actuel : {mode}","Actions du chat"]""")),
+            ("webview/assets/locales/de-DE.keys.aa11.4567cdef.json.codex-gzip", Gzip("""["Modus wechseln","Chat-Aktionen"]""")),
+        ]);
+        var index = NativeCards.CodexIndexOf(resources, "fr-FR");
+        Assert.Equal("Changer de mode, mode actuel : {mode}", index["sidebarElectron.productMode.trigger"]?.ToString());
+        Assert.Equal("Actions du chat", index["threadHeader.moreActions"]?.ToString());
+        Assert.Equal("Nouveau chat", index["menu:codex.command.newThread"]?.ToString());
+        Assert.Equal(3, index.Count);
+        // The mode switch's real label is then kept as its template, which the MODE landmark recognises.
+        var known = new NativeCards.Known(index.Select(kv => kv.Value!.ToString()));
+        var mode = known.Mask(new JsonObject { ["role"] = "button", ["popup"] = "menu", ["aria"] = "Changer de mode, mode actuel : Codex", ["text"] = "Codex", ["path"] = new JsonArray("vue de départ") });
+        var marks = NativeCards.LandmarkStatus("codex", [mode], new JsonObject { ["app_view"] = true, ["chat_open"] = false });
+        Assert.Equal("vue de départ", marks["MODE"]?["path"]?.ToString());
+        // A table whose key list is missing is an error, never a silent empty index.
+        ContractTests.Asar(Path.Join(resources, "webview.asar"), [("webview/assets/locales/fr-FR.keys.cc33.0123abcd.json.codex-gzip", Gzip("""["x"]"""))]);
+        Assert.Throws<IOException>(() => NativeCards.CodexIndexOf(resources, "fr-FR"));
+    }
+
+    // 13/12/2026 15:30: the survey of Codex 26.1209 started while Codex showed its Settings, whose sidebar replaces the
+    // app's: NEW_CHAT and MODE (both in the app's sidebar) were reported gone, a false alert.
+    [Fact]
+    public void Sidebar_landmarks_are_unverifiable_not_gone_when_the_survey_starts_without_the_app_sidebar()
+    {
+        var settings = new JsonObject { ["role"] = "textbox", ["aria"] = "*", ["path"] = new JsonArray("vue de départ") };
+        var marks = NativeCards.LandmarkStatus("codex", [settings], new JsonObject { ["app_view"] = false, ["chat_open"] = false });
+        Assert.Contains(RelayPaths.Tr("Settings", "Paramètres"), marks["NEW_CHAT"]?["unverified"]?.ToString());
+        Assert.Contains(RelayPaths.Tr("Settings", "Paramètres"), marks["MODE"]?["unverified"]?.ToString());
+        // From the app's own view, a missing sidebar landmark is still reported missing.
+        var app = NativeCards.LandmarkStatus("codex", [settings], new JsonObject { ["app_view"] = true, ["chat_open"] = false });
+        Assert.True(app.ContainsKey("NEW_CHAT") && app["NEW_CHAT"] is null);
+        var before = new JsonObject { ["version"] = "1", ["landmarks"] = new JsonObject { ["NEW_CHAT"] = new JsonObject { ["path"] = "vue de départ" }, ["MODE"] = new JsonObject { ["path"] = "vue de départ" } } };
+        var after = new JsonObject { ["version"] = "2", ["landmarks"] = marks };
+        Assert.DoesNotContain(NativeCards.Diff(before, after)["landmarks"]!.AsArray(), line => line!.ToString().Contains("GONE", StringComparison.Ordinal) || line.ToString().Contains("DISPARU", StringComparison.Ordinal));
+        // A card made by an earlier survey format for the installed version is surveyed again once.
+        JsonObject Card(int? format) { var card = new JsonObject { ["version"] = "26.1209", ["elements"] = new JsonArray(new JsonObject()), ["live"] = new JsonObject { ["status"] = "complet", ["view_restored"] = true } }; if (format is int f) card["format"] = f; return card; }
+        Assert.False(NativeCards.Fresh(Card(null), "26.1209"));
+        Assert.True(NativeCards.Fresh(Card(NativeCards.CardFormat), "26.1209"));
+    }
+
+    // Doplars (#16): Codex 26.1209 keeps one draft for every new chat ("draft-thread-identities-v1" holds a single
+    // "new-conversation" thread). A wake that starts a new topic while Julien has typed text in a new chat waits before
+    // any gesture; resuming a known topic, or a draft kept in an existing chat, does not hold the wake.
+    [Fact]
+    public void Only_a_new_topic_waits_for_julien_unsent_new_chat_draft()
+    {
+        string wake = AppAutomation.WakeText(["20261213T150000000-000001"]);
+        Assert.True(AppAutomation.KeepsUserDraft(false, null, "Brouillon de Julien dans un autre projet"));
+        Assert.True(AppAutomation.KeepsUserDraft(false, null, wake + " et Julien a ajouté ceci"));
+        Assert.False(AppAutomation.KeepsUserDraft(false, null, wake));            // Relay's own leftover
+        Assert.False(AppAutomation.KeepsUserDraft(false, null, "  \n "));          // the empty draft of a fresh Codex
+        Assert.False(AppAutomation.KeepsUserDraft(false, "conv-1", "brouillon"));  // kept by Codex under that chat
+        Assert.False(AppAutomation.KeepsUserDraft(true, null, "brouillon"));       // a known topic opens another chat
+        Assert.False(AppAutomation.KeepsUserDraft(false, null, "Ctrl+N", settingsShown: true)); // a Settings field, no draft
+    }
+
     [Fact]
     public void A_label_scan_timeout_defers_the_map_and_keeps_health_ok()
     {

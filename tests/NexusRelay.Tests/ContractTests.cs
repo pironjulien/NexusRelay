@@ -337,8 +337,15 @@ public sealed class ContractTests : IDisposable
                 ["hidden"] = Id(AppAutomation.NewChatButton("p-hidden", ["Hidden"])),
                 ["absent"] = Id(AppAutomation.NewChatButton("p-none", ["Nexus Relay"])),
                 ["unknown_name"] = Id(AppAutomation.NewChatButton(null, ["Elsewhere"])),
+                ["same_project_twice_by_name"] = Id(AppAutomation.NewChatButton(null, ["Dup"])),
+                ["two_projects_one_name"] = Id(AppAutomation.NewChatButton(null, ["Twin"])),
+                ["two_label_only_buttons"] = Id(AppAutomation.NewChatButton(null, ["Ghost"])),
             };
         });
+        // Restoring the user's project by name (#16): a visible button that is unique, or one project shown twice.
+        Assert.Equal("dup-1", found["same_project_twice_by_name"]?.ToString());
+        Assert.Equal("none", found["two_projects_one_name"]?.ToString());
+        Assert.Equal("none", found["two_label_only_buttons"]?.ToString());
         Assert.Equal("relay-new", found["relay"]?.ToString());          // by project ID, never the project menu beside it
         Assert.Equal("relay-new", found["relay_by_name"]?.ToString());  // by project name when no ID is configured
         Assert.Equal("other-new", found["other"]?.ToString());          // the ID decides, not the configured name

@@ -437,6 +437,7 @@
      }
     ],
     "context": {
+     "app_view": true,
      "chat_open": false
     }
    },
@@ -476,6 +477,7 @@
      }
     ],
     "context": {
+     "app_view": true,
      "chat_open": true
     }
    },
@@ -1376,7 +1378,8 @@
      "live": {
       "status": "complet",
       "view_restored": true
-     }
+     },
+     "format": 2
     },
     "version": "3"
    },

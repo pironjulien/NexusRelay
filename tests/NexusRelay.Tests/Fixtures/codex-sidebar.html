@@ -24,6 +24,11 @@
   <div data-sidebar-project-container-id="project:p-dup" role="listitem"><button id="dup-1" aria-label="新建 Dup 聊天">+</button></div>
   <div data-sidebar-project-container-id="project:p-dup" role="listitem"><button id="dup-2" aria-label="新建 Dup 聊天">+</button></div>
   <div data-sidebar-project-container-id="project:p-hidden" role="listitem" style="display:none"><button id="hidden-new" aria-label="新建 Hidden 聊天">+</button></div>
+  <!-- Two projects in different folders with the same name, and two label-only buttons: restoring by name must open neither. -->
+  <div data-sidebar-project-container-id="project:p-twin-1" role="listitem"><button id="twin-1" aria-label="新建 Twin 聊天">+</button></div>
+  <div data-sidebar-project-container-id="project:p-twin-2" role="listitem"><button id="twin-2" aria-label="新建 Twin 聊天">+</button></div>
+  <div data-sidebar-project-container-id="project:p-ghost-1" role="listitem"><button id="ghost-1" aria-label="Start new chat in Ghost">+</button></div>
+  <div data-sidebar-project-container-id="project:p-ghost-2" role="listitem"><button id="ghost-2" aria-label="Start new chat in Ghost">+</button></div>
 </nav>
 <script>
   function row(projectId, label, buttons) {
@@ -40,6 +45,8 @@
   row('p-dup', 'Dup', [$('dup-1')]);
   row('p-dup', 'Dup', [$('dup-2')]);
   row('p-hidden', 'Hidden', [$('hidden-new')]);
+  row('p-twin-1', 'Twin', [$('twin-1')]);
+  row('p-twin-2', 'Twin', [$('twin-2')]);
   // p-legacy has no fiber: only its translated label can find it.
   window.__ready = true;
 </script>
