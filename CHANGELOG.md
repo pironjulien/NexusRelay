@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.27] - 2026-12-14
+
+### Security
+- The MCP endpoint refuses a request carrying an `Origin` header (403), as the Streamable HTTP transport requires: it
+  comes from a web page (DNS rebinding), never from an AI client. NexusBrowser already did.
+
 ## [1.18.26] - 2026-12-14
 
 ### Fixed
@@ -1257,7 +1263,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.27...HEAD
+[1.18.27]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...v1.18.27
 [1.18.26]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...v1.18.26
 [1.18.25]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...v1.18.25
 [1.18.24]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...v1.18.24

@@ -2014,6 +2014,13 @@ public sealed partial class McpServer
                     return;
                 }
 
+                // MCP Streamable HTTP: an Origin header means a web page (DNS rebinding); the AI clients send none.
+                if (headers.ContainsKey("origin"))
+                {
+                    await WriteHttpResponseAsync(stream, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Browser origins are not allowed"));
+                    return;
+                }
+
                 // Streamable HTTP: no standalone SSE stream here, so GET (and any other non-POST) is 405, not a parse error.
                 if (method != "POST")
                 {
@@ -2102,6 +2109,7 @@ public sealed partial class McpServer
             202 => "Accepted",
             400 => "Bad Request",
             401 => "Unauthorized",
+            403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
             409 => "Conflict",

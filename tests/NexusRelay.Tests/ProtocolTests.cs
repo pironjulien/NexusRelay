@@ -73,6 +73,10 @@ public sealed class ProtocolTests : IDisposable
         }
         using (var removed = daemon.Post("claude", Modern("ping"), headers: Headers("ping")))
             Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+        var fromPage = Headers("tools/list");
+        fromPage["Origin"] = "https://example.com";
+        using (var refused = daemon.Post("claude", Modern("tools/list"), headers: fromPage))
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
     /// <summary>MCP Tasks: a client that declares the extension gets wait_reply as a task, polls tasks/get until the
