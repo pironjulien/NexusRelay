@@ -33,10 +33,18 @@ public static class NativeUpdater
         if (marker["pid"] is null && marker["launch"]?.ToString() == "pending") { Status(new() { ["state"] = "updating", ["message"] = "Installer launch awaiting confirmation; no duplicate is submitted" }); return; }
         File.Delete(Marker); Status(new() { ["state"] = "failed", ["message"] = "Update did not complete; see update.log" });
     }
-    public static void RefreshDue()
+    /// <summary>The cached latest version is read again from GitHub when asked (an update request), when the last
+    /// check is a day old, or, at most hourly, when the cache names a version older than the running one: it is then
+    /// stale (14/12: 1.18.24 running, cache 1.18.23, so an update request answered "Already up to date" while 1.18.25
+    /// was out, for up to a day). The hourly bound keeps a build ahead of the public release from asking every loop.</summary>
+    public static bool NeedsRefresh(double now, double checkedAt, string? latest, string running, bool force) =>
+        force || now - checkedAt >= 24 * 3600 || (latest is not null && Parse(latest) < Parse(running) && now - checkedAt >= 3600);
+
+    public static void RefreshDue(bool force = false)
     {
         var data = Status(); double checkedAt = AppSessions.Epoch(data["checked_at"]?.ToString()) ?? 0;
-        if (!Managed || Environment.GetEnvironmentVariable("NEXUS_RELAY_UPDATE_CHECK") == "0" || Reservations.Now() - checkedAt < 24 * 3600) return;
+        if (!Managed || Environment.GetEnvironmentVariable("NEXUS_RELAY_UPDATE_CHECK") == "0" ||
+            !NeedsRefresh(Reservations.Now(), checkedAt, data["latest"]?.ToString(), RelayPaths.Version, force)) return;
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) };
         try
         {
@@ -51,7 +59,7 @@ public static class NativeUpdater
     {
         if (!Managed) return (409, Status(new() { ["message"] = "This development checkout follows git; no public updater is run" }));
         var data = Status(); if (data["state"]?.ToString() == "updating" && File.Exists(Marker)) return (202, data);
-        RefreshDue(); data = Status(); string? latest = data["latest"]?.ToString();
+        RefreshDue(force: true); data = Status(); string? latest = data["latest"]?.ToString();
         if (latest is not null && Parse(latest) <= Parse(RelayPaths.Version)) return (200, Status(new() { ["message"] = "Already up to date" }));
         Directory.CreateDirectory(ProductState);
         RelayBox.WriteState(Marker, new JsonObject { ["target"] = latest, ["started_at"] = RelayBox.NowIso(), ["launch"] = "pending" });

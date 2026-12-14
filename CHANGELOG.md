@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.26] - 2026-12-14
+
+### Fixed
+- An update request (`POST /api/update`) reads the latest release from GitHub again instead of trusting a check up to a
+  day old: on 14/12 it answered "Already up to date" from a cache naming 1.18.23 while 1.18.25 was out. The daemon's
+  daily check also runs again, at most hourly, when its cache names a version older than the running one.
+
 ## [1.18.25] - 2026-12-14
 
 ### Added
@@ -1250,7 +1257,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...HEAD
+[1.18.26]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...v1.18.26
 [1.18.25]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...v1.18.25
 [1.18.24]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...v1.18.24
 [1.18.23]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...v1.18.23

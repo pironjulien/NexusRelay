@@ -138,6 +138,18 @@ public sealed class ProtocolTests : IDisposable
         Assert.Equal("complete", waited["resultType"]!.ToString());
     }
 
+    /// <summary>The updater reads GitHub again on an update request, after a day, and, at most hourly, when its cache
+    /// names a version older than the running one (it answered "up to date" from a stale cache for up to a day).</summary>
+    [Theory]
+    [InlineData(100, 0, "1.18.25", "1.18.25", false, false)]   // fresh cache, same version: no request
+    [InlineData(100, 0, "1.18.25", "1.18.25", true, true)]     // update request: always checked
+    [InlineData(90_000, 0, "1.18.25", "1.18.25", false, true)] // a day old
+    [InlineData(4_000, 0, "1.18.23", "1.18.24", false, true)]  // cache older than the running build
+    [InlineData(100, 0, "1.18.23", "1.18.24", false, false)]   // ... but not more than hourly
+    [InlineData(100, 0, null, "1.18.24", false, false)]        // failed check: retried after a day, not every loop
+    public void Updater_refreshes_a_stale_latest_version(double now, double checkedAt, string? latest, string running, bool force, bool expected) =>
+        Assert.Equal(expected, NativeUpdater.NeedsRefresh(now, checkedAt, latest, running, force));
+
     [Theory]
     [InlineData("=?base64?c3RhdHVz?=", "status")]
     [InlineData("status", "status")]
