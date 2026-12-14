@@ -1617,6 +1617,13 @@ public sealed partial class McpServer
 
     #region JSON-RPC 2.0 Handling (Stdio & HTTP)
 
+    private static JsonObject ServerInfo() => new()
+    {
+        ["name"] = "nexus-relay",
+        ["version"] = RelayPaths.Version,
+        ["websiteUrl"] = "https://github.com/pironjulien/NexusRelay",
+    };
+
     /// <summary>Versions that still open with initialize (2026-07-28 has no initialize: its clients call server/discover).</summary>
     internal static readonly string[] InitializeProtocols = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
@@ -1636,6 +1643,9 @@ public sealed partial class McpServer
             return null;
 
         var paramsObj = request["params"] as JsonObject ?? new JsonObject();
+        var modern = StatelessMcp.RequestedVersion(request);
+        if (modern is not null && modern != StatelessMcp.Version)
+            return StatelessMcp.Unsupported(idNode, modern);
 
         try
         {
@@ -1649,37 +1659,17 @@ public sealed partial class McpServer
                     {
                         ["tools"] = new JsonObject { ["listChanged"] = false }
                     },
-                    ["serverInfo"] = new JsonObject
-                    {
-                        ["name"] = "nexus-relay",
-                        ["version"] = RelayPaths.Version,
-                        ["websiteUrl"] = "https://github.com/pironjulien/NexusRelay",
-                    },
+                    ["serverInfo"] = ServerInfo(),
                     ["instructions"] = Instructions,
                 },
                 "server/discover" => new JsonObject
                 {
-                    ["protocolVersion"] = "2026-07-28",
+                    ["supportedVersions"] = new JsonArray(StatelessMcp.Version),
                     ["capabilities"] = new JsonObject
                     {
                         ["tools"] = new JsonObject { ["listChanged"] = false }
                     },
-                    ["serverInfo"] = new JsonObject
-                    {
-                        ["name"] = "nexus-relay",
-                        ["version"] = RelayPaths.Version,
-                        ["websiteUrl"] = "https://github.com/pironjulien/NexusRelay",
-                    },
                     ["instructions"] = Instructions,
-                    ["tools"] = BuildToolsList(),
-                    ["cacheHints"] = new JsonObject
-                    {
-                        ["tools/list"] = new JsonObject
-                        {
-                            ["ttlMs"] = 61800,
-                            ["scope"] = "private",
-                        }
-                    },
                 },
                 "ping" => new JsonObject(),
                 "tools/list" => new JsonObject
@@ -1690,12 +1680,15 @@ public sealed partial class McpServer
                 _ => throw new JsonRpcException(-32601, $"Method not found: {method}"),
             };
 
-            return new JsonObject
+            var response = new JsonObject
             {
                 ["jsonrpc"] = "2.0",
                 ["id"] = idNode!.DeepClone(),
                 ["result"] = resultObj,
             };
+            if (modern is not null || method == "server/discover")
+                StatelessMcp.Complete(response, method, ServerInfo());
+            return response;
         }
         catch (JsonRpcException jex)
         {
@@ -2018,6 +2011,23 @@ public sealed partial class McpServer
 
                 var bodyStr = Encoding.UTF8.GetString(bodyBytes, 0, offset);
                 var reqNode = JsonNode.Parse(bodyStr);
+                if (reqNode is JsonObject modernReq && StatelessMcp.RequestedVersion(modernReq) is { } requested)
+                {
+                    // MCP 2026-07-28 on HTTP: an unknown version or headers that do not repeat the body are refused (400).
+                    var refusal = requested != StatelessMcp.Version ? StatelessMcp.Unsupported(modernReq["id"], requested)
+                        : StatelessMcp.Mismatch(modernReq, requested, headers) is { } why ? StatelessMcp.Error(modernReq["id"], StatelessMcp.HeaderMismatch, why) : null;
+                    if (refusal is not null)
+                    {
+                        await WriteHttpResponseAsync(stream, 400, "application/json", Encoding.UTF8.GetBytes(refusal.ToJsonString()));
+                        return;
+                    }
+                    if (modernReq["method"]?.ToString() is { } named && !named.StartsWith("notifications/", StringComparison.Ordinal) &&
+                        named is not ("server/discover" or "tools/list" or "tools/call"))
+                    {
+                        await WriteHttpResponseAsync(stream, 404, "application/json", Encoding.UTF8.GetBytes(StatelessMcp.Error(modernReq["id"], -32601, $"Method not found: {named}").ToJsonString()));
+                        return;
+                    }
+                }
                 if (reqNode is JsonObject reqObj)
                 {
                     string scope = "http:" + agent + ":" + (headers.GetValueOrDefault("mcp-session-id") ?? "stateless");

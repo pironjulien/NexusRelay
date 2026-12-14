@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.24] - 2026-12-14
+
+### Changed
+- MCP 2026-07-28 now follows the final text of the revision instead of its draft. `server/discover` answers
+  `supportedVersions`, the server in `_meta`, `ttlMs` and `cacheScope`. Every modern result carries `resultType`.
+  On HTTP, the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must repeat the body (400, `-32020`), an
+  unknown version is refused with the supported ones (400, `-32022`), and a method the revision removed, such as
+  `ping`, answers 404. Initialize-based clients are unchanged.
+
 ## [1.18.23] - 2026-12-14
 
 ### Fixed
@@ -1232,7 +1241,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...HEAD
+[1.18.24]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...v1.18.24
 [1.18.23]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...v1.18.23
 [1.18.22]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...v1.18.22
 [1.18.21]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...v1.18.21

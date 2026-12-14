@@ -138,8 +138,8 @@ public sealed class EngineTests : IDisposable
                 return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["result"]!.AsObject();
             }
             var discover = await Rpc("server/discover");
-            Assert.Equal("2026-07-28", discover["protocolVersion"]?.ToString());
-            Assert.Equal(20, (discover["tools"] as JsonArray)!.Count);
+            Assert.Equal("2026-07-28", discover["supportedVersions"]?[0]?.ToString());
+            Assert.Equal("complete", discover["resultType"]?.ToString());
             Assert.Equal(20, ((await Rpc("tools/list"))["tools"] as JsonArray)!.Count);
             Assert.Equal("claude", (await Rpc("tools/call", new() { ["name"] = "status", ["arguments"] = new JsonObject() }))["structuredContent"]?["me"]?.ToString());
             var reserved = JsonNode.Parse((await Rpc("tools/call", new() { ["name"] = "reserve", ["arguments"] = new JsonObject { ["paths"] = new JsonArray(Path.Join(iso.Root, "http_reserved.py")), ["reason"] = "test HTTP reserve" } }))["content"]![0]!["text"]!.ToString())!;

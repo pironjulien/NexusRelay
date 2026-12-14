@@ -206,12 +206,13 @@ public sealed class Daemon : IDisposable
 
     public HttpResponseMessage Health() => http.GetAsync($"http://127.0.0.1:{Port}/health").GetAwaiter().GetResult();
 
-    public HttpResponseMessage Post(string agent, JsonObject body, string? token = Token, string accept = "application/json")
+    public HttpResponseMessage Post(string agent, JsonObject body, string? token = Token, string accept = "application/json", IReadOnlyDictionary<string, string>? headers = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{Port}/mcp?agent={agent}") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
         if (token is not null) request.Headers.Authorization = new("Bearer", token);
         request.Headers.Accept.ParseAdd(accept);
-        request.Headers.Add("Mcp-Session-Id", "parity-session");
+        if (headers is null) request.Headers.Add("Mcp-Session-Id", "parity-session");
+        else foreach (var (name, value) in headers) request.Headers.Add(name, value);
         return http.Send(request);
     }
 

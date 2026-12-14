@@ -30,16 +30,69 @@ public sealed class ProtocolTests : IDisposable
         Assert.Equal(expected, answer["protocolVersion"]?.ToString());
     }
 
+    /// <summary>MCP 2026-07-28 on HTTP: headers must repeat the body, unknown versions and removed methods are refused,
+    /// answers carry resultType and no session.</summary>
+    [Fact]
+    public void Http_stateless_requests_follow_the_final_revision()
+    {
+        using var daemon = new Daemon(fixture: false, env: new Dictionary<string, string?> { ["NEXUS_RELAY_WAKE_SINCE"] = null });
+        JsonObject Modern(string method, string version = "2026-07-28", JsonObject? extra = null)
+        {
+            var parameters = new JsonObject { ["_meta"] = new JsonObject { [StatelessMcp.MetaVersion] = version, ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject() } };
+            foreach (var (key, value) in extra ?? []) parameters[key] = value?.DeepClone();
+            return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 9, ["method"] = method, ["params"] = parameters };
+        }
+        Dictionary<string, string> Headers(string method, string version = "2026-07-28", string? name = null)
+        {
+            var headers = new Dictionary<string, string> { ["MCP-Protocol-Version"] = version, ["Mcp-Method"] = method };
+            if (name is not null) headers["Mcp-Name"] = name;
+            return headers;
+        }
+
+        using (var listed = daemon.Post("claude", Modern("tools/list"), headers: Headers("tools/list")))
+        {
+            Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            Assert.False(listed.Headers.Contains("Mcp-Session-Id"));
+            var result = JsonNode.Parse(listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!;
+            Assert.Equal("complete", result["resultType"]?.ToString());
+            Assert.Equal(20, result["tools"]!.AsArray().Count);
+        }
+        using (var called = daemon.Post("claude", Modern("tools/call", extra: new() { ["name"] = "status", ["arguments"] = new JsonObject() }), headers: Headers("tools/call", name: "status")))
+            Assert.Equal("claude", JsonNode.Parse(called.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!["structuredContent"]!["me"]?.ToString());
+        using (var mismatch = daemon.Post("claude", Modern("tools/list"), headers: Headers("tools/call")))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+            Assert.Equal(StatelessMcp.HeaderMismatch, JsonNode.Parse(mismatch.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["error"]!["code"]!.GetValue<int>());
+        }
+        using (var wrongName = daemon.Post("claude", Modern("tools/call", extra: new() { ["name"] = "status", ["arguments"] = new JsonObject() }), headers: Headers("tools/call", name: "send")))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongName.StatusCode);
+        using (var unsupported = daemon.Post("claude", Modern("tools/list", "2099-01-01"), headers: Headers("tools/list", "2099-01-01")))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
+            Assert.Equal(StatelessMcp.UnsupportedProtocolVersion, JsonNode.Parse(unsupported.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["error"]!["code"]!.GetValue<int>());
+        }
+        using (var removed = daemon.Post("claude", Modern("ping"), headers: Headers("ping")))
+            Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("=?base64?c3RhdHVz?=", "status")]
+    [InlineData("status", "status")]
+    [InlineData("=?base64?not base64?=", "=?base64?not base64?=")]
+    public void Header_values_in_base64_are_decoded(string raw, string expected) => Assert.Equal(expected, StatelessMcp.Decode(raw));
+
     [Fact]
     public void Stdio_discover_tools_and_full_room_cycle()
     {
         var first = Native.Stdio("claude", Native.Rpc("server/discover"), Native.Rpc("tools/list"));
         var discover = first[0]["result"]!;
-        Assert.Equal("2026-07-28", discover["protocolVersion"]?.ToString());
-        Assert.Equal("nexus-relay", discover["serverInfo"]?["name"]?.ToString());
-        Assert.Equal(RelayPaths.Version, discover["serverInfo"]?["version"]?.ToString());
-        Assert.Equal(ExpectedTools.Order(), (discover["tools"] as JsonArray)!.Select(t => t!["name"]!.ToString()).Order());
-        Assert.Equal(20, (first[1]["result"]!["tools"] as JsonArray)!.Count);
+        Assert.Equal("2026-07-28", discover["supportedVersions"]?[0]?.ToString());
+        Assert.Equal("complete", discover["resultType"]?.ToString());
+        Assert.Equal("private", discover["cacheScope"]?.ToString());
+        Assert.True(discover["ttlMs"]!.GetValue<int>() > 0);
+        Assert.Equal("nexus-relay", discover["_meta"]?[StatelessMcp.MetaServerInfo]?["name"]?.ToString());
+        Assert.Equal(RelayPaths.Version, discover["_meta"]?[StatelessMcp.MetaServerInfo]?["version"]?.ToString());
+        Assert.Equal(ExpectedTools.Order(), (first[1]["result"]!["tools"] as JsonArray)!.Select(t => t!["name"]!.ToString()).Order());
 
         var sent = Native.Data(Native.Stdio("claude", Native.Call("send", new() { ["to"] = "codex", ["text"] = "Vérifie la migration C# avec caractères accentués éèê", ["topic"] = "nexusrelay" }))[0]);
         Assert.Equal("success", sent["status"]?.ToString());
@@ -221,8 +274,7 @@ public sealed class ProtocolTests : IDisposable
             Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
         }
         var discover = daemon.Rpc(Native.Rpc("server/discover"))!["result"]!;
-        Assert.Equal("2026-07-28", discover["protocolVersion"]?.ToString());
-        Assert.Equal(20, (discover["tools"] as JsonArray)!.Count);
+        Assert.Equal("2026-07-28", discover["supportedVersions"]?[0]?.ToString());
         var status = daemon.Rpc(Native.Call("status"))!["result"]!["structuredContent"]!;
         Assert.Equal("claude", status["me"]?.ToString());
         Assert.Equal("claude", status["host"]?.ToString());
