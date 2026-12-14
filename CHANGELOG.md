@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.23] - 2026-12-14
+
+### Fixed
+- `initialize` answers the client's protocol version only when the engine speaks it, otherwise its latest one
+  (2025-11-25), as the MCP lifecycle requires. Any version used to be echoed back, even one that does not exist, so a
+  client could believe the server spoke it. Clients on 2026-07-28 keep using `server/discover`.
+
 ## [1.18.22] - 2026-12-13
 
 ### Fixed
@@ -1225,7 +1232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...HEAD
+[1.18.23]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...v1.18.23
 [1.18.22]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...v1.18.22
 [1.18.21]: https://github.com/pironjulien/NexusRelay/compare/v1.18.20...v1.18.21
 [1.18.20]: https://github.com/pironjulien/NexusRelay/compare/v1.18.19...v1.18.20

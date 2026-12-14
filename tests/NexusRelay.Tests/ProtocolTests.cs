@@ -15,6 +15,21 @@ public sealed class ProtocolTests : IDisposable
         ["send", "close", "inbox", "read", "reply", "progress", "cancel", "wait_reply", "track", "reserve", "release", "reservations",
          "file_reservation_paths", "release_file_reservations", "search", "summary", "status", "selftest", "where", "survey"];
 
+    /// <summary>initialize answers the client's version only when the engine speaks it, otherwise its latest one.</summary>
+    [Theory]
+    [InlineData("2025-06-18", "2025-06-18")]
+    [InlineData("2025-11-25", "2025-11-25")]
+    [InlineData("2026-06-30", "2025-11-25")]
+    [InlineData("2026-07-28", "2025-11-25")]
+    [InlineData(null, "2025-11-25")]
+    public void Initialize_negotiates_a_spoken_version(string? requested, string expected)
+    {
+        var init = Native.Rpc("initialize");
+        if (requested is not null) init["params"]!["protocolVersion"] = requested;
+        var answer = Native.Stdio("claude", init)[0]["result"]!;
+        Assert.Equal(expected, answer["protocolVersion"]?.ToString());
+    }
+
     [Fact]
     public void Stdio_discover_tools_and_full_room_cycle()
     {

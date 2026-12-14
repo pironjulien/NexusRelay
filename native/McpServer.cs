@@ -1617,6 +1617,14 @@ public sealed partial class McpServer
 
     #region JSON-RPC 2.0 Handling (Stdio & HTTP)
 
+    /// <summary>Versions that still open with initialize (2026-07-28 has no initialize: its clients call server/discover).</summary>
+    internal static readonly string[] InitializeProtocols = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+    /// <summary>The client's version when this engine speaks it, otherwise the latest it speaks (MCP lifecycle): an
+    /// unknown version used to be echoed back, so a client could believe the server spoke a version it never did.</summary>
+    internal static string NegotiatedProtocol(JsonNode? requested) =>
+        requested is JsonValue value && value.TryGetValue<string>(out var version) && InitializeProtocols.Contains(version) ? version : InitializeProtocols[^1];
+
     public static JsonObject? HandleJsonRpcMessage(JsonObject request, string? explicitAgent = null, string scope = "direct", Func<bool>? disconnected = null, Action<JsonObject>? notify = null)
     {
         var method = request["method"]?.GetValue<string>() ?? "";
@@ -1636,7 +1644,7 @@ public sealed partial class McpServer
             {
                 "initialize" => new JsonObject
                 {
-                    ["protocolVersion"] = paramsObj["protocolVersion"]?.GetValue<string>() ?? "2025-06-18",
+                    ["protocolVersion"] = NegotiatedProtocol(paramsObj["protocolVersion"]),
                     ["capabilities"] = new JsonObject
                     {
                         ["tools"] = new JsonObject { ["listChanged"] = false }
