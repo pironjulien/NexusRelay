@@ -1617,6 +1617,12 @@ public sealed partial class McpServer
 
     #region JSON-RPC 2.0 Handling (Stdio & HTTP)
 
+    /// <summary>The agent a task belongs to: only it can read or cancel it.</summary>
+    private static string TaskOwner(string? explicitAgent) => explicitAgent ?? "direct";
+
+    private static JsonObject StartBackground(JsonObject call, string? explicitAgent) =>
+        RelayTasks.Start(TaskOwner(explicitAgent), RelayPaths.Tr("Waiting for the replies", "En attente des réponses"), () => HandleToolsCall(call, explicitAgent));
+
     private static JsonObject ServerInfo() => new()
     {
         ["name"] = "nexus-relay",
@@ -1667,7 +1673,8 @@ public sealed partial class McpServer
                     ["supportedVersions"] = new JsonArray(StatelessMcp.Version),
                     ["capabilities"] = new JsonObject
                     {
-                        ["tools"] = new JsonObject { ["listChanged"] = false }
+                        ["tools"] = new JsonObject { ["listChanged"] = false },
+                        ["extensions"] = new JsonObject { [RelayTasks.Extension] = new JsonObject() },
                     },
                     ["instructions"] = Instructions,
                 },
@@ -1676,7 +1683,12 @@ public sealed partial class McpServer
                 {
                     ["tools"] = BuildToolsList(),
                 },
+                // A waiting tool becomes a background task for a client that declares the Tasks extension.
+                "tools/call" when modern is not null && RelayTasks.Allowed(request) && RelayTasks.Backgroundable.Contains(paramsObj["name"]?.ToString() ?? "") =>
+                    StartBackground((JsonObject)paramsObj.DeepClone(), explicitAgent),
                 "tools/call" => HandleToolsCall(paramsObj, explicitAgent),
+                "tasks/get" => RelayTasks.Get(TaskOwner(explicitAgent), paramsObj["taskId"]?.ToString()),
+                "tasks/cancel" => RelayTasks.Cancel(TaskOwner(explicitAgent), paramsObj["taskId"]?.ToString()),
                 _ => throw new JsonRpcException(-32601, $"Method not found: {method}"),
             };
 
@@ -1702,6 +1714,10 @@ public sealed partial class McpServer
                     ["message"] = jex.Message,
                 },
             };
+        }
+        catch (RelayTaskError tex)
+        {
+            return StatelessMcp.Error(idNode, tex.Code, tex.Message);
         }
         catch (Exception ex)
         {
@@ -2022,7 +2038,7 @@ public sealed partial class McpServer
                         return;
                     }
                     if (modernReq["method"]?.ToString() is { } named && !named.StartsWith("notifications/", StringComparison.Ordinal) &&
-                        named is not ("server/discover" or "tools/list" or "tools/call"))
+                        named is not ("server/discover" or "tools/list" or "tools/call" or "tasks/get" or "tasks/cancel"))
                     {
                         await WriteHttpResponseAsync(stream, 404, "application/json", Encoding.UTF8.GetBytes(StatelessMcp.Error(modernReq["id"], -32601, $"Method not found: {named}").ToJsonString()));
                         return;

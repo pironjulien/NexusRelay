@@ -76,7 +76,8 @@ public static class StatelessMcp
     {
         if (response["result"] is not JsonObject result)
             return;
-        result["resultType"] = "complete";
+        if (result["resultType"] is null)
+            result["resultType"] = "complete";
         var meta = result["_meta"] as JsonObject ?? new JsonObject();
         meta[MetaServerInfo] = serverInfo.DeepClone();
         result["_meta"] = meta;

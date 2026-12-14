@@ -75,6 +75,69 @@ public sealed class ProtocolTests : IDisposable
             Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
     }
 
+    /// <summary>MCP Tasks: a client that declares the extension gets wait_reply as a task, polls tasks/get until the
+    /// peer's answer is the result, and can cancel another wait; a client without it, or another agent, cannot.</summary>
+    [Fact]
+    public void Http_wait_reply_runs_as_a_task_for_a_declaring_client()
+    {
+        using var daemon = new Daemon(fixture: false, env: new Dictionary<string, string?> { ["NEXUS_RELAY_WAKE_SINCE"] = null });
+        var ct = TestContext.Current.CancellationToken;
+        JsonObject Modern(string method, JsonObject parameters, bool tasks = true)
+        {
+            var caps = new JsonObject();
+            if (tasks) caps["extensions"] = new JsonObject { [RelayTasks.Extension] = new JsonObject() };
+            parameters["_meta"] = new JsonObject { [StatelessMcp.MetaVersion] = StatelessMcp.Version, [RelayTasks.MetaClientCapabilities] = caps };
+            return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 11, ["method"] = method, ["params"] = parameters };
+        }
+        Dictionary<string, string> Headers(string method, string? name = null)
+        {
+            var headers = new Dictionary<string, string> { ["MCP-Protocol-Version"] = StatelessMcp.Version, ["Mcp-Method"] = method };
+            if (name is not null) headers["Mcp-Name"] = name;
+            return headers;
+        }
+        JsonNode Send(string agent, JsonObject body, Dictionary<string, string> headers)
+        {
+            using var response = daemon.Post(agent, body, headers: headers);
+            return JsonNode.Parse(response.Content.ReadAsStringAsync(ct).GetAwaiter().GetResult())!;
+        }
+        JsonNode Wait(string id, bool tasks = true) => Send("claude",
+            Modern("tools/call", new JsonObject { ["name"] = "wait_reply", ["arguments"] = new JsonObject { ["id"] = id, ["timeout_s"] = 60 } }, tasks), Headers("tools/call", "wait_reply"));
+        JsonNode Get(string agent, string taskId) => Send(agent, Modern("tasks/get", new JsonObject { ["taskId"] = taskId }), Headers("tasks/get", taskId));
+
+        using (var discovered = daemon.Post("claude", Modern("server/discover", new JsonObject()), headers: Headers("server/discover")))
+            Assert.NotNull(JsonNode.Parse(discovered.Content.ReadAsStringAsync(ct).GetAwaiter().GetResult())!["result"]!["capabilities"]!["extensions"]![RelayTasks.Extension]);
+
+        string id = Native.Data(daemon.Rpc(Native.Call("send", new() { ["to"] = "codex", ["text"] = "Tâche de test", ["topic"] = "tasktest" }))!.AsObject())["id"]!.ToString();
+        var created = Wait(id)["result"]!;
+        Assert.Equal("task", created["resultType"]!.ToString());
+        Assert.Equal("working", created["status"]!.ToString());
+        string taskId = created["taskId"]!.ToString();
+        Assert.Equal("working", Get("claude", taskId)["result"]!["status"]!.ToString());
+        Assert.Equal(-32602, Get("codex", taskId)["error"]!["code"]!.GetValue<int>());
+
+        daemon.Rpc(Native.Call("reply", new() { ["id"] = id, ["text"] = "Réponse de test", ["state"] = "done" }), agent: "codex");
+        JsonNode? done = null;
+        for (var deadline = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < deadline; Thread.Sleep(250))
+        {
+            done = Get("claude", taskId)["result"]!;
+            if (done["status"]!.ToString() != "working") break;
+        }
+        Assert.Equal("completed", done!["status"]!.ToString());
+        Assert.Equal("complete", done["resultType"]!.ToString());
+        var answer = JsonNode.Parse(done["result"]!["content"]![0]!["text"]!.ToString())!;
+        Assert.Equal("success", answer["status"]!.ToString());
+        Assert.Contains("Réponse de test", answer.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+
+        string other = Native.Data(daemon.Rpc(Native.Call("send", new() { ["to"] = "codex", ["text"] = "À annuler", ["topic"] = "tasktest" }))!.AsObject())["id"]!.ToString();
+        string cancelled = Wait(other)["result"]!["taskId"]!.ToString();
+        Send("claude", Modern("tasks/cancel", new JsonObject { ["taskId"] = cancelled }), Headers("tasks/cancel", cancelled));
+        Assert.Equal("cancelled", Get("claude", cancelled)["result"]!["status"]!.ToString());
+
+        string plain = Native.Data(daemon.Rpc(Native.Call("send", new() { ["to"] = "codex", ["text"] = "Sans tâche", ["topic"] = "tasktest" }))!.AsObject())["id"]!.ToString();
+        var waited = Send("claude", Modern("tools/call", new JsonObject { ["name"] = "wait_reply", ["arguments"] = new JsonObject { ["id"] = plain, ["timeout_s"] = 1 } }, tasks: false), Headers("tools/call", "wait_reply"))["result"]!;
+        Assert.Equal("complete", waited["resultType"]!.ToString());
+    }
+
     [Theory]
     [InlineData("=?base64?c3RhdHVz?=", "status")]
     [InlineData("status", "status")]

@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.25] - 2026-12-14
+
+### Added
+- `wait_reply` runs as a background task (MCP Tasks extension, revision 2026-07-28) for a client that declares it,
+  as Claude Code does. The call returns at once, the client polls `tasks/get` and gets the peers' answers as the
+  result, and `tasks/cancel` stops the wait. The agent keeps working meanwhile; Claude Code shows the wait in
+  `/tasks` and resumes on the answer by itself. A task belongs to the agent that started it. A client that does not
+  declare the extension (Codex, Antigravity today) waits as before.
+
 ## [1.18.24] - 2026-12-14
 
 ### Changed
@@ -1241,7 +1250,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...HEAD
+[1.18.25]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...v1.18.25
 [1.18.24]: https://github.com/pironjulien/NexusRelay/compare/v1.18.23...v1.18.24
 [1.18.23]: https://github.com/pironjulien/NexusRelay/compare/v1.18.22...v1.18.23
 [1.18.22]: https://github.com/pironjulien/NexusRelay/compare/v1.18.21...v1.18.22
