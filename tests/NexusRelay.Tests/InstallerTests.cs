@@ -20,20 +20,18 @@ public sealed partial class InstallerTests : IDisposable
         iso.Set("NR_ABSENTE", null);
         File.WriteAllText(Path.Join(iso.Root, "token.txt"), new string('x', 40));
         string pc = Path.Join(iso.Root, "pc.json"), depot = Path.Join(iso.Root, "depot.json");
-        File.WriteAllText(pc, """{"codex_router": "http://127.0.0.1:1/health"}""");
+        File.WriteAllText(pc, """{"host": "codex"}""");
         File.WriteAllText(depot, new JsonObject
         {
-            ["codex_router"] = "http://ignore",
+            ["host"] = "antigravity",
             ["token_file"] = new JsonArray(@"%NR_ABSENTE%\token.txt", @"%NR_BASE%\absent.txt", @"%NR_BASE%\token.txt"),
             ["vaults"] = new JsonArray(@"%NR_BASE%\coffre", @"%NR_ABSENTE%\coffre", @"$NR_BASE\coffre"),
-            ["codex_router_start"] = new JsonArray("\"%NR_BASE%\\lb.exe\" --background"),
             ["unknown"] = "ignored",
         }.ToJsonString());
         var found = RelaySettings.Load([pc, Path.Join(iso.Root, "manquant.json"), depot]);
-        Assert.Equal("http://127.0.0.1:1/health", found["codex_router"]?.ToString());  // this PC's file wins
+        Assert.Equal("codex", found["host"]?.ToString());  // this PC's file wins
         Assert.Equal(Path.Join(iso.Root, "token.txt"), found["token_file"]?.ToString());  // first existing file
         Assert.Equal([iso.Root + @"\coffre"], (found["vaults"] as JsonArray)!.Select(v => v!.ToString()));  // missing variable ignored, duplicate removed
-        Assert.Equal([$"\"{iso.Root}\\lb.exe\" --background"], (found["codex_router_start"] as JsonArray)!.Select(v => v!.ToString()));
         Assert.Null(found["unknown"]);
     }
 
@@ -58,7 +56,7 @@ public sealed partial class InstallerTests : IDisposable
         if (!File.Exists(path)) return;  // public copy: no workstation settings
         var data = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         Assert.All(data, p => Assert.Contains(p.Key, RelaySettings.Keys));
-        foreach (string key in new[] { "token_file", "vaults", "codex_router_start" })
+        foreach (string key in new[] { "token_file", "vaults" })
             foreach (var value in data[key] as JsonArray ?? [])
                 Assert.True(value!.ToString().Contains('%') && !value.ToString().Contains(@":\"), value.ToString());
     }

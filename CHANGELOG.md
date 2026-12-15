@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-15
+
+### Removed
+- Support for a local model router in front of Codex (Codex LB, abandoned on 2026-11-24): the `codex_router` and
+  `codex_router_start` settings, the `NEXUS_RELAY_CODEX_ROUTER` and `NEXUS_RELAY_CODEX_ROUTER_START` variables, the
+  `--router-status` command and `status()`'s `agents.codex.routeur`. A Codex wake no longer waits for a router, and
+  Codex's quota comes only from its own session logs.
+
 ## [1.18.27] - 2026-12-14
 
 ### Security
@@ -1263,7 +1271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.18.27...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/pironjulien/NexusRelay/compare/v1.18.27...v1.19.0
 [1.18.27]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...v1.18.27
 [1.18.26]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...v1.18.26
 [1.18.25]: https://github.com/pironjulien/NexusRelay/compare/v1.18.24...v1.18.25

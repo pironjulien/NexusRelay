@@ -8,15 +8,15 @@ namespace NexusRelay;
 /// Workstation settings: ~\.nexus\nexus-relay\settings.json (this PC), then settings.local.json at the root of the
 /// installed source (shared by the PCs of a synchronized install), key by key, the first file giving a key wins.
 /// Values accept environment variables (%OneDrive%, $LOCALAPPDATA…); a value whose variable is missing on this PC is
-/// ignored. token_file keeps the first existing file; vaults and codex_router_start keep every value (lists).
+/// ignored. token_file keeps the first existing file; vaults keep every value (lists).
 /// `NexusRelay.exe --settings [source]` prints the effective settings as JSON (read by install.ps1).
 /// </summary>
 public static partial class RelaySettings
 {
     public static readonly string[] Keys =
-        ["token_file", "vaults", "codex_router", "codex_router_start", "host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
+        ["token_file", "vaults", "host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
     private static readonly HashSet<string> Scalars =
-        ["codex_router", "host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
+        ["host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
 
     [GeneratedRegex(@"%[^%\s]+%|\$\{?\w+")]
     private static partial Regex Unexpanded();

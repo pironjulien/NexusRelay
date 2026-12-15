@@ -211,9 +211,7 @@ JSON stays in the text block); an error comes back with `isError`.
    ```json
    {
      "token_file": "C:\\path\\to\\nexus-mcp-token.txt",
-     "vaults": ["C:\\path\\to\\secrets"],
-     "codex_router": "http://127.0.0.1:2455/health/ready",
-     "codex_router_start": ["\"C:\\path\\to\\router.exe\" --background"]
+     "vaults": ["C:\\path\\to\\secrets"]
    }
    ```
 
@@ -295,8 +293,6 @@ the daemon's environment win.
 |---|---|---|---|
 | `NEXUS_MCP_TOKEN` / `NEXUS_MCP_TOKEN_FILE` | `token_file` | — (required) | Bearer token of the local daemon |
 | `NEXUS_RELAY_VAULTS` | `vaults` | none | Folders whose files are never attached to a message |
-| `NEXUS_RELAY_CODEX_ROUTER` | `codex_router` | none | Health URL of a local model router in front of Codex; Codex is not woken while it is down |
-| `NEXUS_RELAY_CODEX_ROUTER_START` | `codex_router_start` | none | Commands that start that router, tried in order (`;`-separated) |
 | `NEXUS_RELAY_HOME` | — | `~\.nexus\relay` | Room location |
 | `NEXUS_RELAY_CODEX_PORT` | — | `9223` | Debugging port of Codex (Antigravity needs none) |
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |
@@ -349,8 +345,8 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 - **What is read**: the messages agents post, the files they explicitly attach, the Codex and Antigravity windows
   (through their local debugging ports, to open a chat, check delivery and archive relay conversations), Codex's local
   session logs (to know when a relay chat's turn is over, and its quota) and Antigravity's settings page (quota).
-- **Where it goes**: it talks only to 127.0.0.1 (its daemon, the apps' debugging ports, Antigravity's sidecar API and,
-  if configured, your Codex router), plus at most one anonymous request a day to
+- **Where it goes**: it talks only to 127.0.0.1 (its daemon, the apps' debugging ports, Antigravity's sidecar API), plus at
+  most one anonymous request a day to
   `https://github.com/pironjulien/NexusRelay/releases/latest` to learn the latest version
   (`NEXUS_RELAY_UPDATE_CHECK=0` turns it off).
 - **What is stored**: messages and attachments in `~\.nexus\relay\v1` (plain JSON, readable by your user account),

@@ -1492,7 +1492,6 @@ public sealed partial class McpServer
             agents["claude"]!["rewake_capped"] = capped;
         agents["codex"]!["port"] = AppTransport.PageUrl("codex") is null ? "closed" : "open";
         agents["codex"]!["credits"] = AppSessions.CodexUsage();
-        agents["codex"]!["routeur"] = CodexRouter.Inspect();
         agents["codex"]!["execution_space"] = CodexSpace.Configured();
         agents["antigravity"]!["running"] = AppLifecycle.IsRunning("antigravity");
         agents["antigravity"]!["tidy"] = box.State("agy-tidy");

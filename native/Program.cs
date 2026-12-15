@@ -30,7 +30,6 @@ public static class Program
         }
         if (args.Length >= 1 && args[0] == "--settings") return RelaySettings.RunCli(args);
         if (args.Length >= 1 && args[0] is "--register-hooks" or "--register-clients") return Registration.RunCli(args);
-        if (args.Contains("--router-status", StringComparer.Ordinal)) { Console.WriteLine(CodexRouter.Inspect().ToJsonString()); return 0; }
         if (args.Contains("--schemas", StringComparer.Ordinal)) { Console.WriteLine(McpServer.BuildToolsList().ToJsonString()); return 0; }
         if (args.Length == 1 && args[0] == "--ui-contracts") { Console.WriteLine(NativeCards.Contracts().ToJsonString()); return 0; }
         if (args.Length == 3 && args[0] == "--card-index") { Console.WriteLine(NativeCards.CodexIndex(args[1], args[2]).ToJsonString()); return 0; }

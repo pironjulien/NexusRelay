@@ -217,8 +217,6 @@ public sealed class Installer
         var daemonEnv = new JsonObject { ["NEXUS_MCP_TOKEN_FILE"] = Path.GetFullPath(tokenFile) };
         string Joined(JsonNode? node, string separator) => node is JsonArray list ? string.Join(separator, list.Select(v => v?.ToString())) : node?.ToString() ?? "";
         if (settings["vaults"] is { } vaults) daemonEnv["NEXUS_RELAY_VAULTS"] = Joined(vaults, Path.PathSeparator.ToString());
-        if (settings["codex_router"] is { } router) daemonEnv["NEXUS_RELAY_CODEX_ROUTER"] = router.ToString();
-        if (settings["codex_router_start"] is { } starts) daemonEnv["NEXUS_RELAY_CODEX_ROUTER_START"] = Joined(starts, ";");
         if (settings["host"] is { } relayHost) daemonEnv["NEXUS_RELAY_HOST"] = relayHost.ToString();
         if (settings["lang"] is { } lang) daemonEnv["NEXUS_RELAY_LANG"] = lang.ToString();
         foreach (var (key, variable) in new[] { ("codex_workspace", "NEXUS_RELAY_CODEX_WORKSPACE"), ("codex_project", "NEXUS_RELAY_CODEX_PROJECT"), ("codex_project_id", "NEXUS_RELAY_CODEX_PROJECT_ID"), ("wake_since", "NEXUS_RELAY_WAKE_SINCE") })

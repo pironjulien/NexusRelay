@@ -270,7 +270,6 @@ public static partial class AppAutomation
         try
         {
             if (Present()) return Outcome("deferred", "Julien is using Codex or emergency stop active");
-            if (!CodexRouter.Ensure()) return Outcome("deferred", "Codex router is not ready; wake postponed");
             var ready = AppTransport.EnsureApp("codex");
             if (ready["status"]?.ToString() != "ready") return result = ready;
             page = new CdpPage(AppTransport.PageUrl("codex") ?? throw new RelayError("Codex main page missing"));
