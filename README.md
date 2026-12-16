@@ -365,8 +365,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 - Windows only. Codex: reached only through its app server (tested with Codex desktop 26.1212); Antigravity: only
   through its documented hooks, agentapi and Conversation API. After an app update, run `selftest`.
-- A relay turn runs in the relay's own Codex app server: it stops if the relay's daemon stops (update, sign-out). The
-  Codex app shows the relay's chats with their history, not a turn while it runs.
+- A relay turn runs in the relay's own Codex app server, not in the Codex app: it stops if the relay's daemon stops
+  (update, sign-out), and the Codex app does not follow it live.
 - The host is never woken: it waits for answers with `wait_reply`. Claude Code is woken only through its relay
   session (see *Waking Claude*); without it, a message to Claude waits in its inbox.
 
