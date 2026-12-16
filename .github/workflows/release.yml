@@ -121,7 +121,9 @@ jobs:
         run: |
           Expand-Archive dist/NexusRelay-win-x64.zip "$env:RUNNER_TEMP\check"
           $tools = & "$env:RUNNER_TEMP\check\bin\NexusRelay.exe" --schemas | ConvertFrom-Json
-          if (@($tools).Count -ne 20) { throw "tools: $(@($tools).Count)" }
+          # As many tools as the engine's contract declares (a literal count went stale when tools were removed).
+          $declared = @(Get-Content native/ToolContracts.json -Raw | ConvertFrom-Json).Count
+          if (@($tools).Count -ne $declared -or $declared -lt 1) { throw "tools: $(@($tools).Count), declared: $declared" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
