@@ -2350,7 +2350,7 @@
   },
   {
     "name": "survey",
-    "description": "Map the interface of Codex or Antigravity now (otherwise done automatically when its version changes):\npages and menus opened, read and closed with Escape, never an action; refused while the user is in the app; view\nrestored. Returns the summary and the difference with the previous map (missing landmarks flagged).\n\nArgs:\n    app: \"codex\" or \"antigravity\".\n",
+    "description": "Map the interface of Codex now (otherwise done automatically when its version changes): pages and menus\nopened, read and closed with Escape, never an action; refused while the user is in the app; view restored. Returns\nthe summary and the difference with the previous map (missing landmarks flagged). Antigravity is not mapped: it is\nreached through its sidecar's official interfaces, without a debugging port.\n\nArgs:\n    app: \"codex\".\n",
     "inputSchema": {
       "properties": {
         "app": {

@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.1] - 2026-12-16
+
+### Removed
+- The last ways the relay could still reach Antigravity through a debugging port (9227): `--recover-app antigravity`
+  restarted it with `--remote-debugging-port`, and `--inspect antigravity` and `survey(app="antigravity")` read its
+  window through that port. Antigravity is now only ever started as it is (`--recover-app antigravity` starts a closed
+  one, minimized, and never restarts a running one) and reached only through the interfaces it gives its sidecars:
+  wakes through `agentapi`, archiving through its Conversation API. `--inspect` and `survey` answer "not used" for it,
+  and the `NEXUS_RELAY_AGY_PORT` variable is gone. Codex keeps its debugging port (9223).
+
 ## [1.19.0] - 2026-12-15
 
 ### Removed
@@ -1271,7 +1281,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.19.1...HEAD
+[1.19.1]: https://github.com/pironjulien/NexusRelay/compare/v1.19.0...v1.19.1
 [1.19.0]: https://github.com/pironjulien/NexusRelay/compare/v1.18.27...v1.19.0
 [1.18.27]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...v1.18.27
 [1.18.26]: https://github.com/pironjulien/NexusRelay/compare/v1.18.25...v1.18.26

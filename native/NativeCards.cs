@@ -260,6 +260,7 @@ public static partial class NativeCards
     public static JsonObject Survey(string app, Action? heartbeat = null)
     {
         CheckApp(app);
+        if (!Surveyed.Contains(app)) return AppTransport.Result("not used", AppTransport.AntigravitySidecarOnly);
         if (!AppTransport.Locks[app].Wait(0)) return AppTransport.Result("deferred", "Wake or tidy-up holds the app port");
         try
         {

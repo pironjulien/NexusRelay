@@ -124,8 +124,11 @@ public static partial class AppLifecycle
         => emergencyStop ? ([], false) : (launched, previous != 0 && launched.Contains(foreground) && !launched.Contains(previous));
     public static string? PendingLaunch(JsonObject? state, bool pageReady)
         => !pageReady && state?["status"]?.ToString() is "submitting" or "uncertain" ? "Previous app launch is uncertain; no stop or duplicate submitted" : null;
+    /// <summary>Makes Codex's page reachable on its debugging port, restarting Codex with it when needed. Never for
+    /// Antigravity: <see cref="StartAntigravity"/> starts it as it is.</summary>
     public static JsonObject Ensure(string app, bool forceFrozen = false)
     {
+        if (app != "codex") return AppTransport.Result("refused", AppTransport.AntigravitySidecarOnly);
         if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
         bool running = Running(app), frozen = HungFor(app, running && HungWindow(app)) >= 120;
         string? url = AppTransport.PageUrl(app);
@@ -139,7 +142,7 @@ public static partial class AppLifecycle
         if (PendingLaunch(new RelayBox().State("launch-" + app), false) is string previousLaunch) return AppTransport.Result("deferred", previousLaunch);
         if (RestartGuard(app, frozen, AppTransport.UserPresent(app), running && Busy(app), true) is string reason) return AppTransport.Result("deferred", reason);
         string? exe = AppTransport.Executable(app);
-        var package = app == "codex" ? CodexPackage() : null;
+        var package = CodexPackage();
         if (exe is null && package is null) return AppTransport.Result("failed", $"{app} installation not found");
         using var token = ForegroundToken.Acquire("restart " + app + " with its debugging port");
         if (RestartGuard(app, frozen, AppTransport.UserPresent(app), Running(app) && Busy(app), token is not null) is string guard) return AppTransport.Result("deferred", guard);
@@ -200,7 +203,7 @@ public static partial class AppLifecycle
         void BeforeLaunch() { launchState.SetState("launch-" + app, new() { ["status"] = "submitting", ["at"] = RelayBox.NowIso() }); entered = true; }
         try
         {
-            if (app == "codex" && package is not null)
+            if (package is not null)
             {
                 var activation = ComObjects.Create<IApplicationActivationManager>(ComObjects.ApplicationActivationManager, 0x17 /* CLSCTX_SERVER */);
                 try { BeforeLaunch(); int hr = activation.ActivateApplication(package + "!App", $"--remote-debugging-port={AppTransport.Port(app)} --remote-debugging-address=127.0.0.1", 0, out _); Marshal.ThrowExceptionForHR(hr); }

@@ -436,6 +436,7 @@ public static partial class AppAutomation
     }
     public static JsonObject Inspect(string app, string? what = null)
     {
+        if (app != "codex") return AppTransport.Result("not used", AppTransport.AntigravitySidecarOnly);
         if (!AppTransport.Locks[app].Wait(0)) return AppTransport.Result("deferred", $"{app} interface busy");
         try
         {

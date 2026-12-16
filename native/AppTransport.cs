@@ -72,13 +72,17 @@ public static partial class AppTransport
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
     public static readonly Dictionary<string, SemaphoreSlim> Locks = new() { ["codex"] = new(1), ["antigravity"] = new(1) };
-    public static int Port(string app) => int.TryParse(Environment.GetEnvironmentVariable(app == "codex" ? "NEXUS_RELAY_CODEX_PORT" : "NEXUS_RELAY_AGY_PORT"), out int port) ? port : app == "codex" ? 9223 : 9227;
+    /// <summary>Why the relay never reaches Antigravity through a debugging port: Antigravity is started without one and
+    /// reached only through the interfaces it gives its sidecars (agentapi, Conversation API).</summary>
+    public const string AntigravitySidecarOnly = "Antigravity is reached through its sidecar's official agentapi and Conversation API; it has no debugging port";
+    /// <summary>Codex's debugging port: the only app the relay drives through its interface.</summary>
+    public static int Port(string app) => app == "codex" ? int.TryParse(Environment.GetEnvironmentVariable("NEXUS_RELAY_CODEX_PORT"), out int port) ? port : 9223 : throw new RelayError(AntigravitySidecarOnly);
     public static JsonArray? Targets(string app)
     {
         try { return JsonNode.Parse(Http.GetStringAsync($"http://127.0.0.1:{Port(app)}/json/list").GetAwaiter().GetResult()) as JsonArray; }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return null; }
     }
-    public static string? PageUrl(string app) => Targets(app)?.OfType<JsonObject>().FirstOrDefault(t => t["type"]?.ToString() == "page" && (app == "codex" ? t["url"]?.ToString() == "app://-/index.html" : !(t["url"]?.ToString() ?? "").StartsWith("data:", StringComparison.Ordinal)))?["webSocketDebuggerUrl"]?.ToString();
+    public static string? PageUrl(string app) => Targets(app)?.OfType<JsonObject>().FirstOrDefault(t => t["type"]?.ToString() == "page" && t["url"]?.ToString() == "app://-/index.html")?["webSocketDebuggerUrl"]?.ToString();
     public static bool Wait(Func<bool> probe, double seconds = 6)
     {
         var deadline = Stopwatch.StartNew();

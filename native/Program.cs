@@ -36,7 +36,7 @@ public static class Program
         if (args.Contains("--quota-status", StringComparer.Ordinal)) { Console.WriteLine(new JsonObject { ["usage"] = AppSessions.AntigravityUsage(new()), ["blocked_reason"] = AppSessions.AntigravityQuota(new()) }.ToJsonString()); return 0; }
         if (args.Length == 1 && args[0] == "--register-known-relay-chats") { Console.WriteLine(CodexSpace.RegisterHistory(new()).ToJsonString()); return 0; }
         if (args.Length == 1 && args[0] == "--activity-status") { Console.WriteLine(new JsonObject { ["codex"] = AppLifecycle.Activity("codex"), ["antigravity"] = AppLifecycle.Activity("antigravity") }.ToJsonString()); return 0; }
-        if (args.Length is 2 or 3 && args[0] == "--recover-app") { string app = RelayPaths.NormalizeAgent(args[1]); if (app is not ("codex" or "antigravity") || args.Length == 3 && args[2] != "--force-frozen") return 2; Console.WriteLine(AppLifecycle.Ensure(app, args.Length == 3).ToJsonString()); return 0; }
+        if (args.Length is 2 or 3 && args[0] == "--recover-app") { string app = RelayPaths.NormalizeAgent(args[1]); if (app is not ("codex" or "antigravity") || args.Length == 3 && args[2] != "--force-frozen") return 2; Console.WriteLine((app == "codex" ? AppLifecycle.Ensure(app, args.Length == 3) : AppLifecycle.StartAntigravity()).ToJsonString()); return 0; }
 
         if (args.Contains("--edit-guard", StringComparer.Ordinal))
         {

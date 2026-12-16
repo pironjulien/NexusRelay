@@ -460,6 +460,28 @@ public sealed class CliTests : IDisposable
         Assert.True(data["composer_visible"]!.GetValue<bool>());
     }
 
+    /// <summary>
+    /// Antigravity is never reached through a debugging port, even one that answers: inspecting or surveying it says it
+    /// goes through its sidecar, and the relay neither restarts it with a port nor reads one (16/12/2026).
+    /// </summary>
+    [Fact]
+    public void Antigravity_is_never_reached_through_a_debugging_port()
+    {
+        using var server = new FakeDebugger();
+        var env = new Dictionary<string, string?> { ["NEXUS_RELAY_AGY_PORT"] = server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        var inspect = JsonNode.Parse(Native.Run(["--inspect", "antigravity"], env: env).Out)!;
+        Assert.Equal("not used", inspect["status"]?.ToString());
+        Assert.Contains("sidecar", inspect["reason"]?.ToString());
+        iso.Set("NEXUS_RELAY_AGY_PORT", env["NEXUS_RELAY_AGY_PORT"]);
+        var survey = NativeCards.Survey("antigravity");
+        Assert.Equal("not used", survey["status"]?.ToString());
+        var ensure = AppLifecycle.Ensure("antigravity");
+        Assert.Equal("refused", ensure["status"]?.ToString());
+        Assert.Null(ensure["launched"]);
+        Assert.Throws<RelayError>(() => AppTransport.Port("antigravity"));
+        Assert.Equal(0, server.Requests);
+    }
+
     [Fact]
     public void Sidecar_wakes_on_new_message_and_skips_finished_claims_unread()
     {
@@ -524,7 +546,10 @@ public sealed class CliTests : IDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stop = new();
+        private int requests;
         public int Port { get; }
+        /// <summary>HTTP and WebSocket requests received.</summary>
+        public int Requests => Volatile.Read(ref requests);
         public FakeDebugger()
         {
             listener.Start();
@@ -560,6 +585,7 @@ public sealed class CliTests : IDisposable
             while (true)
             {
                 string headers = ReadHeaders(stream);
+                Interlocked.Increment(ref requests);
                 string path = headers.Split(' ')[1];
                 if (path == "/json/list")
                 {
