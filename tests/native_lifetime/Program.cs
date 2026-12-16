@@ -91,12 +91,10 @@ internal static partial class Program
             callerStarted = caller.Start();
             if (!callerStarted || !AssignProcessToJobObject(job, caller.Handle)) throw new System.ComponentModel.Win32Exception();
             File.WriteAllText(Path.Join(folder, "caller.gate"), "assigned");
-            Wait(() => File.Exists(Path.Join(folder, "parent-ready.json")), DeadlineS, "Caller did not report launch");
-            using var report = JsonDocument.Parse(File.ReadAllText(Path.Join(folder, "parent-ready.json")));
+            using var report = Report(Path.Join(folder, "parent-ready.json"), "Caller did not report launch");
             if (!report.RootElement.TryGetProperty("in_job", out var inJob) || !inJob.GetBoolean() || !report.RootElement.GetProperty("started").GetBoolean())
                 throw new InvalidOperationException("Caller/broker did not launch correctly: " + report.RootElement);
-            Wait(() => File.Exists(Path.Join(folder, "child.json")), DeadlineS, "Broker child did not start");
-            using var proof = JsonDocument.Parse(File.ReadAllText(Path.Join(folder, "child.json")));
+            using var proof = Report(Path.Join(folder, "child.json"), "Broker child did not start");
             child = Process.GetProcessById(proof.RootElement.GetProperty("pid").GetInt32());
             if (!IsProcessInJob(child.Handle, job, out bool inherited) || inherited == broker)
                 throw new InvalidOperationException("Unexpected job membership for " + (broker ? "Explorer broker" : "direct ShellExecute control"));
@@ -139,6 +137,25 @@ internal static partial class Program
             return long.TryParse(reader.ReadToEnd(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long beat) ? beat : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>A report another process writes once (temporary file, then rename), read as soon as it opens: just after
+    /// the rename, a file system filter (antivirus, indexer) can hold it for a moment and the open fails with a sharing
+    /// violation (the lifetime test failed so on 2026-12-16), so such a failure is retried until the deadline.</summary>
+    private static JsonDocument Report(string path, string failure)
+    {
+        JsonDocument? report = null;
+        Wait(() =>
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                report = JsonDocument.Parse(stream);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }, DeadlineS, failure);
+        return report!;
     }
 
     private static void Wait(Func<bool> test, int seconds, string failure)
