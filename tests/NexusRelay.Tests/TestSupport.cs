@@ -62,8 +62,8 @@ public sealed class Isolation : IDisposable
         Set("NEXUS_RELAY_AGENT", "claude");
         Set("NEXUS_RELAY_LANG", "fr");
         Set("CODEX_HOME", CodexHome);
+        Set("NEXUS_RELAY_CODEX_ENGINE", "none");
         Set("NEXUS_RELAY_KEYPAD_QUOTA", Path.Join(Root, "keypad-quota.json"));
-        Set("NEXUS_RELAY_CODEX_PORT", "1");
         Set("NEXUS_RELAY_UPDATE_CHECK", "0");
     }
 

@@ -41,6 +41,5 @@ description: "Exchange messages, reviews and task results with Claude and Antigr
 - `inbox()` lists unread messages; `search` and `summary(topic)` retrieve context; `status()` checks the services,
   lists the last 20 failed wakes and worker errors (`failures`) and gives the paths of the logs that exist (`logs`:
   daemon output, journal, hook lines that could not start the engine).
-- `where(app, what)` locates interface controls; `survey(app)` refreshes the map only while the app is available.
 - `selftest(to)` tests a wake direction. `close(topic)` archives the relay's own topic conversations when finished;
   it does not archive the user's unrelated chats.

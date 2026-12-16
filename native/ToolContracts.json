@@ -2318,58 +2318,5 @@
       "idempotentHint": false,
       "openWorldHint": false
     }
-  },
-  {
-    "name": "where",
-    "description": "Where a button or menu is in Codex or Antigravity, from the latest map of its interface: path (page, menu,\nsubmenu), relay landmark (NEW_CHAT, ARCHIVE, MODE, CHAT_ACTIONS...), stable attributes and the gestures that reach\nit through the debugging port. No navigation: only the stored map is read.\n\nArgs:\n    app: \"codex\" or \"antigravity\".\n    what: label (\"Archive\"), aria-label, data-* attribute (\"data-testid=send-button\"), translation key or\n        landmark name (\"ARCHIVE\").\n",
-    "inputSchema": {
-      "properties": {
-        "app": {
-          "title": "App",
-          "type": "string"
-        },
-        "what": {
-          "title": "What",
-          "type": "string"
-        }
-      },
-      "required": [
-        "app",
-        "what"
-      ],
-      "title": "whereArguments",
-      "type": "object"
-    },
-    "annotations": {
-      "title": "Find a button or menu",
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "survey",
-    "description": "Map the interface of Codex now (otherwise done automatically when its version changes): pages and menus\nopened, read and closed with Escape, never an action; refused while the user is in the app; view restored. Returns\nthe summary and the difference with the previous map (missing landmarks flagged). Antigravity is not mapped: it is\nreached through its sidecar's official interfaces, without a debugging port.\n\nArgs:\n    app: \"codex\".\n",
-    "inputSchema": {
-      "properties": {
-        "app": {
-          "title": "App",
-          "type": "string"
-        }
-      },
-      "required": [
-        "app"
-      ],
-      "title": "surveyArguments",
-      "type": "object"
-    },
-    "annotations": {
-      "title": "Map an app interface",
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "idempotentHint": false,
-      "openWorldHint": false
-    }
   }
 ]

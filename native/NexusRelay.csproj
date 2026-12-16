@@ -4,7 +4,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>NexusRelay</AssemblyName>
     <RootNamespace>NexusRelay</RootNamespace>
-    <Version>1.19.1</Version>
+    <Version>1.20.0</Version>
     <!-- Both release architectures in the restore graph, so packages.lock.json covers the release publishes. -->
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <!-- Native AOT: the releases (get.ps1 zips, .mcpb bundles) carry one NexusRelay.exe compiled ahead of time per
@@ -25,9 +25,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ToolContracts.json" LogicalName="NexusRelay.ToolContracts.json" />
-    <EmbeddedResource Include="UiContracts.json" LogicalName="NexusRelay.UiContracts.json" />
-    <!-- Beside the engine, never inside it (CodexLabels.cs): Microsoft Defender quarantined the engines that embedded it. -->
-    <Content Include="CodexLabels.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tomlyn" Version="2.11.1" />

@@ -21,7 +21,7 @@ NexusRelay runs on a single Windows PC and only listens on 127.0.0.1. Relevant r
 - a message from one agent being executed by another as an instruction instead of being read as an opinion;
 - the relay acting in Codex or Antigravity while the user is using the app, or overwriting the user's draft.
 
-The Codex and Antigravity debugging ports give any local program control of those apps: that is a documented design
-choice (local machine assumed trusted), not a vulnerability of the relay.
+The relay opens no debugging port on any app: Codex is reached through its official app server (the engine of the
+installed Microsoft Store app only), Antigravity through its sidecar. Reaching either app another way is in scope.
 
 Only the latest release is supported.

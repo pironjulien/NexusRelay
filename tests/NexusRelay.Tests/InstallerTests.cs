@@ -310,9 +310,8 @@ public sealed partial class InstallerTests : IDisposable
         Assert.DoesNotContain("powershell", updater, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"--update\"", updater);
         Assert.False(Directory.Exists(Path.Join(Repo, "tests", "native_restart")));
-        // Maintainer tools only, none of them run by an installation or an update (codex-labels.ps1 rebuilds
-        // native\CodexLabels.json from the installed Codex app).
-        Assert.Equal(["codex-labels.ps1", "install_commit_guard.ps1"], Directory.EnumerateFiles(Path.Join(Repo, "scripts"), "*.ps1").Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        // Maintainer tools only, none of them run by an installation or an update.
+        Assert.Equal(["install_commit_guard.ps1"], Directory.EnumerateFiles(Path.Join(Repo, "scripts"), "*.ps1").Select(Path.GetFileName).Order(StringComparer.Ordinal));
         // The release archive ships what an older get.ps1 runs (install.ps1) and the files the engine deploys.
         string release = File.ReadAllText(Path.Join(Repo, ".github", "workflows", "release.yml"));
         foreach (string shipped in new[] { "'install.ps1'", "'get.ps1'", "'codex-projet'", "'claude-projet'", "'plugin/antigravity'", "'fr/plugin/antigravity'" })
@@ -875,21 +874,6 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Equal(["app", "versions"], Directory.EnumerateDirectories(Path.Join(LocalAppData, "NexusRelay")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.NotEqual(KeyOf(first), KeyOf(Spec()["exe"]!.ToString()));
         Assert.Empty(Directory.EnumerateDirectories(State, "bin.old-*"));
-    }
-
-    // The README named Codex 26.1021 a month after the relay had moved on, then "tested with 26.1120" for labels only
-    // read from its files: the version it names is the one the interface labels were read from
-    // (scripts\codex-labels.ps1), so both move together.
-    [Fact]
-    public void The_readme_names_the_Codex_version_the_labels_were_read_from()
-    {
-        string source = JsonNode.Parse(File.ReadAllText(Path.Join(Repo, "native", "CodexLabels.json")))!["source"]!.ToString();
-        var version = System.Text.RegularExpressions.Regex.Match(source, @"^OpenAI\.Codex (\d+\.\d+)\.");
-        Assert.True(version.Success, source);
-        // Read from the app's files, never "tested": the table proves the labels, not a wake on that version.
-        string readme = File.ReadAllText(Path.Join(Repo, "README.md"));
-        Assert.Contains($"labels were read from Codex desktop {version.Groups[1].Value}'s own files", readme, StringComparison.Ordinal);
-        Assert.DoesNotContain("tested with Codex", readme, StringComparison.Ordinal);
     }
 
     // 30/11/2026: Defender had quarantined the engine of the stable copy; the next update failed and the installer

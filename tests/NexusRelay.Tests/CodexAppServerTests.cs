@@ -1,0 +1,178 @@
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace NexusRelay.Tests;
+
+/// <summary>
+/// Codex is reached only through its official app server (1.20.0): JSON-RPC lines over standard input and output. These
+/// tests drive the relay's client and its wake against an in-process stand-in for <c>codex app-server</c>.
+/// </summary>
+public sealed class CodexAppServerTests : IDisposable
+{
+    private readonly Isolation iso = new();
+    private readonly FakeAppServer fake = new();
+    public CodexAppServerTests() => AppAutomation.CodexServerFactory = () => fake.Connect();
+    public void Dispose()
+    {
+        AppAutomation.StopIdleCodex(double.MaxValue);
+        AppAutomation.CodexServerFactory = null;
+        fake.Dispose();
+        iso.Dispose();
+    }
+
+    /// <summary>A stand-in app server: answers the relay's requests, records them, and can ask or notify the client.</summary>
+    private sealed class FakeAppServer : IDisposable
+    {
+        public readonly ConcurrentQueue<JsonObject> Requests = new();
+        public readonly ConcurrentDictionary<string, JsonObject> Answers = new();
+        private StreamWriter? toClient;
+        private int threads, turns;
+        public Func<string, JsonObject, JsonObject?>? Handler;
+        public CodexAppServer Connect()
+        {
+            var clientToServer = new Pipe(); var serverToClient = new Pipe();
+            var writer = new StreamWriter(clientToServer.Writer.AsStream(), new UTF8Encoding(false)) { NewLine = "\n" };
+            toClient = new StreamWriter(serverToClient.Writer.AsStream(), new UTF8Encoding(false)) { NewLine = "\n", AutoFlush = true };
+            var reader = new StreamReader(clientToServer.Reader.AsStream(), Encoding.UTF8);
+            var server = new CodexAppServer(writer, new StreamReader(serverToClient.Reader.AsStream(), Encoding.UTF8), engine: "fake");
+            new Thread(() => Serve(reader)) { IsBackground = true }.Start();
+            server.Initialize();
+            return server;
+        }
+        private void Serve(StreamReader reader)
+        {
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                var message = JsonNode.Parse(line)!.AsObject();
+                if (message["method"] is null) { Answers[message["id"]!.ToString()] = message; continue; } // the client's answer to a request of ours
+                Requests.Enqueue(message);
+                if (message["id"] is not JsonNode id) continue;
+                string method = message["method"]!.ToString();
+                var parameters = message["params"] as JsonObject ?? new();
+                JsonObject? result = Handler?.Invoke(method, parameters) ?? method switch
+                {
+                    "initialize" => new() { ["userAgent"] = "fake" },
+                    "thread/start" => new() { ["thread"] = new JsonObject { ["id"] = $"thread-{Interlocked.Increment(ref threads)}", ["cwd"] = parameters["cwd"]?.DeepClone() } },
+                    "thread/resume" => new() { ["thread"] = new JsonObject { ["id"] = parameters["threadId"]?.DeepClone() } },
+                    "turn/start" => new() { ["turn"] = new JsonObject { ["id"] = $"turn-{Interlocked.Increment(ref turns)}", ["status"] = "inProgress" } },
+                    "thread/archive" => new(),
+                    _ => null,
+                };
+                if (result?["__silent"] is not null) continue;
+                if (result?["__error"] is JsonNode refusal) { Send(new JsonObject { ["id"] = id.DeepClone(), ["error"] = new JsonObject { ["code"] = -32000, ["message"] = refusal.ToString() } }); continue; }
+                Send(result is null
+                    ? new JsonObject { ["id"] = id.DeepClone(), ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "unknown " + method } }
+                    : new JsonObject { ["id"] = id.DeepClone(), ["result"] = result });
+            }
+        }
+        public void Send(JsonObject message) { lock (this) toClient!.WriteLine(message.ToJsonString()); }
+        public List<JsonObject> Calls(string method) => Requests.Where(r => r["method"]?.ToString() == method).ToList();
+        public void Dispose() { try { toClient?.Dispose(); } catch (IOException) { } }
+    }
+
+    [Fact]
+    public void Requests_get_their_result_errors_and_questions_are_answered_without_anyone()
+    {
+        using var server = fake.Connect();
+        var notified = new ConcurrentQueue<string>();
+        server.Notified += (method, _) => notified.Enqueue(method);
+        Assert.Equal("thread-1", server.Request("thread/start", new() { ["cwd"] = iso.Root })["thread"]?["id"]?.ToString());
+        var refused = Assert.Throws<RelayError>(() => server.Request("model/list", new()));
+        Assert.Contains("unknown model/list", refused.Message);
+        // Nobody answers a relay wake: an approval is declined, a question gets no answer, an unknown request an error.
+        fake.Send(new JsonObject { ["id"] = "ask-1", ["method"] = "item/commandExecution/requestApproval", ["params"] = new JsonObject { ["command"] = "rm" } });
+        fake.Send(new JsonObject { ["id"] = "ask-2", ["method"] = "item/tool/requestUserInput", ["params"] = new JsonObject() });
+        fake.Send(new JsonObject { ["id"] = "ask-3", ["method"] = "attestation/generate", ["params"] = new JsonObject() });
+        fake.Send(new JsonObject { ["method"] = "turn/started", ["params"] = new JsonObject { ["threadId"] = "thread-1" } });
+        Assert.True(AppTransport.Wait(() => fake.Answers.Count == 3 && notified.Contains("turn/started"), 5));
+        Assert.Equal("decline", fake.Answers["ask-1"]["result"]?["decision"]?.ToString());
+        Assert.Empty(fake.Answers["ask-2"]["result"]!["answers"]!.AsObject());
+        Assert.NotNull(fake.Answers["ask-3"]["error"]);
+        Assert.Equal("nexus_relay", fake.Calls("initialize")[0]["params"]?["clientInfo"]?["name"]?.ToString());
+    }
+
+    [Fact]
+    public void A_stopped_server_fails_its_pending_request_instead_of_hanging()
+    {
+        fake.Handler = (method, _) => method == "turn/start" ? new JsonObject { ["__silent"] = true } : null;
+        var server = fake.Connect();
+        var pending = Task.Run(() => Assert.Throws<RelayError>(() => server.Request("turn/start", new() { ["threadId"] = "t" }, TimeSpan.FromSeconds(30))), TestContext.Current.CancellationToken);
+        Thread.Sleep(200);
+        fake.Dispose();
+        Assert.True(pending.Wait(5000, TestContext.Current.CancellationToken), "A request must end when the server stops");
+        Assert.Contains("stopped", pending.Result.Message);
+        Assert.False(server.Alive);
+        server.Dispose();
+    }
+
+    [Fact]
+    public void A_wake_starts_a_thread_in_the_relay_space_then_resumes_it_once_its_turn_ended()
+    {
+        var box = iso.Box();
+        string workspace = CodexSpace.Configured()["path"]!.ToString();
+        var first = box.Post("claude", "codex", "First", "app-server");
+        bool submitted = false;
+        var started = AppAutomation.WakeCodex(box, [first], () => submitted = true);
+        Assert.Equal("started", started["status"]?.ToString());
+        Assert.Equal("app-server", started["via"]?.ToString());
+        Assert.Equal("thread-1", started["conversation"]?.ToString());
+        Assert.True(submitted);
+        Assert.Equal(workspace, fake.Calls("thread/start")[0]["params"]?["cwd"]?.ToString());
+        var turn = fake.Calls("turn/start")[0]["params"]!;
+        Assert.Equal("thread-1", turn["threadId"]?.ToString());
+        Assert.Equal(AppAutomation.WakeText([first.Id]), turn["input"]?[0]?["text"]?.ToString());
+        // The relay created the thread: that is its proof of ownership, recorded at once.
+        Assert.Equal("relay-app-server-thread", box.State("codex-owned")?["threads"]?["thread-1"]?["origin"]?.ToString());
+        Assert.Equal("thread-1", box.TopicState("app-server", "codex")?["conversation"]?.ToString());
+
+        // Its turn still runs in the relay's server: the next message waits, nothing doubled.
+        var second = box.Post("claude", "codex", "Second", "app-server");
+        Assert.Equal("deferred", AppAutomation.WakeCodex(box, [second])["status"]?.ToString());
+        Assert.Single(fake.Calls("turn/start"));
+
+        // Codex writes the thread's row and journal; the turn completes: the topic's chat is resumed.
+        string journal = Path.Join(iso.Root, "rollout-thread-1.jsonl");
+        File.WriteAllText(journal, "{\"timestamp\":\"2026-12-16T10:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n{\"timestamp\":\"2026-12-16T10:00:03.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n");
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('thread-1',{Sqlite.Q(journal)},{Sqlite.Q(@"\\?\" + workspace)},0);");
+        fake.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = "thread-1", ["turn"] = new JsonObject { ["id"] = "turn-1", ["status"] = "completed" } } });
+        Assert.True(AppTransport.Wait(() => !AppAutomation.CodexTurnRunning("thread-1"), 5));
+        var resumed = AppAutomation.WakeCodex(box, [second]);
+        Assert.Equal("started", resumed["status"]?.ToString());
+        Assert.Equal("thread-1", resumed["conversation"]?.ToString());
+        Assert.Equal("thread-1", fake.Calls("thread/resume")[0]["params"]?["threadId"]?.ToString());
+        Assert.Single(fake.Calls("thread/start"));
+        Assert.Equal(2, fake.Calls("turn/start").Count);
+    }
+
+    [Fact]
+    public void A_refused_turn_is_uncertain_only_once_submitted_and_the_idle_server_stops()
+    {
+        var box = iso.Box();
+        fake.Handler = (method, _) => method == "thread/start" ? new JsonObject { ["__error"] = "refused" } : null;
+        var message = box.Post("claude", "codex", "Refused", "app-server-refused");
+        var failed = AppAutomation.WakeCodex(box, [message]);
+        Assert.Equal("failed", failed["status"]?.ToString());
+        Assert.Contains("thread/start", failed["reason"]?.ToString());
+        Assert.Empty(fake.Calls("turn/start"));
+        // No turn running: the server stops after its idle delay, not before.
+        Assert.False(AppAutomation.StopIdleCodex(Reservations.Now()));
+        Assert.True(AppAutomation.StopIdleCodex(Reservations.Now() + AppAutomation.CodexIdleSeconds + 1));
+        Assert.False(AppAutomation.CodexLink()["running"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Only_the_codex_engine_of_the_store_package_is_trusted()
+    {
+        string apps = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+        Assert.True(CodexAppServer.Trusted(Path.Join(apps, @"OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0\app\resources\codex.exe")));
+        Assert.False(CodexAppServer.Trusted(Path.Join(apps, @"Evil.Codex_1.0.0.0_x64__x\app\resources\codex.exe")));
+        Assert.False(CodexAppServer.Trusted(Path.Join(apps, @"OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0\app\resources\..\..\..\Evil\codex.exe")));
+        Assert.False(CodexAppServer.Trusted(Path.Join(iso.Root, @"app\resources\codex.exe")));
+        Assert.True(CodexAppServer.PackageVersion("OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0") > CodexAppServer.PackageVersion("OpenAI.Codex_26.1209.100.0_x64__2p2nqsd0c76g0"));
+        Assert.Null(CodexAppServer.FindEngine()); // the tests never reach the real engine
+    }
+}

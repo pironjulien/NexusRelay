@@ -4,9 +4,10 @@
 
 These rules apply to Claude, Codex and Antigravity alike.
 
-- Reach a peer through the relay only (`send`/`reply`). Never its CLI (`codex exec`…) or app-server, not even in the
-  background, and never a "message to paste" for the user: both put the user's accounts at risk or make the user the
-  relay.
+- Reach a peer through the relay only (`send`/`reply`). Never its CLI (`codex exec`…) or app-server yourself, not even
+  in the background, and never a "message to paste" for the user: both put the user's accounts at risk or make the user
+  the relay. The relay's own engine is the one exception: it wakes Codex through Codex's official app server (the
+  engine of the installed Codex app), in its own threads (16/12/2026, the user's decision: no debugging port on any app).
 - Each wake starts from an empty context: state the task (or "review only"), the repository path, the commit SHAs and
   the expected result. A woken peer never asks the user a question (no question box, no sub-agent): the user does not
   read relay chats. If a peer shows the user a question, fix the relay rather than working around it.
@@ -64,8 +65,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   change in the official FAQ or terms is what reopens it.
 - Microsoft Defender (30/11/2026, 1.18.1 and 1.18.2 quarantined as `Trojan:Win32/Bearfoos.A!ml`): the verdict is tied
   to the exact file (one byte changed and the same engine runs), it comes minutes after the first runs (1.18.1 ran
-  for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded the 23 KB table
-  of Codex labels as a resource: data of that kind stays a file beside the engine. Check a release in two steps
+  for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded a 23 KB data table
+  (Codex interface labels, removed in 1.20.0) as a resource: data of that kind stays a file beside the engine. Check a release in two steps
   before pinning or installing it: download its zip with `gh release download` (no "Internet" mark), run
   `NexusRelay.exe --version`, then `--install --prepare-only` and `--promote-only` with `USERPROFILE` and
   `LOCALAPPDATA` set to a temporary folder (the engine copies itself and runs its copies; no task, no daemon), and

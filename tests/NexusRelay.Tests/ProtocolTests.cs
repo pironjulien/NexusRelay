@@ -13,7 +13,7 @@ public sealed class ProtocolTests : IDisposable
 
     public static readonly string[] ExpectedTools =
         ["send", "close", "inbox", "read", "reply", "progress", "cancel", "wait_reply", "track", "reserve", "release", "reservations",
-         "file_reservation_paths", "release_file_reservations", "search", "summary", "status", "selftest", "where", "survey"];
+         "file_reservation_paths", "release_file_reservations", "search", "summary", "status", "selftest"];
 
     /// <summary>initialize answers the client's version only when the engine speaks it, otherwise its latest one.</summary>
     [Theory]
@@ -55,7 +55,7 @@ public sealed class ProtocolTests : IDisposable
             Assert.False(listed.Headers.Contains("Mcp-Session-Id"));
             var result = JsonNode.Parse(listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!;
             Assert.Equal("complete", result["resultType"]?.ToString());
-            Assert.Equal(20, result["tools"]!.AsArray().Count);
+            Assert.Equal(18, result["tools"]!.AsArray().Count);
         }
         using (var called = daemon.Post("claude", Modern("tools/call", extra: new() { ["name"] = "status", ["arguments"] = new JsonObject() }), headers: Headers("tools/call", name: "status")))
             Assert.Equal("claude", JsonNode.Parse(called.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!["structuredContent"]!["me"]?.ToString());
@@ -465,24 +465,6 @@ public sealed class ProtocolTests : IDisposable
         Assert.True(box.IsRead(answer) && box.State("waited")?.ContainsKey(second.Id) == true);
         Assert.True(daemon.Process.WaitForExit(15_000));
         Assert.Equal(0, daemon.Process.ExitCode);
-    }
-
-    [Fact]
-    public void Production_worker_refreshes_card_watch_state_and_status_exposes_stored_map()
-    {
-        using var daemon = new Daemon(fixture: false);
-        var box = iso.Box();
-        Wait.Until(() => box.State("native-cards-check") is not null, 10, "card watch state");
-        string folder = Path.Join(box.Root, "cartes");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Join(folder, "codex-fixture.json"), new JsonObject
-        {
-            ["app"] = "codex", ["version"] = "fixture", ["surveyed_at"] = "2026-10-29T22:00:00Z", ["elements"] = new JsonArray(new JsonObject { ["role"] = "button" }),
-            ["landmarks"] = new JsonObject { ["NEW_CHAT"] = new JsonObject { ["path"] = "vue de départ" }, ["ARCHIVE"] = null },
-        }.ToJsonString());
-        var data = Payload(daemon.Rpc(Native.Call("status")));
-        Assert.Equal("fixture", data["agents"]?["codex"]?["carte"]?["version"]?.ToString());
-        Assert.Equal(["ARCHIVE"], (data["agents"]!["codex"]!["carte"]!["missing"] as JsonArray)!.Select(n => n!.ToString()));
     }
 
     [Fact]

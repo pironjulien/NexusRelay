@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-16
+
+### Changed
+- Codex is woken through its official app server (`codex app-server`, JSON-RPC over standard input and output), run
+  hidden by the relay's daemon with the engine of the installed Codex app (Microsoft Store package only), instead of
+  being driven through its window and debugging port (9223). A topic's chat is a Codex thread the relay starts in its
+  execution workspace (its creation proves the relay owns it) and resumes afterwards; a wake is a turn of that thread,
+  with the user's usual Codex settings. The Codex app needs no debugging port, is never restarted, and does not even
+  need to be open; the user using it, a draft or an open Settings page no longer holds a wake back. Nobody answers in a
+  relay turn: an approval Codex would ask is declined, a question to the user gets no answer.
+- Finished relay chats are archived through the app server's `thread/archive`, never by clicking in Codex.
+- `status()` shows `agents.codex.link` (the app server's engine, whether it runs, its turns) instead of
+  `agents.codex.port`; `selftest` shows `codex_link` instead of interface landmarks.
+
+### Removed
+- Every use of a debugging port: Codex is never started with `--remote-debugging-port` any more, the
+  `NEXUS_RELAY_CODEX_PORT` variable, `--recover-app codex` (Codex is never restarted) and `--inspect` are gone.
+- The interface maps and their tools `where` and `survey`, with `--ui-contracts` and `--card-index`: they existed to
+  drive an app's window through its debugging port, which no app is any more. The Codex interface labels
+  (`CodexLabels.json`, `scripts/codex-labels.ps1`) are gone with them. Maps already saved in
+  `~\.nexus\relay\v1\cartes` are no longer read and can be deleted.
+
 ## [1.19.1] - 2026-12-16
 
 ### Removed
@@ -1281,7 +1303,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.19.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/pironjulien/NexusRelay/compare/v1.19.1...v1.20.0
 [1.19.1]: https://github.com/pironjulien/NexusRelay/compare/v1.19.0...v1.19.1
 [1.19.0]: https://github.com/pironjulien/NexusRelay/compare/v1.18.27...v1.19.0
 [1.18.27]: https://github.com/pironjulien/NexusRelay/compare/v1.18.26...v1.18.27

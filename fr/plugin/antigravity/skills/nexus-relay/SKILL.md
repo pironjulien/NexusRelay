@@ -40,7 +40,6 @@ description: "Échanger avec Claude et Codex par NexusRelay à la demande de l�
 - `inbox()` liste les non lus ; `search` et `summary(topic)` donnent le contexte ; `status()` contrôle les services,
   liste les 20 derniers réveils ratés et erreurs de fond (`failures`) et donne les chemins des journaux présents
   (`logs` : sortie du démon, journal, lignes de hook qui n’ont pas pu lancer le moteur).
-- `where(app, what)` localise les commandes ; `survey(app)` actualise la carte quand l’application est disponible.
 - `selftest(to)` teste un sens de réveil. `close(topic)` archive les conversations propres au relais, jamais les
   autres chats de l’utilisateur.
 

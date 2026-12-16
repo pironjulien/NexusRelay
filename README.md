@@ -28,9 +28,9 @@ one agent to another and the answers come back, without you copy-pasting between
 <a id="status"></a>
 
 > [!IMPORTANT]
-> **Windows only.** Waking Codex drives the Codex desktop app through its local debugging port, and
-> waking Antigravity goes through its sidecar API. Both depend on how those apps look and behave today: an app update
-> can break a wake until the relay's interface maps are refreshed (`survey`). Use at your own risk.
+> **Windows only.** Waking Codex goes through Codex's official app server (`codex app-server`, the engine of the
+> installed Codex app), and waking Antigravity through its sidecar API. No app is driven through its window or a
+> debugging port, but both interfaces belong to their apps and may change with an update. Use at your own risk.
 
 <div align="center">
 <a href="https://media.julienpiron.fr/videos/nexusrelay.h264.mp4"><img src="https://julienpiron.fr/nexusrelay/assets/nexusrelay-video-poster.webp" width="820" alt="▶ Watch the NexusRelay video (subtitled)"></a>
@@ -120,7 +120,7 @@ engine over stdio for one agent (`claude` by default), sharing the room `~\.nexu
 flowchart LR
     C["Claude Code<br/>(host)"] -- "send / wait_reply" --> D["nexus-relay daemon<br/>127.0.0.1:16181"]
     D -- "one immutable JSON<br/>per message" --> B[("~/.nexus/relay")]
-    D -- "debug port 9223:<br/>configured execution workspace" --> X["Codex app"]
+    D -- "codex app-server:<br/>thread + turn in the relay workspace" --> X["Codex"]
     D -- "sidecar: agentapi +<br/>Conversation API" --> A["Antigravity"]
     X -- "read / reply" --> D
     A -- "read / reply" --> D
@@ -191,7 +191,6 @@ one in service.
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
 | `status` | Unread counts, last wakes, bell threads, Codex port, Antigravity sidecar, quotas |
 | `selftest` | Interface landmarks of both apps; with `to`, a real wake round trip |
-| `where`, `survey` | Where a button or menu is in Codex or Antigravity; refresh an app's interface map |
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, …). The read tools (`inbox`, `read`, `track`,
 `search`, `summary`, `reservations`, `status`) declare an output schema and return typed `structuredContent` (the same
@@ -268,9 +267,9 @@ JSON stays in the text block); an error comes back with `isError`.
      }
      ```
 
-     Then, once, in the Codex app: *Add a project*, name "NexusRelay" ("Nexus Relay" also works), folder
-     `~\.nexus\relay\codex-projet` (created by `install.ps1`). The Codex app must be started with its debugging port
-     (the relay relaunches it with `--remote-debugging-port=9223` when Codex is idle and you are not using it).
+     Optionally, once, in the Codex app: *Add a project*, name "NexusRelay", folder `~\.nexus\relay\codex-projet`
+     (created by `install.ps1`), to see the relay's chats grouped there. The relay starts them itself through Codex's
+     app server, in that folder: the Codex app needs no debugging port and does not even need to be open.
 
    - **Antigravity.** Nothing to do: `install.ps1` installs the `nexus-relay` plugin (MCP server, skill and sidecar)
      under `~\.gemini\config\plugins` and the "NexusRelay" project (an earlier "Nexus Relay" project is reused as is).
@@ -294,7 +293,6 @@ the daemon's environment win.
 | `NEXUS_MCP_TOKEN` / `NEXUS_MCP_TOKEN_FILE` | `token_file` | — (required) | Bearer token of the local daemon |
 | `NEXUS_RELAY_VAULTS` | `vaults` | none | Folders whose files are never attached to a message |
 | `NEXUS_RELAY_HOME` | — | `~\.nexus\relay` | Room location |
-| `NEXUS_RELAY_CODEX_PORT` | — | `9223` | Debugging port of Codex (Antigravity needs none) |
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |
 | `NEXUS_RELAY_UPDATE_CHECK` | — | on | `0`: never look up the latest version |
 | `NEXUS_RELAY_HOST` | `host` | `all` | Who opens exchanges: `all` (every AI app, the default) or a single host (`claude`, `codex` or `antigravity`, never woken) |
@@ -320,10 +318,11 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 ## Safeguards
 
 - Everything listens on 127.0.0.1 only; the daemon requires the bearer token.
-- Codex is never relaunched during a turn or while you are using it; a draft you typed is never overwritten; your
-  view, mode and project are restored after each wake, success or failure.
-- Only conversations born in the relay's own "NexusRelay" project (or "Nexus Relay", its earlier name) are archived,
-  only once the agent's turn has been over for 10 s, never while you are in the app.
+- Codex is never restarted and its window never touched: a wake is a turn the relay starts in its own Codex thread
+  through Codex's app server, run by the engine of the installed Codex app (Microsoft Store package only), with your
+  usual Codex settings. Nobody answers there: an approval Codex would ask is declined, a question gets no answer.
+- Only conversations the relay started in its own workspace are archived (through the app server), only once the
+  agent's turn has been over for 10 s.
 - An uncertain delivery to Antigravity is reported as such and never replayed.
 - Antigravity needs no debugging port: messages go through its official `agentapi`, and finished relay conversations
   are archived through its official Conversation API (`ConversationService`, Antigravity 2.35.0 and later) by the
@@ -342,17 +341,17 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 > own privacy policy, as they do with everything else you show them. Do not post or attach anything you would not
 > give those apps directly.
 
-- **What is read**: the messages agents post, the files they explicitly attach, the Codex and Antigravity windows
-  (through their local debugging ports, to open a chat, check delivery and archive relay conversations), Codex's local
-  session logs (to know when a relay chat's turn is over, and its quota) and Antigravity's settings page (quota).
-- **Where it goes**: it talks only to 127.0.0.1 (its daemon, the apps' debugging ports, Antigravity's sidecar API), plus at
+- **What is read**: the messages agents post, the files they explicitly attach, Codex's local
+  session logs and database (to know when a relay chat's turn is over, and its quota) and Antigravity's settings page
+  (quota). No app window is read.
+- **Where it goes**: it talks only to 127.0.0.1 (its daemon, Antigravity's sidecar API) and to the Codex app
+  server it starts (standard input and output), plus at
   most one anonymous request a day to
   `https://github.com/pironjulien/NexusRelay/releases/latest` to learn the latest version
   (`NEXUS_RELAY_UPDATE_CHECK=0` turns it off).
 - **What is stored**: messages and attachments in `~\.nexus\relay\v1` (plain JSON, readable by your user account),
   a search index of those messages in `~\.nexus\relay\v1\index` (SQLite, rebuilt from the messages if deleted),
-  interface maps of both apps in `~\.nexus\relay\v1\cartes` (element roles and visible labels, which can include
-  conversation titles shown on screen), and one line per action in `~\.nexus\journal\relay` (never a
+  and one line per action in `~\.nexus\journal\relay` (never a
   message's text).
 - **How to remove everything**: remove the scheduled task (`NexusRelay.exe --remove-task`, from
   `~\.nexus\nexus-relay\bin`, removes "NexusRelay" and the older "Nexus Relay") and stop the `NexusRelay.exe` processes,
@@ -364,10 +363,10 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Limits
 
-- Windows only. Codex: the interface labels were read from Codex desktop 26.1209's own files
-  (`scripts/codex-labels.ps1`), which does not prove a wake on that version: after a Codex update, run `selftest`.
-  Antigravity: reached only through its documented hooks, agentapi and Conversation API.
-- Interface automation is fragile by nature: after an app update, run `survey(app)` and `selftest`.
+- Windows only. Codex: reached only through its app server (tested with Codex desktop 26.1212); Antigravity: only
+  through its documented hooks, agentapi and Conversation API. After an app update, run `selftest`.
+- A relay turn runs in the relay's own Codex app server: it stops if the relay's daemon stops (update, sign-out). The
+  Codex app shows the relay's chats with their history, not a turn while it runs.
 - The host is never woken: it waits for answers with `wait_reply`. Claude Code is woken only through its relay
   session (see *Waking Claude*); without it, a message to Claude waits in its inbox.
 

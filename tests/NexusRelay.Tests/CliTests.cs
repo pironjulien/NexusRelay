@@ -275,7 +275,6 @@ public sealed class CliTests : IDisposable
         // The user adds the Codex project by hand: the current name and the one used before 1.13.2 both work.
         var space = CodexSpace.Configured();
         Assert.Equal("NexusRelay", space["label"]?.ToString());
-        Assert.Equal(["NexusRelay", "Nexus Relay"], CodexSpace.Labels(space));
         string wake = AppAutomation.WakeText(["fixture"]);
         Assert.StartsWith("NexusRelay", wake, StringComparison.Ordinal);
         Assert.Contains(CodexSpace.WakePrefixes, prefix => wake.StartsWith(prefix, StringComparison.Ordinal));
@@ -448,38 +447,20 @@ public sealed class CliTests : IDisposable
         Assert.False(Directory.Exists(Path.Join(Paths.Repo(), "tests", "native_lifetime", "obj")));
     }
 
-    [Fact]
-    public void Cdp_reads_multiple_responses_and_real_controls()
-    {
-        using var server = new FakeDebugger();
-        var response = Native.Run(["--inspect", "codex"], env: new Dictionary<string, string?> { ["NEXUS_RELAY_CODEX_PORT"] = server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) });
-        var data = JsonNode.Parse(response.Out)!;
-        Assert.True(data["status"]?.ToString() == "success", response.Out + response.Err);
-        Assert.True(data["relay_project_visible"]!.GetValue<bool>());
-        Assert.Equal("Codex", data["mode"]?.ToString());
-        Assert.True(data["composer_visible"]!.GetValue<bool>());
-    }
-
     /// <summary>
-    /// Antigravity is never reached through a debugging port, even one that answers: inspecting or surveying it says it
-    /// goes through its sidecar, and the relay neither restarts it with a port nor reads one (16/12/2026).
+    /// No app is driven through a debugging port (16/12/2026): Codex through its official app server, Antigravity through
+    /// its sidecar. The engine neither opens one (launch argument) nor reads one (DevTools list or WebSocket).
     /// </summary>
     [Fact]
-    public void Antigravity_is_never_reached_through_a_debugging_port()
+    public void No_app_is_reached_through_a_debugging_port()
     {
-        using var server = new FakeDebugger();
-        var env = new Dictionary<string, string?> { ["NEXUS_RELAY_AGY_PORT"] = server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) };
-        var inspect = JsonNode.Parse(Native.Run(["--inspect", "antigravity"], env: env).Out)!;
-        Assert.Equal("not used", inspect["status"]?.ToString());
-        Assert.Contains("sidecar", inspect["reason"]?.ToString());
-        iso.Set("NEXUS_RELAY_AGY_PORT", env["NEXUS_RELAY_AGY_PORT"]);
-        var survey = NativeCards.Survey("antigravity");
-        Assert.Equal("not used", survey["status"]?.ToString());
-        var ensure = AppLifecycle.Ensure("antigravity");
-        Assert.Equal("refused", ensure["status"]?.ToString());
-        Assert.Null(ensure["launched"]);
-        Assert.Throws<RelayError>(() => AppTransport.Port("antigravity"));
-        Assert.Equal(0, server.Requests);
+        string[] forbidden = ["remote-debugging-port", "remote-debugging-address", "/json/list", "webSocketDebuggerUrl", "Runtime.evaluate", "Input.dispatch"];
+        foreach (string file in Directory.EnumerateFiles(Path.Join(Paths.Repo(), "native"), "*.cs"))
+        {
+            string text = File.ReadAllText(file);
+            foreach (string word in forbidden) Assert.False(text.Contains(word, StringComparison.Ordinal), $"{Path.GetFileName(file)} contains {word}");
+        }
+        Assert.Equal(2, Native.Run(["--recover-app", "codex"]).Code);
     }
 
     [Fact]
@@ -539,90 +520,5 @@ public sealed class CliTests : IDisposable
             if (!sidecar.HasExited) sidecar.Kill(true);
             sidecar.WaitForExit(10_000);
         }
-    }
-
-    /// <summary>Minimal Chrome debugger: /json/list, then a WebSocket answering Runtime.evaluate.</summary>
-    private sealed class FakeDebugger : IDisposable
-    {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource stop = new();
-        private int requests;
-        public int Port { get; }
-        /// <summary>HTTP and WebSocket requests received.</summary>
-        public int Requests => Volatile.Read(ref requests);
-        public FakeDebugger()
-        {
-            listener.Start();
-            Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            _ = Task.Run(async () =>
-            {
-                while (!stop.IsCancellationRequested)
-                {
-                    TcpClient client;
-                    try { client = await listener.AcceptTcpClientAsync(stop.Token); } catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
-                    _ = Task.Run(() => { using (client) { try { Serve(client); } catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException or EndOfStreamException) { /* The test closed the connection. */ } } });
-                }
-            });
-        }
-
-        private static string ReadHeaders(Stream stream)
-        {
-            var bytes = new List<byte>();
-            while (bytes.Count < 4 || !(bytes[^4] == 13 && bytes[^3] == 10 && bytes[^2] == 13 && bytes[^1] == 10))
-            {
-                int b = stream.ReadByte();
-                if (b < 0) throw new EndOfStreamException();
-                bytes.Add((byte)b);
-            }
-            return Encoding.ASCII.GetString(bytes.ToArray());
-        }
-
-        private static byte[] Exact(Stream stream, int size) { var buffer = new byte[size]; stream.ReadExactly(buffer); return buffer; }
-
-        private void Serve(TcpClient client)
-        {
-            var stream = client.GetStream();
-            while (true)
-            {
-                string headers = ReadHeaders(stream);
-                Interlocked.Increment(ref requests);
-                string path = headers.Split(' ')[1];
-                if (path == "/json/list")
-                {
-                    byte[] body = Encoding.UTF8.GetBytes(new JsonArray(new JsonObject { ["type"] = "page", ["url"] = "app://-/index.html", ["webSocketDebuggerUrl"] = $"ws://127.0.0.1:{Port}/debugger" }).ToJsonString());
-                    stream.Write(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"));
-                    stream.Write(body);
-                    continue;
-                }
-                string key = headers.Split("\r\n").First(l => l.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))[18..].Trim();
-                #pragma warning disable CA5350 // RFC 6455 fixes SHA-1 for the WebSocket handshake key; not a security hash.
-                string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
-#pragma warning restore CA5350
-                stream.Write(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"));
-                while (true)
-                {
-                    var header = Exact(stream, 2);
-                    if ((header[0] & 15) == 8) return;
-                    long size = header[1] & 127;
-                    if (size == 126) { var s = Exact(stream, 2); size = s[0] << 8 | s[1]; }
-                    else if (size == 127) { var s = Exact(stream, 8); size = 0; foreach (byte b in s) size = size << 8 | b; }
-                    var mask = (header[1] & 128) != 0 ? Exact(stream, 4) : new byte[4];
-                    var raw = Exact(stream, (int)size);
-                    for (int i = 0; i < raw.Length; i++) raw[i] ^= mask[i % 4];
-                    var request = JsonNode.Parse(raw)!;
-                    string expression = request["params"]?["expression"]?.ToString() ?? "";
-                    JsonNode? value = expression.StartsWith("[...document.querySelectorAll('button,[role=button],[role=menuitem]", StringComparison.Ordinal)
-                        ? new JsonArray(new JsonObject { ["role"] = "button", ["label"] = "Nouveau chat" }, new JsonObject { ["role"] = "button", ["label"] = "Démarrer un nouveau chat dans Nexus Relay" })
-                        : expression.Contains("return e?e.innerText.trim():null", StringComparison.Ordinal) ? JsonValue.Create("Codex") : JsonValue.Create(true);
-                    byte[] data = Encoding.UTF8.GetBytes(new JsonObject { ["id"] = request["id"]?.DeepClone(), ["result"] = new JsonObject { ["result"] = new JsonObject { ["value"] = value } } }.ToJsonString());
-                    var frame = new List<byte> { 0x81 };
-                    if (data.Length < 126) frame.Add((byte)data.Length); else { frame.Add(126); frame.Add((byte)(data.Length >> 8)); frame.Add((byte)data.Length); }
-                    frame.AddRange(data);
-                    stream.Write(frame.ToArray());
-                }
-            }
-        }
-
-        public void Dispose() { stop.Cancel(); listener.Stop(); }
     }
 }

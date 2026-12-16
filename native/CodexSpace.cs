@@ -22,8 +22,6 @@ public static class CodexSpace
         if (explicitChoice && (workspace.Length == 0 || label.Length == 0 || id.Length == 0)) throw new RelayError("Codex execution space requires workspace path, project label and official project ID");
         return new() { ["path"] = explicitChoice ? Path.GetFullPath(workspace) : Path.Join(RelayPaths.RelayHome(), "codex-projet"), ["label"] = explicitChoice ? label : DefaultLabels[0], ["labels"] = new JsonArray((explicitChoice ? new[] { label } : DefaultLabels).Select(l => (JsonNode?)l).ToArray()), ["project_id"] = id.Length > 0 ? id : null, ["explicit"] = explicitChoice, ["ownership"] = "verified Relay conversation IDs only" };
     }
-    /// <summary>Project names accepted for the configured space (the explicit one, or both default names).</summary>
-    public static string[] Labels(JsonObject configured) => (configured["labels"] as JsonArray ?? []).Select(l => l!.ToString()).ToArray();
     public static bool AcceptsCreated(string created)
     {
         string cutoff = Setting("NEXUS_RELAY_WAKE_SINCE", "wake_since");
@@ -36,16 +34,17 @@ public static class CodexSpace
         return !chat.Child && !Protected(chat.Id) && item?["verified"]?.GetValue<bool>() == true &&
             item["workspace"]?.ToString() is string workspace && RelayBox.PlainPath(workspace) == RelayBox.PlainPath(chat.Cwd);
     }
-    public static bool Remember(string topic, string id, RelayBox box)
+    /// <summary>
+    /// A thread the relay itself started through Codex's app server, in the configured workspace: its creation is the proof
+    /// of ownership (Codex writes its row only once its first turn runs, so it is not looked up).
+    /// </summary>
+    public static void RememberStarted(string topic, string id, string workspace, RelayBox box)
     {
-        // Codex writes a new chat's row a moment after the chat opens: 2026-12-01, the wake's chat was looked up too early,
-        // never remembered, and the topic's next message was refused as "no verified ownership".
-        AppChat? chat = null;
-        AppTransport.Wait(() => (chat = AppSessions.CodexChats().FirstOrDefault(c => c.Id == id)) is not null, 10);
-        if (chat is null || chat.Child || Protected(id) || RelayBox.PlainPath(chat.Cwd) != RelayBox.PlainPath(Configured()["path"]!.ToString())) return false;
+        if (Protected(id)) return;
         var registry = box.State("codex-owned") ?? new JsonObject { ["threads"] = new JsonObject() };
-        registry["threads"]![id] = new JsonObject { ["verified"] = true, ["topic"] = topic, ["workspace"] = chat.Cwd, ["verified_at"] = RelayBox.NowIso(), ["origin"] = "verified-relay-wake" };
-        box.SetState("codex-owned", registry); return true;
+        registry["threads"] ??= new JsonObject();
+        registry["threads"]![id] = new JsonObject { ["verified"] = true, ["topic"] = topic, ["workspace"] = workspace, ["verified_at"] = RelayBox.NowIso(), ["origin"] = "relay-app-server-thread" };
+        box.SetState("codex-owned", registry);
     }
     public static JsonObject RegisterHistory(RelayBox box)
     {

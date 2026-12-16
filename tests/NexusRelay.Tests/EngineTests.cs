@@ -13,13 +13,6 @@ public sealed class EngineTests : IDisposable
     private static JsonObject Tool(string name, JsonObject args, string agent) => McpServer.CallToolPayload(name, args, agent);
 
     [Fact]
-    public void Package_family_lookup_is_native_and_rejects_an_unregistered_family()
-    {
-        Assert.False(AppLifecycle.PackageFamilyInstalled("OpenAI.Codex_0000000000000"));
-        Assert.False(AppLifecycle.PackageFamilyInstalled("not a family"));
-    }
-
-    [Fact]
     public void Room_cycle_send_inbox_progress_read_reply_track_search_summary_close()
     {
         iso.Set("NEXUS_RELAY_HOST", "claude");
@@ -140,7 +133,7 @@ public sealed class EngineTests : IDisposable
             var discover = await Rpc("server/discover");
             Assert.Equal("2026-07-28", discover["supportedVersions"]?[0]?.ToString());
             Assert.Equal("complete", discover["resultType"]?.ToString());
-            Assert.Equal(20, ((await Rpc("tools/list"))["tools"] as JsonArray)!.Count);
+            Assert.Equal(18, ((await Rpc("tools/list"))["tools"] as JsonArray)!.Count);
             Assert.Equal("claude", (await Rpc("tools/call", new() { ["name"] = "status", ["arguments"] = new JsonObject() }))["structuredContent"]?["me"]?.ToString());
             var reserved = JsonNode.Parse((await Rpc("tools/call", new() { ["name"] = "reserve", ["arguments"] = new JsonObject { ["paths"] = new JsonArray(Path.Join(iso.Root, "http_reserved.py")), ["reason"] = "test HTTP reserve" } }))["content"]![0]!["text"]!.ToString())!;
             Assert.Equal("success", reserved["status"]?.ToString());
@@ -322,8 +315,14 @@ public sealed class EngineTests : IDisposable
         Assert.True(calls == after && box.State("wake-codex")?["holds"]?[held.Topic]?["status"]?.ToString() == "failed", "Failed wakes use per-topic persisted backoff");
     }
 
+    // NexusRelay#14: with Codex in Simplified Chinese the project's "new chat" button, the project selector and the mode
+    // button were never recognized (French and English texts only), so a wake for a new topic timed out.
+    // 13/12/2026: a wake that met the user in Codex was reported as a missing project (a failure) instead of a deferral.
+    // NexusRelay#16: with the sidebar collapsed, a topic's chat row was never visible, so every wake of an existing
+    // topic was deferred. The sidebar is opened once, and only a sidebar Relay opened is closed again.
+
     [Fact]
-    public void Uncertain_codex_wake_is_settled_by_the_codex_journal_and_a_leftover_draft_is_recognized()
+    public void Uncertain_codex_wake_is_settled_by_the_codex_journal()
     {
         iso.Set("NEXUS_RELAY_HOST", "claude");
         var box = new RelayBox(); int calls = 0;
@@ -361,111 +360,10 @@ public sealed class EngineTests : IDisposable
         var fresh = Uncertain("Just sent", 10);
         runtime.Recover();
         Assert.True(runtime.Step("codex") is null && calls == 1 && box.RingState(fresh.Id)?["status"]?.ToString() == "uncertain", "Within the grace period the wake stays uncertain");
-        // Only Relay's exact wake text is its own leftover; anything else in the draft is Julien's.
-        Assert.True(AppAutomation.IsRelayDraft(AppAutomation.WakeText(["a-1", "b-2"])));
-        Assert.True(AppAutomation.IsRelayDraft("  " + wake + "\n"));
-        Assert.False(AppAutomation.IsRelayDraft(wake + " et aussi regarde FMW"));
-        Assert.False(AppAutomation.IsRelayDraft("Salut, read(id=\"x\")"));
-        Assert.False(AppAutomation.IsRelayDraft(""));
-    }
-
-    // NexusRelay#14: with Codex in Simplified Chinese the project's "new chat" button, the project selector and the mode
-    // button were never recognized (French and English texts only), so a wake for a new topic timed out.
-    [Fact]
-    public void Codex_labels_are_recognized_in_every_language_the_app_ships()
-    {
-        Assert.Contains("在 Nexus Relay 中开始新聊天", CodexLabels.For("newChatIn", "Nexus Relay"));
-        Assert.Contains("Start new chat in Nexus Relay", CodexLabels.For("newChatIn", "Nexus Relay"));
-        Assert.Contains("Démarrer un nouveau chat dans Nexus Relay", CodexLabels.For("newChatIn", "Nexus Relay"));
-        Assert.Contains("{folder}で新しいチャットを開始".Replace("{folder}", "Nexus Relay"), CodexLabels.For("newChatIn", "Nexus Relay"));
-        // The selector names its project whatever the language's punctuation: full-width colon, quotes, no-break space.
-        Assert.Equal("Nexus Relay", CodexLabels.Name("changeProject", "Change project: Nexus Relay"));
-        Assert.Equal("Nexus Relay", CodexLabels.Name("changeProject", "Changer de projet : Nexus Relay"));
-        Assert.Equal("Nexus Relay", CodexLabels.Name("changeProject", "切换项目：Nexus Relay"));
-        Assert.Equal("Nexus Relay", CodexLabels.Name("changeProject", "更改项目：Nexus Relay"));
-        Assert.Equal("Nexus Relay", CodexLabels.Name("changeProject", "Pakeisti projektą: „Nexus Relay“"));
-        Assert.Equal("a: b", CodexLabels.Name("changeProject", "Change project: a: b"));
-        Assert.Null(CodexLabels.Name("changeProject", "Change project"));
-        Assert.Null(CodexLabels.Name("changeProject", "Nexus Relay"));
-        Assert.Null(CodexLabels.Name("changeProject", ""));
-        Assert.Equal("Codex", CodexLabels.Name("switchMode", "切换模式，当前模式：Codex"));
-        foreach (string key in new[] { "newChatIn", "changeProject", "switchMode" })
-            Assert.All(CodexLabels.All(key), text => Assert.True(text.Split("{name}").Length == 2 && text.Replace("{name}", "").Trim().Length > 0, $"{key}: \"{text}\" must carry one name and some text"));
-        foreach (var (key, french, chinese) in new[] { ("newChat", "Nouveau chat", "新聊天"), ("showSidebar", "Afficher la barre latérale", "显示侧边栏"), ("hideSidebar", "Masquer la barre latérale", "隐藏侧边栏"), ("archiveChat", "Archiver le chat", "归档聊天"), ("archive", "Archiver", "归档") })
-        {
-            Assert.Contains(french, CodexLabels.All(key));
-            Assert.Contains(chinese, CodexLabels.All(key));
-            Assert.DoesNotContain(CodexLabels.All(key), text => text.Contains('{'));
-        }
-        // Codex 26.1209 (read from its files): the project menu item that replaced the clear-project button, and the
-        // sidebar toggle of a previewed collapsed sidebar, which no language translates.
-        Assert.Contains("Ne pas travailler dans un projet", CodexLabels.All("clearProject"));
-        Assert.Contains("Don't work in a project", CodexLabels.All("clearProject"));
-        Assert.Contains("Pin sidebar", CodexLabels.All("pinSidebar"));
-        foreach (var (key, texts) in CodexLabels.BuiltIn())
-            Assert.All(texts!.AsArray(), text => Assert.True(CodexLabels.All(key).Contains(text!.ToString()) || key == "changeProject", $"{key}: the shipped table lacks the built-in \"{text}\""));
-        // The table is a file beside the engine (never inside it: Defender quarantined the engines that embedded it).
-        // Missing, unreadable or incomplete, the French and English texts still wake Codex.
-        string folder = Path.Join(Path.GetTempPath(), "nexusrelay-labels-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
-        try
-        {
-            Assert.True(File.Exists(Path.Join(AppContext.BaseDirectory, CodexLabels.FileName)), "CodexLabels.json must be shipped beside the engine");
-            Assert.Null(typeof(CodexLabels).Assembly.GetManifestResourceStream("NexusRelay.CodexLabels.json"));
-            string broken = Path.Join(folder, "broken.json"), partial = Path.Join(folder, "partial.json");
-            File.WriteAllText(broken, "{ not json");
-            File.WriteAllText(partial, """{"newChat":["New chat"]}""");
-            foreach (string path in new[] { Path.Join(folder, "absent.json"), broken, partial })
-            {
-                var table = CodexLabels.Load(path);
-                Assert.Contains("Start new chat in {name}", table["newChatIn"]!.AsArray().Select(text => text!.ToString()));
-                Assert.Contains("Démarrer un nouveau chat dans {name}", table["newChatIn"]!.AsArray().Select(text => text!.ToString()));
-                Assert.Contains("Changer de projet : {name}", table["changeProject"]!.AsArray().Select(text => text!.ToString()));
-            }
-            // Every built-in text is in the shipped table: the fallback never knows a label the full table lacks.
-            foreach (var (key, texts) in CodexLabels.BuiltIn())
-                Assert.All(texts!.AsArray(), text => Assert.Contains(text!.ToString(), CodexLabels.All(key)));
-        }
-        finally { Directory.Delete(folder, true); }
-        // The page-side test is the same rule as Name: a prefix and a suffix around a non-empty name.
-        Assert.Contains($"[{AppTransport.Quote("切换项目：")},\"\"]", CodexLabels.JsMatch("changeProject"));
-    }
-
-    // 13/12/2026: a wake that met the user in Codex was reported as a missing project (a failure) instead of a deferral.
-    [Fact]
-    public void A_user_in_Codex_defers_the_new_chat_step_instead_of_reporting_a_missing_project()
-    {
-        int presses = 0;
-        bool Press() { presses++; return true; }
-        Assert.Equal(("deferred", "Julien is using Codex or emergency stop active"), AppAutomation.NewChatStop(true, true, Press, "missing"));
-        Assert.Equal(("deferred", "Julien is using Codex or emergency stop active"), AppAutomation.NewChatStop(true, false, Press, "missing"));
-        Assert.Equal(0, presses);
-        Assert.Equal(("failed", "missing"), AppAutomation.NewChatStop(false, false, Press, "missing"));
-        Assert.Equal(0, presses);
-        Assert.Null(AppAutomation.NewChatStop(false, true, Press, "missing"));
-        Assert.Equal(1, presses);
-        Assert.Equal("failed", AppAutomation.NewChatStop(false, true, () => false, "missing")?.Status);
-    }
-
-    // NexusRelay#16: with the sidebar collapsed, a topic's chat row was never visible, so every wake of an existing
-    // topic was deferred. The sidebar is opened once, and only a sidebar Relay opened is closed again.
-    [Fact]
-    public void A_hidden_topic_row_opens_the_collapsed_sidebar_once()
-    {
-        bool opened = false; int probes = 0, clicks = 0;
-        Assert.True(AppAutomation.RevealRow(() => ++probes >= 3, () => ++clicks == 1, ref opened));
-        Assert.True(opened); Assert.Equal(1, clicks);
-        opened = false; clicks = 0;
-        Assert.True(AppAutomation.RevealRow(() => true, () => ++clicks == 1, ref opened));
-        Assert.False(opened); Assert.Equal(0, clicks);
-        Assert.False(AppAutomation.RevealRow(() => false, () => ++clicks == 0, ref opened, 0));
-        Assert.False(opened); Assert.Equal(1, clicks);
-        Assert.False(AppAutomation.RevealRow(() => false, () => true, ref opened, 0));
-        Assert.True(opened);
     }
 
     [Fact]
-    public void Tidy_project_matching_ownership_folding_restart_and_app_guards()
+    public void Tidy_ownership_folding_restart_and_launch_guards()
     {
         var box = new RelayBox();
         var unfinished = box.Post("claude", "antigravity", "Await reply before archiving", "tidy-proof");
@@ -477,12 +375,6 @@ public sealed class EngineTests : IDisposable
         Assert.False(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 20), now));
         Assert.True(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 7201), now));
         string temp = iso.Root;
-        var configured = new JsonObject { ["project_id"] = "official-id", ["path"] = Path.Join(temp, "Documents"), ["label"] = "Documents" };
-        var evidence = new JsonObject { ["count"] = 1, ["id"] = "official-id", ["path"] = Path.Join(temp, "Documents"), ["label"] = "Documents" };
-        Assert.True(AppAutomation.ProjectMatches(evidence, configured));
-        evidence["id"] = "other-id"; Assert.False(AppAutomation.ProjectMatches(evidence, configured));
-        evidence["id"] = "official-id"; evidence["path"] = temp; Assert.False(AppAutomation.ProjectMatches(evidence, configured));
-        evidence["path"] = configured["path"]!.ToString(); evidence["count"] = 2; Assert.False(AppAutomation.ProjectMatches(evidence, configured));
         box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["relay"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["child"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["parent"] = new JsonObject { ["verified"] = true, ["workspace"] = temp } } });
         Assert.True(CodexSpace.Owns(new("relay", "", temp, false, false), box));
         Assert.False(CodexSpace.Owns(new("julien", "", temp, false, false), box));
@@ -501,9 +393,6 @@ public sealed class EngineTests : IDisposable
             Assert.NotNull(AppLifecycle.PendingLaunch(new JsonObject { ["status"] = phase }, false));
             Assert.Null(AppLifecycle.PendingLaunch(new JsonObject { ["status"] = phase }, true));
         }
-        Assert.NotNull(AppLifecycle.RestartGuard("codex", true, false, true, true));
-        Assert.NotNull(AppLifecycle.RestartGuard("antigravity", false, false, true, true));
-        Assert.NotNull(AppLifecycle.RestartGuard("antigravity", false, true, false, true));
         Assert.False(AppLifecycle.InstalledExecutable("codex", Path.Join(temp, "ChatGPT.exe")));
         Assert.False(AppLifecycle.InstalledExecutable("antigravity", Path.Join(temp, "Antigravity.exe")));
     }
@@ -530,22 +419,30 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
-    public void Codex_tidy_waits_for_the_debug_port_without_an_error()
+    public void Codex_tidy_archives_only_finished_relay_chats_through_the_app_server()
     {
-        // 24/11: Codex closed while a relay chat waited for archiving threw "Codex debug port unavailable" every 14 s,
-        // a full stack trace each time (427 since 06/11). No port is an ordinary state: deferred, nothing on stderr.
+        // 1.20.0: archiving goes through Codex's app server (thread/archive), never through its window: no debugging port,
+        // and Julien using Codex no longer postpones it. Only an owned chat whose last turn completed is archived.
         var box = iso.Box();
         string workspace = Path.Join(iso.Root, "Documents"); Directory.CreateDirectory(workspace);
-        string log = Path.Join(iso.Root, "relay-chat.jsonl"); File.WriteAllText(log, "");
+        string done = Path.Join(iso.Root, "relay-done.jsonl"), busy = Path.Join(iso.Root, "relay-busy.jsonl"), julien = Path.Join(iso.Root, "julien.jsonl");
+        string Line(string at, string kind) => "{\"timestamp\":\"" + at + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"" + kind + "\"}}\n";
+        File.WriteAllText(done, Line("2026-11-06T10:00:00.000Z", "task_started") + Line("2026-11-06T10:00:03.000Z", "task_complete"));
+        File.WriteAllText(busy, Line("2026-11-06T10:00:00.000Z", "task_started"));
+        File.WriteAllText(julien, Line("2026-11-06T10:00:00.000Z", "task_started") + Line("2026-11-06T10:00:03.000Z", "task_complete"));
         Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
-            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('relay-chat',{Sqlite.Q(log)},{Sqlite.Q(workspace)},0);");
-        box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["relay-chat"] = new JsonObject { ["verified"] = true, ["topic"] = "tidy", ["workspace"] = workspace } } });
-        Assert.Single(AppSessions.CodexChats(), c => !c.Archived && CodexSpace.Owns(c, box));
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('relay-done',{Sqlite.Q(done)},{Sqlite.Q(workspace)},0),('relay-busy',{Sqlite.Q(busy)},{Sqlite.Q(workspace)},0),('julien',{Sqlite.Q(julien)},{Sqlite.Q(workspace)},0);");
+        box.SetState("codex-owned", new() { ["threads"] = new JsonObject {
+            ["relay-done"] = new JsonObject { ["verified"] = true, ["topic"] = "tidy", ["workspace"] = workspace },
+            ["relay-busy"] = new JsonObject { ["verified"] = true, ["topic"] = "tidy", ["workspace"] = workspace } } });
+        box.SetTopicState("tidy", "closed", new() { ["closed"] = true });
+        var archived = new List<string>();
         var previous = Console.Error; var error = new StringWriter();
         Console.SetError(error);
         JsonObject result;
-        try { result = AppAutomation.TidyCodex(box); } finally { Console.SetError(previous); }
-        Assert.Equal("deferred", result["status"]?.ToString());
+        try { result = AppAutomation.TidyCodex(box, id => { archived.Add(id); return true; }); } finally { Console.SetError(previous); }
+        Assert.Equal("archived", result["status"]?.ToString());
+        Assert.Equal(["relay-done"], archived);
         Assert.Equal("", error.ToString());
     }
 
@@ -646,24 +543,9 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
-    public void A_new_Codex_chat_is_remembered_once_Codex_writes_its_row()
-    {
-        // 2026-12-01: the wake's new chat was looked up before Codex wrote its row, never remembered, and the topic's next
-        // message was refused ("Stored topic chat has no verified ownership").
-        var box = iso.Box();
-        string workspace = CodexSpace.Configured()["path"]!.ToString(), db = Path.Join(iso.CodexHome, "state_5.sqlite");
-        Sqlite.Run(db, "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);");
-        var late = Task.Run(() => { Thread.Sleep(1500); Sqlite.Run(db, $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('fresh','x',{Sqlite.Q(workspace)},0);"); }, TestContext.Current.CancellationToken);
-        bool remembered = CodexSpace.Remember("selftest", "fresh", box);
-        late.Wait(TestContext.Current.CancellationToken);   // a failed write shows its own error, not a bare false
-        Assert.True(remembered);
-        Assert.True(box.State("codex-owned")?["threads"]?["fresh"]?["verified"]?.GetValue<bool>());
-    }
-
-    [Fact]
     public void A_fixture_write_waits_for_a_reader_instead_of_failing_busy()
     {
-        // 13/12/2026: the test above failed once in CI after 10 s. Its late INSERT met one of Remember's polls holding the
+        // 13/12/2026: a test of 1.18 failed once in CI after 10 s. Its late INSERT met one of its polls holding the
         // read lock, SQLite answered SQLITE_BUSY at once (no busy timeout), the row was never written and Remember waited
         // in vain.
         string db = Path.Join(iso.CodexHome, "state_5.sqlite");
@@ -685,6 +567,7 @@ public sealed class EngineTests : IDisposable
         File.WriteAllText(Path.Join(conversations, old + ".db"), "");
         box.SetTopicState("tidy", "agy", new() { ["conversation"] = current });
         box.SetTopicState("tidy", "agy_retired", new() { ["conversations"] = new JsonArray(old) });
+        box.SetTopicState("tidy", "closed", new() { ["closed"] = true });
         var archived = new List<string>();
         var result = AppAutomation.TidyAntigravity(box, id => { archived.Add(id); return true; });
         Assert.Equal("archived", result["status"]?.ToString());
@@ -697,26 +580,6 @@ public sealed class EngineTests : IDisposable
         Assert.Contains("\"archived\":true", body);
     }
 
-    [Fact]
-    public void Codex_label_index_scans_a_16_mb_language_file_in_under_a_second()
-    {
-        // 24/11: a minified language file made the backtracking pattern exceed its 2 s timeout.
-        var source = new StringBuilder("export default {\"archive\":\"Archiver\",\"mode\":`Changer de mode {mode}`,");
-        string filler = "\"k\":`" + new string('x', 400) + "\\`" + "`,\"open\":\"unterminated \\\"" + new string('y', 200) + ",";
-        // Plus one template literal of 4 MB: the old form kept a backtracking position for each of its characters.
-        string template = "\"long\":`" + string.Concat(Enumerable.Repeat("ab\\ncd ${x} ", 4 * 1024 * 1024 / 12)) + "`,";
-        while (source.Length < 16 * 1024 * 1024 - template.Length - 2 * filler.Length) source.Append(filler);
-        source.Append(template).Append("\"last\":\"Dernier\"}");
-        string asar = ContractTests.Asar(Path.Join(iso.Root, "app.asar"), [("webview/assets/fr-FR-big.js", Encoding.UTF8.GetBytes(source.ToString()))]);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        var index = NativeCards.CodexIndex(asar, "fr-FR");
-        timer.Stop();
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(1), $"{timer.Elapsed.TotalMilliseconds:0} ms");
-        Assert.Equal("Archiver", index["archive"]?.ToString());
-        Assert.Equal("Changer de mode {mode}", index["mode"]?.ToString());
-        Assert.Equal("Dernier", index["last"]?.ToString());
-    }
-
     static byte[] Gzip(string text)
     {
         using var packed = new MemoryStream();
@@ -727,166 +590,19 @@ public sealed class EngineTests : IDisposable
     // 13/12/2026: Codex 26.1209 moved its interface to webview.asar, one gzip table of texts per language in the order of
     // its key set's id list. Read from app.asar alone, the index held only the 275 native menu labels: the mode switch's
     // label was masked to "*" and the MODE landmark reported gone although the wake still found the switch.
-    [Fact]
-    public void Codex_label_index_reads_the_language_tables_of_webview_asar()
-    {
-        string resources = Path.Join(iso.Root, "codex-resources"); Directory.CreateDirectory(resources);
-        ContractTests.Asar(Path.Join(resources, "app.asar"), [("native-menu-locales/fr-FR.json", Encoding.UTF8.GetBytes("""{"codex.command.newThread": "Nouveau chat"}"""))]);
-        ContractTests.Asar(Path.Join(resources, "webview.asar"),
-        [
-            ("webview/assets/locales/keys.aa11.json.codex-gzip", Gzip("""["sidebarElectron.productMode.trigger","threadHeader.moreActions"]""")),
-            ("webview/assets/locales/keys.bb22.json.codex-gzip", Gzip("""["other.key"]""")),
-            ("webview/assets/locales/fr-FR.keys.aa11.0123abcd.json.codex-gzip", Gzip("""["Changer de mode, mode actuel : {mode}","Actions du chat"]""")),
-            ("webview/assets/locales/de-DE.keys.aa11.4567cdef.json.codex-gzip", Gzip("""["Modus wechseln","Chat-Aktionen"]""")),
-        ]);
-        var index = NativeCards.CodexIndexOf(resources, "fr-FR");
-        Assert.Equal("Changer de mode, mode actuel : {mode}", index["sidebarElectron.productMode.trigger"]?.ToString());
-        Assert.Equal("Actions du chat", index["threadHeader.moreActions"]?.ToString());
-        Assert.Equal("Nouveau chat", index["menu:codex.command.newThread"]?.ToString());
-        Assert.Equal(3, index.Count);
-        // The mode switch's real label is then kept as its template, which the MODE landmark recognises.
-        var known = new NativeCards.Known(index.Select(kv => kv.Value!.ToString()));
-        var mode = known.Mask(new JsonObject { ["role"] = "button", ["popup"] = "menu", ["aria"] = "Changer de mode, mode actuel : Codex", ["text"] = "Codex", ["path"] = new JsonArray("vue de départ") });
-        var marks = NativeCards.LandmarkStatus("codex", [mode], new JsonObject { ["app_view"] = true, ["chat_open"] = false });
-        Assert.Equal("vue de départ", marks["MODE"]?["path"]?.ToString());
-        // A table whose key list is missing is an error, never a silent empty index.
-        ContractTests.Asar(Path.Join(resources, "webview.asar"), [("webview/assets/locales/fr-FR.keys.cc33.0123abcd.json.codex-gzip", Gzip("""["x"]"""))]);
-        Assert.Throws<IOException>(() => NativeCards.CodexIndexOf(resources, "fr-FR"));
-    }
-
     // 13/12/2026 15:30: the survey of Codex 26.1209 started while Codex showed its Settings, whose sidebar replaces the
     // app's: NEW_CHAT and MODE (both in the app's sidebar) were reported gone, a false alert.
-    [Fact]
-    public void Sidebar_landmarks_are_unverifiable_not_gone_when_the_survey_starts_without_the_app_sidebar()
-    {
-        var settings = new JsonObject { ["role"] = "textbox", ["aria"] = "*", ["path"] = new JsonArray("vue de départ") };
-        var marks = NativeCards.LandmarkStatus("codex", [settings], new JsonObject { ["app_view"] = false, ["chat_open"] = false });
-        Assert.Contains(RelayPaths.Tr("Settings", "Paramètres"), marks["NEW_CHAT"]?["unverified"]?.ToString());
-        Assert.Contains(RelayPaths.Tr("Settings", "Paramètres"), marks["MODE"]?["unverified"]?.ToString());
-        // From the app's own view, a missing sidebar landmark is still reported missing.
-        var app = NativeCards.LandmarkStatus("codex", [settings], new JsonObject { ["app_view"] = true, ["chat_open"] = false });
-        Assert.True(app.ContainsKey("NEW_CHAT") && app["NEW_CHAT"] is null);
-        var before = new JsonObject { ["version"] = "1", ["landmarks"] = new JsonObject { ["NEW_CHAT"] = new JsonObject { ["path"] = "vue de départ" }, ["MODE"] = new JsonObject { ["path"] = "vue de départ" } } };
-        var after = new JsonObject { ["version"] = "2", ["landmarks"] = marks };
-        Assert.DoesNotContain(NativeCards.Diff(before, after)["landmarks"]!.AsArray(), line => line!.ToString().Contains("GONE", StringComparison.Ordinal) || line.ToString().Contains("DISPARU", StringComparison.Ordinal));
-        // A card made by an earlier survey format for the installed version is surveyed again once.
-        JsonObject Card(int? format) { var card = new JsonObject { ["version"] = "26.1209", ["elements"] = new JsonArray(new JsonObject()), ["live"] = new JsonObject { ["status"] = "complet", ["view_restored"] = true } }; if (format is int f) card["format"] = f; return card; }
-        Assert.False(NativeCards.Fresh(Card(null), "26.1209"));
-        Assert.True(NativeCards.Fresh(Card(NativeCards.CardFormat), "26.1209"));
-    }
-
     // Doplars (#16): Codex 26.1209 keeps one draft for every new chat ("draft-thread-identities-v1" holds a single
     // "new-conversation" thread). A wake that starts a new topic while Julien has typed text in a new chat waits before
     // any gesture; resuming a known topic, or a draft kept in an existing chat, does not hold the wake.
-    [Fact]
-    public void Only_a_new_topic_waits_for_julien_unsent_new_chat_draft()
-    {
-        string wake = AppAutomation.WakeText(["20261213T150000000-000001"]);
-        Assert.True(AppAutomation.KeepsUserDraft(false, null, "Brouillon de Julien dans un autre projet"));
-        Assert.True(AppAutomation.KeepsUserDraft(false, null, wake + " et Julien a ajouté ceci"));
-        Assert.False(AppAutomation.KeepsUserDraft(false, null, wake));            // Relay's own leftover
-        Assert.False(AppAutomation.KeepsUserDraft(false, null, "  \n "));          // the empty draft of a fresh Codex
-        Assert.False(AppAutomation.KeepsUserDraft(false, "conv-1", "brouillon"));  // kept by Codex under that chat
-        Assert.False(AppAutomation.KeepsUserDraft(true, null, "brouillon"));       // a known topic opens another chat
-        Assert.False(AppAutomation.KeepsUserDraft(false, null, "Ctrl+N", settingsShown: true)); // a Settings field, no draft
-    }
-
     // Codex left on Settings (or any view without the composer) still keeps its new-chat draft in its saved state: a new
     // topic's wake reads it before any gesture and waits while it holds Julien's text, or while its absence cannot be shown.
-    [Fact]
-    public void A_new_topic_waits_for_a_hidden_new_chat_draft_saved_by_codex()
-    {
-        string file = Path.Join(iso.Root, ".codex-global-state.json");
-        (bool, string?) Stored(string atoms) { File.WriteAllText(file, "{\"electron-persisted-atom-state\":" + atoms + "}"); return AppAutomation.StoredNewChatDraft(file); }
-        static string Doc(string text) => "{\"prompt\":{\"document\":{\"type\":\"doc\",\"attrs\":{},\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":" + System.Text.Json.JsonSerializer.Serialize(text) + "}]}]},\"plainTextMode\":false},\"pullRequestChecks\":[]}";
-        const string id = "client-new-thread:47e80813-024b-4d43-a685-e756b53ad9ed";
-        string identities = "\"draft-thread-identities-v1\":{\"new-conversation\":\"" + id + "\"}";
-        // Julien's hidden draft: held, with a clear reason.
-        var hidden = Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc("Texte que Julien n'a pas envoyé") + "}}");
-        Assert.Equal((true, "Texte que Julien n'a pas envoyé"), hidden);
-        Assert.Contains("unsent new-chat draft", AppAutomation.NewTopicHold(hidden));
-        // No draft for the new-chat thread (drafts of existing chats are theirs), an empty one, or Relay's leftover: go on.
-        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"local:019a\":" + Doc("brouillon d'un chat existant") + "}}")));
-        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc("   ") + "}}")));
-        Assert.Null(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":" + Doc(AppAutomation.WakeText(["20261213T150000000-000001"])) + "}}")));
-        Assert.Null(AppAutomation.NewTopicHold(Stored("{\"composer-prompt-drafts-v2\":{}}")));                    // no new-chat thread yet
-        // Absence not provable: no file, unreadable JSON, unknown shapes.
-        File.Delete(file);
-        Assert.NotNull(AppAutomation.NewTopicHold(AppAutomation.StoredNewChatDraft(file)));
-        File.WriteAllText(file, "{not json");
-        Assert.NotNull(AppAutomation.NewTopicHold(AppAutomation.StoredNewChatDraft(file)));
-        Assert.NotNull(AppAutomation.NewTopicHold(Stored("null")));
-        Assert.NotNull(AppAutomation.NewTopicHold(Stored("{\"draft-thread-identities-v1\":[]}")));
-        Assert.NotNull(AppAutomation.NewTopicHold(Stored("{" + identities + ",\"composer-prompt-drafts-v2\":{\"" + id + "\":{\"text\":\"x\"}}}")));
-    }
-
     // 13/12/2026 17:03: a wake 5 s after Relay restarted Codex found its sidebar list still loading and deferred with
     // "Topic chat is not visible". It now waits for the row while the list is still growing, bounded.
-    [Fact]
-    public void After_a_launch_the_wake_waits_for_the_sidebar_list_to_load_not_a_fixed_delay()
-    {
-        (bool Found, double At) Run(Func<double, string?> list, Func<double, bool> row)
-        {
-            double t = 0;
-            bool found = AppAutomation.WaitForLoadedList(() => row(t), () => list(t), () => t, ms => t += ms / 1000.0);
-            return (found, t);
-        }
-        // Empty for 6 s, then projects, then rows; the topic row appears at 9 s: found, though later than any 4 s wait.
-        var loading = Run(t => t < 6 ? "0|0" : t < 7.5 ? "3|0" : "3|5", t => t >= 9);
-        Assert.True(loading.Found); Assert.InRange(loading.At, 9, 9.5);
-        // A loaded list without the row: stops 2 s after the list stopped changing, not after the bound.
-        var absent = Run(t => t < 1 ? "0|0" : "3|5", _ => false);
-        Assert.False(absent.Found); Assert.InRange(absent.At, 3, 3.5);
-        // A list that never shows anything: bounded at 30 s.
-        var never = Run(_ => "0|0", _ => false);
-        Assert.False(never.Found); Assert.InRange(never.At, 30, 30.5);
-        // Already shown: no wait at all.
-        Assert.Equal((true, 0.0), Run(_ => "3|5", _ => true));
-    }
-
     // 13/12/2026 17:22: Codex rested on its Settings, which replace the app's sidebar; every wake of a known topic said
     // "Topic chat is not visible" in 50 ms. A wake leaves Settings by their back button and reopens them from the
     // application menu, in every language Codex ships.
-    [Fact]
-    public void Codex_settings_are_left_and_reopened_by_labels_known_in_every_language()
-    {
-        string table = Path.Join(Paths.Repo(), "native", CodexLabels.FileName);
-        var loaded = CodexLabels.Load(table);
-        Assert.Contains("Retour à l’application", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
-        Assert.Contains("Back to app", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
-        Assert.Contains("Paramètres", loaded["openSettings"]!.AsArray().Select(n => n!.ToString()));
-        Assert.Contains("Settings…", loaded["openSettingsMenu"]!.AsArray().Select(n => n!.ToString()));
-        Assert.True(loaded["settingsBack"]!.AsArray().Count > 50);
-        // Never "Back to ChatGPT", which leaves Codex for ChatGPT.
-        Assert.DoesNotContain("Retour à ChatGPT", loaded["settingsBack"]!.AsArray().Select(n => n!.ToString()));
-        foreach (string key in new[] { "settingsBack", "openSettings", "openSettingsMenu", "clearProject", "pinSidebar" })
-            Assert.True(CodexLabels.BuiltIn()[key] is JsonArray { Count: > 0 }, key);
-    }
-
     // 13/12/2026 17:33: Codex's updater restarted it without the debugging port and without any visible window; the
     // relay asked only visible windows to close, so it never got its port back. A windowless Codex is asked to close
     // (session-end, as its update does) only when no turn runs and its saved state proves no unsent draft.
-    [Fact]
-    public void A_windowless_codex_is_asked_to_close_only_when_nothing_of_julien_can_be_lost()
-    {
-        var none = (true, (string?)null);
-        Assert.Null(AppLifecycle.HiddenCloseGuard(2, false, none));
-        Assert.Contains("working", AppLifecycle.HiddenCloseGuard(2, true, none));
-        Assert.Contains("unsent new-chat draft", AppLifecycle.HiddenCloseGuard(2, false, (true, "texte")));
-        Assert.Contains("cannot be read", AppLifecycle.HiddenCloseGuard(2, false, (false, null)));
-        Assert.Contains("nothing forced", AppLifecycle.HiddenCloseGuard(0, false, none));
-    }
-
-    [Fact]
-    public void A_label_scan_timeout_defers_the_map_and_keeps_health_ok()
-    {
-        // 24/11 09:42: the uncaught RegexMatchTimeoutException failed the tidy-up worker and /health answered 503.
-        var box = iso.Box(); int surveys = 0;
-        void Refresh() => NativeCards.RefreshDue(box, null, _ => Environment.ProcessPath, (_, _) => { surveys++; throw new System.Text.RegularExpressions.RegexMatchTimeoutException("x", "y", TimeSpan.FromSeconds(2)); });
-        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated test adapter"), Refresh);
-        runtime.Start();
-        Assert.True(AppTransport.Wait(() => box.State("native-cards-check") is JsonObject state && state.Count == 1, 20));
-        Assert.True(surveys >= 1);
-        Assert.True(AppTransport.Wait(() => runtime.HealthResponse()["status"]?.ToString() == "ok", 10), runtime.HealthResponse().ToJsonString());
-    }
 }

@@ -678,8 +678,6 @@ public sealed partial class McpServer
             "summary" => ToolSummary(args, box),
             "status" => ToolStatus(me, box),
             "selftest" => ToolSelftest(args, me, box),
-            "where" => ToolWhere(args),
-            "survey" => ToolSurvey(args),
             _ => throw new RelayError($"unknown tool: {toolName}"),
         };
     }
@@ -1490,7 +1488,7 @@ public sealed partial class McpServer
         agents["claude"]!["relay_session"] = ClaudeInbox.Diagnose();
         if (box.State(HostRewake.CappedState) is JsonObject capped && capped["resolved_at"] is null)
             agents["claude"]!["rewake_capped"] = capped;
-        agents["codex"]!["port"] = AppTransport.PageUrl("codex") is null ? "closed" : "open";
+        agents["codex"]!["link"] = AppAutomation.CodexLink();
         agents["codex"]!["credits"] = AppSessions.CodexUsage();
         agents["codex"]!["execution_space"] = CodexSpace.Configured();
         agents["antigravity"]!["running"] = AppLifecycle.IsRunning("antigravity");
@@ -1498,7 +1496,6 @@ public sealed partial class McpServer
         agents["antigravity"]!["sidecar"] = RelayRuntime.SidecarHealth(box);
         agents["antigravity"]!["credits"] = AppSessions.AntigravityUsage(box);
         agents["antigravity"]!["unavailable"] = AppSessions.AntigravityQuota(box);
-        foreach (var card in NativeCards.Overview()) agents[card.Key]!["carte"] = card.Value?.DeepClone();
         var host = RelayPaths.RelayHost();
         var selftestArr = new JsonArray();
         foreach (var to in Lists.Peers.Where(a => a != host))
@@ -1560,12 +1557,12 @@ public sealed partial class McpServer
         var result = new JsonObject
         {
             ["version"] = RelayPaths.Version,
-            // Antigravity has no interface landmarks to check: the relay reaches it only through its official sidecar APIs.
-            ["landmarks"] = new JsonObject { ["codex"] = AppAutomation.Inspect("codex"), ["antigravity"] = new JsonObject { ["status"] = "not used", ["reason"] = "Reached through its sidecar's official agentapi and Conversation API, no debugging port" } },
+            // No interface landmarks to check: the relay reaches Codex through its official app server and Antigravity
+            // through its sidecar's official APIs, neither through a debugging port.
+            ["codex_link"] = AppAutomation.CodexLink(),
             ["bell"] = Runtime?.Health(),
             ["sidecar"] = RelayRuntime.SidecarHealth(box),
             ["claude_session"] = ClaudeInbox.Diagnose(),
-            ["cartes"] = NativeCards.Overview(),
         };
         if (args["to"]?.GetValue<string>() is not string target) return result;
         HostOnly(me);
@@ -1587,19 +1584,6 @@ public sealed partial class McpServer
         return result;
     }
 
-    private static JsonObject ToolWhere(JsonObject args)
-    {
-        var app = RelayPaths.NormalizeAgent(args["app"]?.GetValue<string>() ?? "");
-        if (app is not ("codex" or "antigravity")) throw new RelayError("Expected app codex or antigravity");
-        return NativeCards.Where(app, args["what"]?.GetValue<string>() ?? "");
-    }
-
-    private static JsonObject ToolSurvey(JsonObject args)
-    {
-        var app = RelayPaths.NormalizeAgent(args["app"]?.GetValue<string>() ?? "");
-        if (app is not ("codex" or "antigravity")) throw new RelayError("Expected app codex or antigravity");
-        return NativeCards.Survey(app);
-    }
 
     #endregion
 

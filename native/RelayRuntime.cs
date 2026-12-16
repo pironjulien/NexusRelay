@@ -175,11 +175,9 @@ public sealed class RelayRuntime : IDisposable
                         {
                             RelayExpiry.Sweep(box);
                             WatchCodex();
-                            // Antigravity needs no debugging port any more: its sidecar archives through the official
-                            // Conversation API, and deliveries go through its agentapi.
-                            NativeCards.RefreshDue(box, () => Beat(name));
                             NativeUpdater.RefreshDue();
                             box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box)));
+                            AppAutomation.StopIdleCodex();
                         }
                     }
                     else Step(name);

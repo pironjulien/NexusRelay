@@ -31,12 +31,10 @@ public static class Program
         if (args.Length >= 1 && args[0] == "--settings") return RelaySettings.RunCli(args);
         if (args.Length >= 1 && args[0] is "--register-hooks" or "--register-clients") return Registration.RunCli(args);
         if (args.Contains("--schemas", StringComparer.Ordinal)) { Console.WriteLine(McpServer.BuildToolsList().ToJsonString()); return 0; }
-        if (args.Length == 1 && args[0] == "--ui-contracts") { Console.WriteLine(NativeCards.Contracts().ToJsonString()); return 0; }
-        if (args.Length == 3 && args[0] == "--card-index") { Console.WriteLine(NativeCards.CodexIndex(args[1], args[2]).ToJsonString()); return 0; }
         if (args.Contains("--quota-status", StringComparer.Ordinal)) { Console.WriteLine(new JsonObject { ["usage"] = AppSessions.AntigravityUsage(new()), ["blocked_reason"] = AppSessions.AntigravityQuota(new()) }.ToJsonString()); return 0; }
         if (args.Length == 1 && args[0] == "--register-known-relay-chats") { Console.WriteLine(CodexSpace.RegisterHistory(new()).ToJsonString()); return 0; }
         if (args.Length == 1 && args[0] == "--activity-status") { Console.WriteLine(new JsonObject { ["codex"] = AppLifecycle.Activity("codex"), ["antigravity"] = AppLifecycle.Activity("antigravity") }.ToJsonString()); return 0; }
-        if (args.Length is 2 or 3 && args[0] == "--recover-app") { string app = RelayPaths.NormalizeAgent(args[1]); if (app is not ("codex" or "antigravity") || args.Length == 3 && args[2] != "--force-frozen") return 2; Console.WriteLine((app == "codex" ? AppLifecycle.Ensure(app, args.Length == 3) : AppLifecycle.StartAntigravity()).ToJsonString()); return 0; }
+        if (args.Length == 2 && args[0] == "--recover-app") { string app = RelayPaths.NormalizeAgent(args[1]); if (app != "antigravity") return 2; Console.WriteLine(AppLifecycle.StartAntigravity().ToJsonString()); return 0; }
 
         if (args.Contains("--edit-guard", StringComparer.Ordinal))
         {
@@ -55,13 +53,6 @@ public static class Program
         if (args.Contains("--await-replies", StringComparer.Ordinal)) return HostRewake.Run(args);
         if (args.Contains("--staged", StringComparer.Ordinal) || args.Contains("--release-committed", StringComparer.Ordinal)) return NativeHooks.Commit(args);
 
-        if (args.Contains("--inspect", StringComparer.Ordinal))
-        {
-            int idx = Array.IndexOf(args, "--inspect");
-            string app = idx + 1 < args.Length ? RelayPaths.NormalizeAgent(args[idx + 1]) : "codex";
-            if (app is not ("codex" or "antigravity")) return 2;
-            Console.WriteLine(AppAutomation.Inspect(app).ToJsonString()); return 0;
-        }
 
         if (args.Contains("--http", StringComparer.Ordinal))
         {
