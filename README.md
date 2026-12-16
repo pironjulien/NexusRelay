@@ -189,7 +189,7 @@ one in service.
 | `reserve`, `release`, `reservations` | Reserve files before editing them, release them, list who holds what |
 | `file_reservation_paths`, `release_file_reservations` | The same reservations under the [mcp_agent_mail](https://github.com/Dicklesworthstone/mcp_agent_mail) names and parameters |
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
-| `status` | Unread counts, last wakes, bell threads, Codex port, Antigravity sidecar, quotas |
+| `status` | Unread counts, last wakes, bell threads, Codex link (app server), Antigravity sidecar, quotas |
 | `selftest` | Interface landmarks of both apps; with `to`, a real wake round trip |
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, …). The read tools (`inbox`, `read`, `track`,

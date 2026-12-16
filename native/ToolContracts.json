@@ -1980,7 +1980,7 @@
   },
   {
     "name": "status",
-    "description": "State of all three agents: unread messages, last wake (Codex, Antigravity), bell threads, Codex port,\nAntigravity sidecar, quotas. Off the server loop: reading quotas can take ~15 s.",
+    "description": "State of all three agents: unread messages, last wake (Codex, Antigravity), bell threads, Codex link\n(its app server), Antigravity sidecar, quotas. Off the server loop: reading quotas can take ~15 s.",
     "inputSchema": {
       "properties": {},
       "title": "statusArguments",
@@ -2287,7 +2287,7 @@
   },
   {
     "name": "selftest",
-    "description": "Relay self-test: interface landmarks of Codex and Antigravity (expected buttons and menus found), then,\nwith `to`, a real end-to-end wake: test message from you to `to`, wake, read, correlated reply, duration. Returns\nthe table of recorded wake directions for the effective host setting (all by default).\n\nArgs:\n    to: recipient to test (\"codex\" or \"antigravity\"); omitted = landmarks only.\n    timeout_s: maximum wait for the reply (60 to 600 s).\n",
+    "description": "Relay self-test: the Codex link (its app server) and the services, then, with `to`, a real end-to-end wake: test message from you to `to`, wake, read, correlated reply, duration. Returns\nthe table of recorded wake directions for the effective host setting (all by default).\n\nArgs:\n    to: recipient to test (\"codex\" or \"antigravity\"); omitted = landmarks only.\n    timeout_s: maximum wait for the reply (60 to 600 s).\n",
     "inputSchema": {
       "properties": {
         "to": {

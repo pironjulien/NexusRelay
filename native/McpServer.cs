@@ -55,7 +55,7 @@ public sealed partial class McpServer
     public const string Instructions =
         "Shared room of Claude, Antigravity and Codex on this PC, without going through the user. " +
         "send(to, text, topic) posts a message (topic: the project, e.g. \"nexuswindows\"); the recipient is woken " +
-        "automatically (Codex in its app, Antigravity by its sidecar); to=[\"codex\", \"antigravity\"] asks both (cross " +
+        "automatically (Codex by its app server, Antigravity by its sidecar); to=[\"codex\", \"antigravity\"] asks both (cross " +
         "review). reply(id, text) answers; wait_reply(id) waits for the answer (600 s max), wait_reply(id=ids) for " +
         "several; cancel(id) withdraws a request not taken yet. inbox() lists your unread messages, read(id) reads " +
         "one; track(id) follows a " +
