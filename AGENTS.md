@@ -55,6 +55,12 @@ These rules apply to Claude, Codex and Antigravity alike.
   the relay session.
 - `host` defaults to `all` in the engine and the installer as soon as two agents are present; an installer that picked
   the first agent found when `host` was missing reset it three times.
+- MCP events (SEP-3415, Claude Code beta, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS`) do not wake Claude for the relay
+  (the user's decision, 17/12/2026): Claude Code refuses a subscription in `bypassPermissions` (the user's default, so
+  never for replies), pauses events after 20 with no person's message between (the relay session has none), and
+  documents them for terminal sessions only. Channels (`claude/channel`) need `--channels` per session, which the
+  desktop app cannot pass. What reopens it: events allowed in Bypass and in the desktop app. Then the event first, and
+  the current wake (inbox, Stop hook) when the message is still unread a few seconds later.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.
 - A bare YAML value containing `: ` in a SKILL.md front matter makes Antigravity reject the skill every 10 s; quote it.
 - Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts
