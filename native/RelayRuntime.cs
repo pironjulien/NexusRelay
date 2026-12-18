@@ -223,7 +223,7 @@ public sealed class RelayRuntime : IDisposable
             ready.Add(message);
         }
         var previous = box.State($"wake-{agent}") ?? new();
-        var holds = previous["holds"] as JsonObject ?? new();
+        var holds = LiveHolds(previous["holds"] as JsonObject, now);
         var group = ready.GroupBy(m => m.Topic).OrderBy(g => g.Min(m => m.Created)).FirstOrDefault(g =>
         {
             var hold = holds[g.Key] as JsonObject;
@@ -280,6 +280,20 @@ public sealed class RelayRuntime : IDisposable
         return Record(agent, group.Key, messages, holds, now, result);
     }
     private const string RecordedKey = "nexus-relay.recorded";
+    /// <summary>A topic's wake backoff waits at most 300 s: a hold tried longer ago than this has nothing left to delay
+    /// and is dropped at the next wake. 18/12/2026: a hold of late October ("nexus-migration-csharp", 7 failures, a
+    /// Codex project since recreated) was still carried in wake-codex.json, with every topic ever woken.</summary>
+    public const double HoldExpirySeconds = 24 * 3600.0;
+    public static JsonObject LiveHolds(JsonObject? holds, double now)
+    {
+        var live = new JsonObject();
+        foreach (var (topic, hold) in holds ?? [])
+        {
+            if (hold is JsonObject entry && entry["tried"] is JsonValue tried && tried.TryGetValue(out double at) && now - at < HoldExpirySeconds)
+                live[topic] = entry.DeepClone();
+        }
+        return live;
+    }
     /// <summary>Failures kept for status: last_wake is overwritten by the next wake and bell.errors cleared by the next
     /// success, so a failure seen by nobody left no trace. Newest first.</summary>
     public const int FailureHistory = 20;

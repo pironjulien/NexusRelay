@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.2] - 2026-12-18
+
+### Fixed
+- Stale relay state no longer lingers. A topic's wake backoff tried more than a day ago is dropped at the next wake
+  (it had nothing left to delay; `wake-codex.json` still carried a 7-failure hold from October and every topic ever
+  woken). Antigravity's launch state now records the launch's outcome (`ready` or `failed`) instead of staying
+  `submitted`, and a launch whose outcome is unknown blocks a duplicate only for 10 minutes, so an old `uncertain`
+  launch can no longer refuse every later start of a closed Antigravity.
+
 ## [1.20.1] - 2026-12-16
 
 ### Fixed
@@ -1309,7 +1318,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.20.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...HEAD
+[1.20.2]: https://github.com/pironjulien/NexusRelay/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/pironjulien/NexusRelay/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/pironjulien/NexusRelay/compare/v1.19.1...v1.20.0
 [1.19.1]: https://github.com/pironjulien/NexusRelay/compare/v1.19.0...v1.19.1

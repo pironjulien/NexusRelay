@@ -313,6 +313,26 @@ public sealed class EngineTests : IDisposable
         failed.Recover(); failed.Step("codex"); int after = calls;
         failed.Step("codex");
         Assert.True(calls == after && box.State("wake-codex")?["holds"]?[held.Topic]?["status"]?.ToString() == "failed", "Failed wakes use per-topic persisted backoff");
+
+        // 18/12/2026: wake-codex.json still carried a hold of late October (7 failures) and every topic ever woken. A
+        // hold past its last possible delay is dropped at the next wake; a recent one keeps its backoff.
+        double now = Reservations.Now();
+        var state = box.State("wake-codex")!;
+        var holds = (JsonObject)state["holds"]!;
+        holds["nexus-migration-csharp"] = new JsonObject { ["status"] = "failed", ["streak"] = 7, ["tried"] = now - 50 * 86400.0, ["reason"] = "old" };
+        holds["recent"] = new JsonObject { ["status"] = "deferred", ["streak"] = 1, ["tried"] = now - 60, ["reason"] = null };
+        box.SetState("wake-codex", state);
+        var live = RelayRuntime.LiveHolds(box.State("wake-codex")?["holds"] as JsonObject, now);
+        Assert.True(live["nexus-migration-csharp"] is null && live["recent"] is not null && live[held.Topic] is not null);
+        box.Post("claude", "codex", "Next wake", "after-expiry");
+        using (var next = new RelayRuntime(box, (_, _, _) => { calls++; return AppTransport.Result("started"); }, () => { }))
+        {
+            next.Recover();
+            Thread.Sleep(2100);  // a message is woken two seconds after it is posted
+            next.Step("codex");
+        }
+        var written = box.State("wake-codex")?["holds"] as JsonObject;
+        Assert.True(written?["nexus-migration-csharp"] is null && written?["recent"] is not null, "Expired holds leave wake-codex.json at the next wake");
     }
 
     // NexusRelay#14: with Codex in Simplified Chinese the project's "new chat" button, the project selector and the mode
@@ -392,7 +412,14 @@ public sealed class EngineTests : IDisposable
         {
             Assert.NotNull(AppLifecycle.PendingLaunch(new JsonObject { ["status"] = phase }, false));
             Assert.Null(AppLifecycle.PendingLaunch(new JsonObject { ["status"] = phase }, true));
+            // 18/12/2026: a launch state of 14/12 never settled; an unknown outcome blocks a duplicate only while the
+            // launch can still be under way.
+            var at = new DateTimeOffset(2026, 12, 14, 14, 51, 48, TimeSpan.Zero);
+            var launch = new JsonObject { ["status"] = phase, ["at"] = "2026-12-14T14:51:48Z" };
+            Assert.NotNull(AppLifecycle.PendingLaunch(launch, false, at.AddMinutes(2)));
+            Assert.Null(AppLifecycle.PendingLaunch(launch, false, at.AddSeconds(AppLifecycle.LaunchSettleSeconds + 1)));
         }
+        Assert.Null(AppLifecycle.PendingLaunch(new JsonObject { ["status"] = "submitted", ["at"] = RelayBox.NowIso() }, false));
         Assert.False(AppLifecycle.InstalledExecutable("codex", Path.Join(temp, "ChatGPT.exe")));
         Assert.False(AppLifecycle.InstalledExecutable("antigravity", Path.Join(temp, "Antigravity.exe")));
     }

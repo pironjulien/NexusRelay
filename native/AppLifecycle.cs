@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
@@ -77,8 +78,17 @@ public static partial class AppLifecycle
     /// emergency stop leaves everything as it is.</summary>
     public static (IReadOnlyList<nint> Minimize, bool Restore) AfterLaunch(IReadOnlyList<nint> launched, nint foreground, nint previous, bool emergencyStop)
         => emergencyStop ? ([], false) : (launched, previous != 0 && launched.Contains(foreground) && !launched.Contains(previous));
-    public static string? PendingLaunch(JsonObject? state, bool pageReady)
-        => !pageReady && state?["status"]?.ToString() is "submitting" or "uncertain" ? "Previous app launch is uncertain; no stop or duplicate submitted" : null;
+    /// <summary>A launch whose outcome is unknown blocks a duplicate only while it can still be under way: past this
+    /// age (Antigravity starts in seconds) it is settled, and a closed Antigravity may be started again. 18/12/2026: a
+    /// launch of 14/12 stayed "submitted" for good, and an "uncertain" one would have refused every later launch.</summary>
+    public const double LaunchSettleSeconds = 10 * 60.0;
+    public static string? PendingLaunch(JsonObject? state, bool pageReady, DateTimeOffset? now = null)
+    {
+        if (pageReady || state?["status"]?.ToString() is not ("submitting" or "uncertain")) return null;
+        if (DateTimeOffset.TryParse(state["at"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) &&
+            (now ?? DateTimeOffset.UtcNow) - at > TimeSpan.FromSeconds(LaunchSettleSeconds)) return null;
+        return "Previous app launch is uncertain; no stop or duplicate submitted";
+    }
     public static bool IsRunning(string app) => Running(app);
     /// <summary>
     /// Starts a closed Antigravity as it is, without a debugging port (the relay reaches it through its sidecar's
@@ -121,7 +131,10 @@ public static partial class AppLifecycle
             }
             Thread.Sleep(100);
         }
-        return new() { ["status"] = Running("antigravity") ? "ready" : "failed", ["reason"] = Running("antigravity") ? null : "Antigravity did not start", ["launched"] = true };
+        bool started = Running("antigravity");
+        // The launch's outcome replaces "submitted": the state names what happened, never a launch still in flight.
+        launchState.SetState("launch-antigravity", new() { ["status"] = started ? "ready" : "failed", ["at"] = RelayBox.NowIso() });
+        return new() { ["status"] = started ? "ready" : "failed", ["reason"] = started ? null : "Antigravity did not start", ["launched"] = true };
     }
     // EnumWindows with a function pointer to an UnmanagedCallersOnly callback (no marshalled delegate, Native AOT
     // compatible); the managed visitor travels in a GCHandle and an exception it raises is rethrown after the walk.
