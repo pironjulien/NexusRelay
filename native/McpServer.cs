@@ -488,7 +488,7 @@ public sealed partial class McpServer
         }
         if (message.Info)
             return RelayPaths.Tr("for information (nobody is woken)", "pour info (personne n'est réveillé)");
-        if (RelayPaths.AbsentAgents().Contains(message.To)) return AbsentReason(message.To);
+        if (InstalledApps.Absent().Contains(message.To)) return AbsentReason(message.To);
         if (!RelayRuntime.NeedsWake(message) && (message.To == RelayPaths.RelayHost() || message.To == "claude"))
             return RelayPaths.Tr("posted", "déposé");
 
@@ -586,14 +586,14 @@ public sealed partial class McpServer
         return now;
     }
 
-    /// <summary>Why an agent declared absent (setting absent_agents) gets nothing.</summary>
+    /// <summary>Why an agent whose app this PC does not have gets nothing.</summary>
     public static string AbsentReason(string agent) => RelayPaths.Tr(
-        $"{agent} is declared absent on this PC (absent_agents in ~\\.nexus\\nexus-relay\\settings.json)",
-        $"{agent} est déclaré absent sur ce PC (absent_agents dans ~\\.nexus\\nexus-relay\\settings.json)");
+        $"{agent}: its app is not installed on this PC",
+        $"{agent} : son appli n'est pas installée sur ce PC");
 
     private static string WakeNote(RelayMessage message)
     {
-        if (!message.Info && RelayPaths.AbsentAgents().Contains(message.To))
+        if (!message.Info && InstalledApps.Absent().Contains(message.To))
             return AbsentReason(message.To);
         if (message.Info)
             return RelayPaths.Tr("for information: nobody is woken", "pour info : personne n'est réveillé");
@@ -703,7 +703,7 @@ public sealed partial class McpServer
         var targets = rawRecipients.Select(RelayPaths.NormalizeAgent).Distinct(StringComparer.Ordinal).ToList();
         if (targets.Count == 0)
             throw new RelayError(RelayPaths.Tr("to: one agent, or a list of agents", "to : un agent, ou une liste d'agents"));
-        var absentAgents = RelayPaths.AbsentAgents();
+        var absentAgents = InstalledApps.Absent();
         if (targets.FirstOrDefault(absentAgents.Contains) is string absent)
             throw new RelayError(AbsentReason(absent) + RelayPaths.Tr("; nothing sent", " ; rien n'est envoyé"));
 
@@ -1205,12 +1205,12 @@ public sealed partial class McpServer
         return null;
     }
     /// <summary>Why the relay no longer expects an answer to a request: its turn stopped, its wakes ended in an incident, or
-    /// its recipient is declared absent. The same answer for wait_reply and for Claude's Stop hook, which used to keep
+    /// its recipient's app is not on this PC. The same answer for wait_reply and for Claude's Stop hook, which used to keep
     /// waiting up to 55 minutes for a request wait_reply already called unavailable.</summary>
     public static string? GivenUpReason(RelayBox box, RelayMessage message)
     {
         if (HaltedReason(box, message) is string halted) return halted;
-        if (RelayPaths.AbsentAgents().Contains(message.To)) return AbsentReason(message.To);
+        if (InstalledApps.Absent().Contains(message.To)) return AbsentReason(message.To);
         // An incident says that no wake got the message read: a peer that opened it since is working on it.
         if (box.IsRead(message) || box.HasEvent(message.Id, "en cours")) return null;
         var ring = box.RingState(message.Id);
@@ -1505,7 +1505,7 @@ public sealed partial class McpServer
     private static JsonObject ToolStatus(string me, RelayBox box)
     {
         var agents = new JsonObject();
-        var absent = RelayPaths.AbsentAgents();
+        var absent = InstalledApps.Absent();
         // Each part is timed: a slow status says in the relay's log which part was slow.
         var watch = Stopwatch.StartNew(); var parts = new List<(string Name, long Ms)>(); long before = 0;
         void Mark(string name) { parts.Add((name, watch.ElapsedMilliseconds - before)); before = watch.ElapsedMilliseconds; }

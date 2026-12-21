@@ -239,14 +239,11 @@ public sealed class ReviewTests : IDisposable
     }
 
     [Fact]
-    public void An_agent_declared_absent_gets_nothing_and_no_review_is_widened_to_it()
+    public void An_agent_whose_app_is_not_installed_gets_nothing_and_no_review_is_widened_to_it()
     {
         var box = iso.Box();
         string before = Tool("send", new() { ["to"] = "codex", ["text"] = "Avant", ["topic"] = "absent" }, "claude")["id"]!.ToString();
-        string settings = Path.Join(iso.Home, ".nexus", "nexus-relay", "settings.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
-        File.WriteAllText(settings, """{"absent_agents": ["chatgpt", "inconnu"]}""");
-        Assert.Equal(["codex"], RelayPaths.AbsentAgents());
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", "codex");
 
         var review = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Relis src/a.cs:3", ["topic"] = "absent", ["review"] = true, ["repo"] = repo }, "claude");
         Assert.Equal("success", review["status"]?.ToString());
@@ -256,7 +253,7 @@ public sealed class ReviewTests : IDisposable
             int count = box.All().Count;
             var refused = Tool("send", new() { ["to"] = to, ["text"] = "Question", ["topic"] = "absent" }, "claude");
             Assert.Equal("error", refused["status"]?.ToString());
-            Assert.Contains("absent_agents", refused["error"]?.ToString());
+            Assert.Contains("n'est pas installée", refused["error"]?.ToString());
             Assert.Equal(count, box.All().Count);   // nothing half sent
         }
         Assert.False(RelayRuntime.NeedsWake(box.Get(before)!));
@@ -266,8 +263,6 @@ public sealed class ReviewTests : IDisposable
         Assert.Null(status["agents"]!["codex"]!["credits"]);
         Assert.DoesNotContain(status["selftest"]!.AsArray(), s => s!["to"]?.ToString() == "codex");
         Assert.NotNull(status["agents"]!["antigravity"]!["sidecar"]);
-        File.WriteAllText(settings, "{}");
-        Assert.Empty(RelayPaths.AbsentAgents());   // read at each use: no restart
     }
 
     [Fact]

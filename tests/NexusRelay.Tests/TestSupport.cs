@@ -65,6 +65,7 @@ public sealed class Isolation : IDisposable
         Set("NEXUS_RELAY_CODEX_ENGINE", "none");
         Set("NEXUS_RELAY_KEYPAD_QUOTA", Path.Join(Root, "keypad-quota.json"));
         Set("NEXUS_RELAY_UPDATE_CHECK", "0");
+        Set("NEXUS_RELAY_ABSENT_AGENTS", "none"); // The apps of the PC that runs the tests change nothing (CI has none).
     }
 
     public RelayBox Box() => new(Path.Join(Relay, "v1"));

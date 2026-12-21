@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -228,9 +229,9 @@ public sealed class EngineTests : IDisposable
             Assert.Equal(true, box.RingState(stale.Id)?["expired"]?.GetValue<bool>());
         }
         Assert.Single(results); Assert.True(box.HasEvent(current.Id, "livraison ratée"), "A current request is still delivered");
-        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", "agy");
-        Assert.Empty(new NativeSidecar(box, new NativeAgentApi([Path.Join(iso.Root, "missing-agentapi.exe")])).Step());   // declared absent: nothing handed to it
-        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", null);
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", "antigravity");
+        Assert.Empty(new NativeSidecar(box, new NativeAgentApi([Path.Join(iso.Root, "missing-agentapi.exe")])).Step());   // not installed: nothing handed to it
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", "none");
         Assert.DoesNotContain(new NativeSidecar(box, new NativeAgentApi([Path.Join(iso.Root, "missing-agentapi.exe")])).Step(), r => r["status"]?.ToString() == "delivered");
 
         // The sender sees it: track, status, wait_reply, and the recipient is told not to act on it.
@@ -561,6 +562,23 @@ public sealed class EngineTests : IDisposable
         Assert.Equal(RelayPaths.Version, body["version"]?.ToString());   // which engine answered 503
         Assert.NotNull(AppSessions.Epoch(body["workers"]?["since"]?["rangement"]?.ToString()));
         Assert.True(health.Count <= 2, error.ToString()); // At most the start (workers still missing) and the failing worker.
+    }
+
+    [Fact]
+    public void An_app_is_absent_only_when_nothing_on_the_PC_shows_it()
+    {
+        string file = Path.Join(iso.Root, "app.exe");
+        InstalledApps.Traces App(string process = "no-such-process", string package = "No.Such.Package_", string name = "No such app", Func<IEnumerable<string?>>? files = null) => new([process], [package], [name], files ?? (() => [null, file]));
+        Assert.False(InstalledApps.Present(App()));
+        File.WriteAllText(file, "");
+        Assert.True(InstalledApps.Present(App()));
+        File.Delete(file);
+        using (var self = Process.GetCurrentProcess()) Assert.True(InstalledApps.Present(App(process: self.ProcessName)));
+        Assert.True(InstalledApps.Present(App(files: () => throw new UnauthorizedAccessException())));   // cannot tell: present
+        Assert.Equal(["antigravity", "claude", "codex"], InstalledApps.Known.Keys.Order(StringComparer.Ordinal));   // the three, the same way
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", null);
+        var absent = InstalledApps.Absent();
+        Assert.All(InstalledApps.Known, app => Assert.Equal(!InstalledApps.Present(app.Value), absent.Contains(app.Key)));
     }
 
     [Fact]

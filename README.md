@@ -200,6 +200,8 @@ JSON stays in the text block); an error comes back with `isError`.
 
 - Windows 10 or 11 (x64 or ARM64), no administrator rights, nothing else to install (the release is self-contained).
 - Two of Claude Code, the Codex desktop app and Antigravity (any pair; each may initiate exchanges by default).
+  The relay finds by itself which ones this PC has: nothing is sent to an app that is not installed, a review is not
+  widened to it, and installing it is enough to bring it in.
 
 ## Manual install from source
 
@@ -296,7 +298,6 @@ the daemon's environment win.
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |
 | `NEXUS_RELAY_UPDATE_CHECK` | — | on | `0`: never look up the latest version |
 | `NEXUS_RELAY_HOST` | `host` | `all` | Who opens exchanges: `all` (every AI app, the default) or a single host (`claude`, `codex` or `antigravity`, never woken) |
-| `NEXUS_RELAY_ABSENT_AGENTS` | `absent_agents` | none | AI apps not used on this PC, e.g. `["codex"]`: nothing is sent to them and reviews are not widened to them (read at each use, no restart) |
 | `NEXUS_RELAY_LANG` | `lang` | `en` | Language of the texts agents receive (tool results, errors, wake text) and of the deployed instructions: `en` or `fr` |
 
 </details>

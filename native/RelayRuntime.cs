@@ -145,7 +145,7 @@ public sealed class RelayRuntime : IDisposable
     private static readonly string[] Workers = ["codex", "antigravity", "claude", "rangement"];
     public static bool NeedsWake(RelayMessage message)
     {
-        if (message.To is not ("codex" or "antigravity" or "claude") || message.Info || message.Sender == message.To || message.To == RelayPaths.RelayHost() || RelayPaths.AbsentAgents().Contains(message.To)) return false;
+        if (message.To is not ("codex" or "antigravity" or "claude") || message.Info || message.Sender == message.To || message.To == RelayPaths.RelayHost() || InstalledApps.Absent().Contains(message.To)) return false;
         if ((RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) || !CodexSpace.AcceptsCreated(message.Created)) return false;
         if (message.ReplyTo is null) return true;
         if (message.To == "claude") return false; // A reply goes back to the Claude conversation that asked: its Stop hook (HostRewake) wakes it.
@@ -202,7 +202,7 @@ public sealed class RelayRuntime : IDisposable
         var broken = new List<Exception>();
         void Do(Action step) { try { step(); } catch (Exception e) when (e is not OutOfMemoryException) { broken.Add(e); } } // Boundary: rethrown below, once every step has run.
         Do(() => RelayExpiry.Sweep(box));
-        if (!RelayPaths.AbsentAgents().Contains("codex"))
+        if (!InstalledApps.Absent().Contains("codex"))
         {
             Optional("codex chats", WatchCodex);
             Optional("codex tidy-up", () => box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box))));

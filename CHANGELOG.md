@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.21.0] - 2026-12-21
 
 ### Added
-- `absent_agents` setting (or `NEXUS_RELAY_ABSENT_AGENTS`): the AI apps this PC does not use, e.g. `["codex"]`. A review
-  is no longer widened to them, a message to them is refused at once with the reason, they are never woken, `wait_reply`
-  and the Stop hook stop waiting for them, and `status()` says so. Read at each use: no restart.
+- The relay finds which of the three AI apps this PC has. One that is not installed is no longer sent reviews by default,
+  a message to it is refused at once with the reason, it is never woken, `wait_reply` and the Stop hook stop waiting for
+  it, and `status()` says so. Installing it is enough to bring it in (looked up every 30 seconds); an app without a paid
+  account is present like any other.
 
 ### Changed
 - Claude's reservations belong to a conversation. `reserve()` named only the agent, so any Claude conversation could edit

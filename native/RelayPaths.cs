@@ -108,19 +108,6 @@ public static partial class RelayPaths
         return NormalizeAgent(name);
     }
 
-    /// <summary>Agents declared absent on this PC (setting absent_agents, or NEXUS_RELAY_ABSENT_AGENTS): no account or no
-    /// longer used. Nothing is sent to them, a review is not widened to them, they are never woken and status() says so.
-    /// Read at each use, so that a change applies without restarting the relay.</summary>
-    public static HashSet<string> AbsentAgents()
-    {
-        IEnumerable<string> names;
-        if (Environment.GetEnvironmentVariable("NEXUS_RELAY_ABSENT_AGENTS") is { Length: > 0 } listed)
-            names = listed.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries);
-        else
-            names = (RelaySettings.Load(RelaySettings.Files(Environment.GetEnvironmentVariable("NEXUS_RELAY_SOURCE_ROOT")))["absent_agents"] as JsonArray ?? []).Select(n => n?.ToString() ?? "");
-        return names.Select(n => Aliases.GetValueOrDefault(n.Trim())).OfType<string>().ToHashSet(StringComparer.Ordinal);
-    }
-
     public static string RelayHost()
     {
         var raw = (Environment.GetEnvironmentVariable("NEXUS_RELAY_HOST") ?? "").Trim();
