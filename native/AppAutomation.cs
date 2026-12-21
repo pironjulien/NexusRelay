@@ -26,6 +26,32 @@ public static partial class AppAutomation
     private static readonly ConcurrentDictionary<string, string> CodexTurns = new();
     /// <summary>Ended turns: turn ID → why it failed, null when it completed.</summary>
     private static readonly ConcurrentDictionary<string, string?> CodexEnded = new();
+    /// <summary>When each thread last said anything, in awake time: a turn that works keeps talking, a sleeping PC does not count.</summary>
+    private static readonly ConcurrentDictionary<string, double> CodexHeard = new();
+    /// <summary>Commands and tools a turn is waiting for: they may say nothing until they end.</summary>
+    private static readonly ConcurrentDictionary<string, string> CodexItems = new();
+    public const double SilentToolSeconds = 2 * 3600;
+    /// <summary>A turn silent for this long is over for the relay (as RelayRuntime.WatchCodex judges it from the journal).</summary>
+    public const double SilentTurnSeconds = 1200;
+    /// <summary>Interrupts the turns that stopped talking: one that never ends kept the engine running and its topic
+    /// blocked until the relay restarted. Its requests are closed with that reason.</summary>
+    public static int InterruptSilentTurns(double? now = null)
+    {
+        if (codexServer is not { Alive: true } server) return 0;
+        int stopped = 0;
+        foreach (var (turn, thread) in CodexTurns.ToArray())
+        {
+            double silent = (now ?? RelayClock.Awake()) - CodexHeard.GetValueOrDefault(thread, double.MaxValue);
+            if (silent < (CodexItems.Values.Contains(thread) ? SilentToolSeconds : SilentTurnSeconds)) continue;
+            try { server.Request("turn/interrupt", new() { ["threadId"] = thread, ["turnId"] = turn }, TimeSpan.FromSeconds(10)); }
+            catch (RelayError e) { Console.Error.WriteLine($"codex silent turn: {e.Message}"); }
+            CodexEnded[turn] = $"Codex turn silent for {silent / 60:0} minutes: interrupted";
+            foreach (var (item, owner) in CodexItems.ToArray()) if (owner == thread) CodexItems.TryRemove(item, out _);
+            if (CodexTurns.TryRemove(turn, out _) && CodexTurns.IsEmpty) codexIdleSince = Reservations.Now();
+            stopped++;
+        }
+        return stopped;
+    }
     /// <summary>The messages each turn was started for, until its end is known.</summary>
     private static readonly ConcurrentDictionary<string, (string Thread, string[] Messages)> CodexTurnMessages = new();
     private static double codexIdleSince = Reservations.Now();
@@ -41,11 +67,18 @@ public static partial class AppAutomation
         {
             if (codexServer is { Alive: true }) return codexServer;
             codexServer?.Dispose();
-            CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear();
+            CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear();
             var server = CodexServerFactory?.Invoke() ?? CodexAppServer.Start(CodexAppServer.FindEngine()
                 ?? throw new RelayError("Codex engine not found: the Codex app (Microsoft Store) is not installed"));
             server.Notified += (method, parameters) =>
             {
+                // Any word is a sign of life for every running turn: a sub-agent speaks in its own thread, not its parent's.
+                foreach (string running in CodexTurns.Values) CodexHeard[running] = RelayClock.Awake();
+                if (parameters["item"]?["id"]?.ToString() is { } item)
+                {
+                    if (method == "item/started" && parameters["item"]?["type"]?.ToString() is "commandExecution" or "mcpToolCall" or "collabAgentToolCall") CodexItems[item] = parameters["threadId"]?.ToString() ?? "";
+                    else if (method == "item/completed") CodexItems.TryRemove(item, out _);
+                }
                 if (method != "turn/completed" || parameters["turn"]?["id"]?.ToString() is not string turn) return;
                 CodexEnded[turn] = parameters["turn"]!["status"]?.ToString() is "failed" or "interrupted"
                     ? $"Codex turn {parameters["turn"]!["status"]}" + (TurnError(parameters["turn"]!["error"]) is { Length: > 0 } why ? $": {why}" : "")
@@ -89,7 +122,7 @@ public static partial class AppAutomation
         {
             if (codexServer is null) return false;
             if (codexServer.Alive && (!CodexTurns.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
-            codexServer.Dispose(); codexServer = null; CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear();
+            codexServer.Dispose(); codexServer = null; CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear();
             return true;
         }
     }
@@ -148,6 +181,7 @@ public static partial class AppAutomation
             string? turnId = turn["turn"]?["id"]?.ToString();
             if (turnId is not null)
             {
+                CodexHeard[thread] = RelayClock.Awake();
                 CodexTurnMessages[turnId] = (thread, messages.Select(m => m.Id).ToArray());
                 CodexTurns[turnId] = thread;
                 if (CodexEnded.ContainsKey(turnId)) CodexTurns.TryRemove(turnId, out _); // Ended before it was noted.
@@ -213,7 +247,7 @@ public static partial class AppAutomation
     public static bool AntigravityTidyReady(RelayBox box, string topic, bool retired, AppTurn turn, double now)
     {
         if (retired) return turn.Finished || turn.At is null || now - turn.At >= 7200;
-        if (!box.TopicFinishedFor("antigravity", topic) || !box.TopicIdle(topic, now, 12 * 3600)) return false;
+        if (!box.TopicIdle(topic, now, 12 * 3600) || !box.TopicFinishedFor("antigravity", topic)) return false; // The cheap test first.
         return turn.At is not null && (now - turn.At >= 7200 || turn.Finished && now - turn.At >= 10);
     }
     // Archiving goes through Antigravity's official Conversation API, never its interface: nothing is clicked, so the

@@ -21,7 +21,7 @@ public static class StatelessMcp
     public const int ToolsTtlMs = 61800;
 
     public static string? RequestedVersion(JsonObject request) =>
-        request["params"]?["_meta"]?[MetaVersion] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null;
+        ((request["params"] as JsonObject)?["_meta"] as JsonObject)?[MetaVersion] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null;
 
     /// <summary>Why the HTTP headers do not repeat the body (400, HeaderMismatch), or null when they do.</summary>
     public static string? Mismatch(JsonObject request, string version, IReadOnlyDictionary<string, string> headers)

@@ -152,23 +152,24 @@ public sealed partial class RelayBox
             stream.Write(Utf8NoBom.GetBytes(data.ToJsonString(JsonOptions)));
             stream.Flush(flushToDisk: true);
         }
-        for (int attempt = 0; attempt < 5; attempt++)
+        // A reader (the relay's own included), an antivirus or an indexer holds the target for a moment: about half a second
+        // of retries, then one kind of exception whatever Windows answered, and never a temporary file left behind.
+        try
         {
-            try
+            for (int attempt = 0; ; attempt++)
             {
-                File.Move(tmp, path, overwrite: true);
-                return;
-            }
-            catch (IOException) when (attempt < 4)
-            {
-                Thread.Sleep(5);
-            }
-            catch (UnauthorizedAccessException) when (attempt < 4)
-            {
-                Thread.Sleep(5);
+                try { File.Move(tmp, path, overwrite: true); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt >= 11) throw new IOException($"{Path.GetFileName(path)} is held by another program: {e.Message}", e);
+                    Thread.Sleep(Math.Min(5 << attempt, 80));
+                }
             }
         }
-        try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal of the temporary file. */ }
+        finally
+        {
+            try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal; normally already renamed. */ }
+        }
     }
 
     public static JsonObject? ReadJson(string path)
@@ -512,6 +513,7 @@ public sealed partial class RelayBox
         var messageId = NewId();
         var extraClone = extra is not null ? (JsonObject)extra.DeepClone() : new JsonObject();
         var attachFolder = Path.Join(Path.GetFullPath(Root), "attachments", messageId);
+        RelayMessage posted;
         try
         {
             if (contents.Count > 0)
@@ -525,14 +527,18 @@ public sealed partial class RelayBox
             }
             var message = new RelayMessage(messageId, sender, to, topic, NowIso(), text, replyTo, info, vote, extraClone);
             WriteNew(Path.Join(MessagesFolder, $"{message.Id}.{sender}.{to}.{topic}.json"), message.ToJson());
-            Render(topic);
-            return message;
+            posted = message;
         }
         catch
         {
             try { if (Directory.Exists(attachFolder)) Directory.Delete(attachFolder, recursive: true); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal; the original error is rethrown. */ }
             throw;
         }
+        // The message is posted once its file is written: the room's readable copy is a convenience, whose failure must
+        // not tell the sender to send again nor delete the attachments of a delivered message.
+        try { Render(topic); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"room view of {topic} not written: {e.Message}"); }
+        return posted;
     }
 
     private static JsonObject SaveAttachment(string folder, int number, string sourcePath, byte[] data)
@@ -621,14 +627,73 @@ public sealed partial class RelayBox
         var t = CheckTopic(topic);
         if (!Directory.Exists(MessagesFolder))
             return [];
-        var fresh = new List<string>();
-        foreach (var p in Directory.EnumerateFiles(MessagesFolder, $"*.*.*.{t}.json"))
+        var fresh = new List<RelayMessage>();
+        foreach (var p in Directory.EnumerateFiles(MessagesFolder, $"*.*.*.{t}.json").Where(p => !seen.Contains(Path.GetFileName(p))).OrderBy(Path.GetFileName, StringComparer.Ordinal))
         {
-            var name = Path.GetFileName(p);
-            if (seen.Add(name))
-                fresh.Add(p);
+            // Seen once read: a file held for a moment by another program is tried again at the next pass.
+            if (LoadMessages([p]) is not [var message]) continue;
+            seen.Add(Path.GetFileName(p));
+            fresh.Add(message);
         }
-        return LoadMessages(fresh);
+        return fresh;
+    }
+
+    /// <summary>Whether the message's file is there, readable or not at this moment.</summary>
+    public bool Exists(string messageId)
+        => MessageIdRegex().IsMatch(messageId) && Directory.Exists(MessagesFolder) && Directory.EnumerateFiles(MessagesFolder, messageId + ".*.json").Any();
+
+    /// <summary>Whether this agent posted anything since then, from the file names only (nothing is opened).</summary>
+    public bool PostedSince(string agent, double sinceEpoch)
+    {
+        if (!Directory.Exists(MessagesFolder)) return false;
+        string stamp = DateTimeOffset.FromUnixTimeSeconds((long)sinceEpoch).UtcDateTime.ToString("yyyyMMddTHHmmss", CultureInfo.InvariantCulture);
+        return Directory.EnumerateFiles(MessagesFolder, $"*.{RelayPaths.NormalizeParty(agent)}.*.*.json").Any(p => string.CompareOrdinal(Path.GetFileName(p), stamp) >= 0);
+    }
+
+    // --- Marks: one small file per id, so that two processes marking different ids never overwrite each other.
+    private string MarkPath(string kind, string id) => Path.Join(Root, kind, id + ".json");
+    public void Mark(string kind, string id) { if (MessageIdRegex().IsMatch(id)) WriteState(MarkPath(kind, id), new JsonObject { ["at"] = NowIso() }); }
+    public bool Marked(string kind, string id) => MessageIdRegex().IsMatch(id) && File.Exists(MarkPath(kind, id));
+    public void Unmark(string kind, string id)
+    {
+        try { File.Delete(MarkPath(kind, id)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Not there, or removed with the old marks. */ }
+    }
+    public List<string> Marks(string kind)
+        => Directory.Exists(Path.Join(Root, kind)) ? [.. Directory.EnumerateFiles(Path.Join(Root, kind), "*.json").Select(p => Path.GetFileNameWithoutExtension(p)).Where(id => MessageIdRegex().IsMatch(id))] : [];
+
+    /// <summary>Requests whose wait_reply ended without the answer: it is attached to the asker's next call.</summary>
+    public const string AbandonedWaits = "abandoned-waits";
+    /// <summary>Requests the Stop hook reported as closed or unanswered.</summary>
+    public const string GivenUp = "rewake-given-up";
+
+    /// <summary>Takes over the marks of 1.21.0 and earlier, kept together in one state file each (once, at start).</summary>
+    public void ImportMarks()
+    {
+        foreach (string kind in new[] { AbandonedWaits, GivenUp })
+        {
+            if (State(kind) is not { } old) continue;
+            foreach (var (id, _) in old) Mark(kind, id);
+            try { File.Delete(Path.Join(Root, "state", kind + ".json")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Imported again at the next start: harmless. */ }
+        }
+    }
+
+    /// <summary>Removes what the relay only needs for a few hours: per-conversation hook files, marks and call notes after
+    /// 7 days, temporary files an interrupted write left after a day. Messages, their events and attachments are kept.</summary>
+    public int PurgeWorkFiles(DateTime? now = null)
+    {
+        var at = now ?? DateTime.UtcNow; int removed = 0;
+        void Clean(string folder, string pattern, TimeSpan keep, SearchOption depth = SearchOption.TopDirectoryOnly)
+        {
+            string path = Path.Join(Root, folder);
+            if (!Directory.Exists(path)) return;
+            foreach (string file in Directory.EnumerateFiles(path, pattern, depth).Where(f => at - File.GetLastWriteTimeUtc(f) > keep))
+                try { File.Delete(file); removed++; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Removed on a later pass. */ }
+        }
+        foreach (string folder in new[] { "rewake", "hook", AbandonedWaits, GivenUp, "tool-calls" }) Clean(folder, "*", TimeSpan.FromDays(7));
+        Clean(Path.Join("reservations", Reservations.EndedFolder), "*", TimeSpan.FromDays(7));
+        foreach (string folder in new[] { "state", "rings", "salon", "messages", "read", "reservations", "topics", "claims", "events" }) Clean(folder, "*.tmp", TimeSpan.FromDays(1), SearchOption.AllDirectories);
+        return removed;
     }
 
     public List<RelayMessage> Replies(string messageId)
@@ -807,7 +872,8 @@ public sealed partial class RelayBox
         var asks = messages.Where(m => m.To == agentNorm && !m.Info).ToList();
         if (asks.Count == 0)
             return false;
-        return asks.All(ask => Replies(ask.Id).Any(r => r.Sender == agentNorm));
+        var answered = messages.Where(m => m.Sender == agentNorm && m.ReplyTo is not null).Select(m => m.ReplyTo!).ToHashSet(StringComparer.Ordinal);
+        return asks.All(ask => answered.Contains(ask.Id));
     }
 
     public JsonObject? State(string name)

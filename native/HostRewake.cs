@@ -23,9 +23,9 @@ public static partial class HostRewake
     public const int DefaultBlockCap = 8;
     public const string CappedState = "rewake-capped";
     /// <summary>Claude Code's cap on stop-hook continuations in a row (its own variable, inherited by the hook).</summary>
-    public static int BlockCap() => int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"), out int cap) && cap > 0 ? cap : DefaultBlockCap;
+    public static int BlockCap() => int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"), out int cap) && cap >= 0 ? cap : DefaultBlockCap;
     /// <summary>Wakes allowed in a row: one less than the cap, which leaves room for any other Stop hook's continuation.</summary>
-    public static int WakesInARow() => Math.Max(1, BlockCap() - 1);
+    public static int WakesInARow() => BlockCap() is var cap && cap == 0 ? int.MaxValue : Math.Max(1, cap - 1); // 0: Claude Code's "no cap".
     /// <summary>The user's prompt resets the count: the notice hook (UserPromptSubmit) leaves this mark.</summary>
     public static string PromptMark(RelayBox box, string session) => Path.Join(box.Root, "rewake", session + ".prompt");
 
@@ -53,6 +53,9 @@ public static partial class HostRewake
             if (session.Length == 0 || string.IsNullOrEmpty(transcript))
                 return 0;
             var box = new RelayBox();
+            // Nothing posted recently: nothing to wait for. The transcript (up to 85 MB) was read eleven times at the end
+            // of every turn, almost always for no request. The send tool writes its message before the turn ends.
+            if (!box.PostedSince(me, Reservations.Now() - MaxAgeSeconds)) return 0;
             string turn = RelayBox.RandomHex(6);
             string lease = Path.Join(box.Root, "rewake", session + ".json");
             // Answers already brought to this conversation by an earlier wake, in case its transcript does not keep them.
@@ -79,7 +82,8 @@ public static partial class HostRewake
             var (sent, seen) = Conversation(transcript);
             seen.UnionWith(delivered);
             var pending = Pending(box, me, sent, seen);
-            for (int i = 0; i < 10 && pending.Count == 0; i++)
+            // Only a send of the last moments can be missing from the transcript.
+            for (int i = 0; i < 10 && pending.Count == 0 && box.PostedSince(me, Reservations.Now() - 60); i++)
             {
                 Thread.Sleep(1000);
                 (sent, seen) = Conversation(transcript);
@@ -160,7 +164,7 @@ public static partial class HostRewake
             // Shown = delivered by a tool result or a wake; a tool call's arguments (read(id)) or a failed result are not.
             if ((line.Contains("id", StringComparison.Ordinal) || line.Contains("reply ", StringComparison.Ordinal))
                 && !line.StartsWith("{\"type\":\"assistant\"", StringComparison.Ordinal) && !line.Contains("\"type\":\"tool_use\"", StringComparison.Ordinal)
-                && !line.Contains("\"is_error\":true", StringComparison.Ordinal))
+                && (!line.Contains("\"is_error\":true", StringComparison.Ordinal) || line.Contains("late_replies", StringComparison.Ordinal))) // A refused call can carry an answer.
                 seen.UnionWith(ShownRegex().Matches(line).Select(m => m.Groups[1].Value));
             bool call = line.Contains("nexus-relay__send\"", StringComparison.Ordinal);
             bool result = sends.Count > 0 && line.Contains("tool_result", StringComparison.Ordinal);
@@ -234,11 +238,10 @@ public static partial class HostRewake
     /// <summary>Recent requests of this host still waiting for their answer, minus those already given up on.</summary>
     public static List<RelayMessage> Pending(RelayBox box, string me, IEnumerable<string> ids, IReadOnlySet<string> seen)
     {
-        var given = box.State("rewake-given-up") ?? new JsonObject();
         double now = Reservations.Now();
         // Given up on: said once, never waited for again; an answer that comes after all is still brought.
         return ids.Select(box.Get).OfType<RelayMessage>()
-            .Where(m => given[m.Id] is null || AnswerOf(box, m) is { Info: false })
+            .Where(m => !box.Marked(RelayBox.GivenUp, m.Id) || AnswerOf(box, m) is { Info: false })
             .Where(m => m.Sender == me && !m.Info && m.To != me && m.Topic != "selftest")
             .Where(m => now - ParseEpoch(m.Created) <= MaxAgeSeconds)
             .Where(m => !box.HasEvent(m.Id, McpServer.CancelledKind))
@@ -289,13 +292,7 @@ public static partial class HostRewake
         }
         // Presented once: a request closed without an answer, or still unanswered at the deadline, wakes nobody again.
         var settled = closed.Concat(timeout ? waiting : []).ToList();
-        if (settled.Count > 0)
-        {
-            var given = box.State("rewake-given-up") ?? new JsonObject();
-            foreach (var ask in settled)
-                given[ask.Id] = Reservations.Now();
-            box.SetState("rewake-given-up", given);
-        }
+        foreach (var ask in settled) box.Mark(RelayBox.GivenUp, ask.Id);
         if (unread.Count > 0)
             text.AppendLine(McpServer.PeerNote(nonce));
         Console.Error.Write(text.ToString());

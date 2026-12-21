@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-22
+
+### Removed
+- `file_reservation_paths` and `release_file_reservations`, second names of `reserve` and `release` taken from another
+  project (mcp_agent_mail) in 1.5.0: use `reserve(paths, reason)` and `release(id)`.
+
+### Changed
+- What a peer wrote is framed as a peer's words everywhere it is shown: a progress note (`track`, `wait_reply`, `summary`)
+  and a reservation's reason (`reservations`, `status`, a refusal) came back bare, as if the relay were speaking.
+- Every refused tool call is an MCP error (`isError`); only the read tools were. An unknown tool answers -32602.
+- Arguments are checked against the tool's schema and the wrong one is named; `"30"` and `"true"` are understood. A
+  `due_min` sent as text was dropped without a word. Schemas lose their generated titles (some 6,400 characters less in
+  the tool list), and `read` no longer promises to return images: it gives their path.
+- `send(to="claude")` says when no relay session is open instead of "wake queued".
+- A release package's build provenance is checked even when the GitHub CLI is not signed in, with the bundle published in
+  the release, and only the Nexus release workflow's signature is accepted.
+- `codex_workspace` is enough on its own; the project label and ID are optional, as is adding the project in the Codex app.
+- `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=0` means no cap, as Claude Code documents it.
+- Brackets in a reserved path are ordinary characters (`app\[id]\page.tsx`); `*` and `?` remain the wildcards.
+
+### Fixed
+- Messages: a list that names the sender sends nothing (its first message used to go out behind an error); a failure
+  after the first recipient names what was already sent; an unwritable room view no longer reports a sent message as
+  failed nor deletes its attachments; a message file held for a moment by another program is read at the next pass
+  instead of being missed for good; a stuck or talkative git no longer holds `send` and `reply`.
+- Wakes: Codex and Claude are woken for as long as a request is valid, across sleep and restarts, instead of one hour. A
+  frozen Claude session no longer blocks its worker; a client that connects and leaves no longer ends the receipts of held
+  and refused wakes; a Codex turn silent for 20 minutes (two hours while a command or tool runs, sleep not counted) is interrupted; an old uncertain delivery is no longer reported
+  again at each start of Antigravity.
+- Concurrent processes no longer overwrite each other's journal lines, abandoned waits and given-up requests; a state file
+  held by another program is retried for half a second and never leaves a temporary file.
+- Two conversations of the same agent using the same request ID no longer refuse or cancel each other: a client that opens
+  with `initialize` gets its own session.
+- A malformed request is answered (-32700, or 411 for a chunked body) instead of dropped. The stdio bridge carries MCP
+  2026-07-28 and passes the daemon's own errors on.
+- A failed update says why and can be asked again, without restarting the relay.
+- Speed: an edit no longer reads a day of ended leases (set aside in `reservations\ended` for a week, to tell who edited a
+  file), and Claude's Stop hook ends at once when no Claude conversation sent anything in the last six hours, and reads the
+  transcript once instead of eleven times when none did in the last minute. Working files older than a week are removed.
+- Tomlyn 2.11.2.
+
 ## [1.21.0] - 2026-12-21
 
 ### Added
@@ -1347,7 +1388,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...HEAD
+[1.22.0]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/pironjulien/NexusRelay/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/pironjulien/NexusRelay/compare/v1.20.0...v1.20.1

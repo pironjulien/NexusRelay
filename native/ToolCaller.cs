@@ -15,9 +15,8 @@ namespace NexusRelay;
 public static partial class ToolCaller
 {
     public const string MetaKey = "claudecode/toolUseId";
-    private const double KeepSeconds = 24 * 3600;
 
-    [GeneratedRegex(@"(?:^|__)(?:reserve|release|file_reservation_paths|release_file_reservations)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|__)(?:reserve|release)$", RegexOptions.CultureInvariant)]
     private static partial Regex ReservationTool();
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,120}$", RegexOptions.CultureInvariant)]
     private static partial Regex CallId();
@@ -26,15 +25,11 @@ public static partial class ToolCaller
 
     private static string Folder(RelayBox box) => Path.Join(box.Root, "tool-calls");
 
-    /// <summary>The hook's note: this call comes from this conversation. Notes older than a day are removed.</summary>
+    /// <summary>The hook's note: this call comes from this conversation (removed by RelayBox.PurgeWorkFiles).</summary>
     public static void Remember(RelayBox box, string? call, string? session)
     {
         if (call is null || !CallId().IsMatch(call) || Reservations.SessionKey(session) is not { } key) return;
-        string folder = Folder(box);
-        if (Directory.Exists(folder))
-            foreach (string old in Directory.EnumerateFiles(folder).Where(f => DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromSeconds(KeepSeconds)))
-                try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Removed on a later call. */ }
-        RelayBox.WriteState(Path.Join(folder, call + ".json"), new JsonObject { ["session"] = key, ["at"] = RelayBox.NowIso() });
+        RelayBox.WriteState(Path.Join(Folder(box), call + ".json"), new JsonObject { ["session"] = key, ["at"] = RelayBox.NowIso() });
     }
 
     /// <summary>The conversation of a tools/call request, when its hook noted it.</summary>

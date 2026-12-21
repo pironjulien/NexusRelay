@@ -164,6 +164,7 @@ public static class ClaudeInbox
         return result;
     }
 
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     public static JsonObject Wake(List<RelayMessage> messages, ClaudeReceipts? receipts = null)
     {
         var session = Find();
@@ -174,10 +175,19 @@ public static class ClaudeInbox
         string? wakeId = receipts?.Expect(messages.Select(m => m.Id));
         try
         {
-            using var pipe = new NamedPipeClientStream(".", session.Pipe, PipeDirection.Out);
+            using var pipe = new NamedPipeClientStream(".", session.Pipe, PipeDirection.Out, PipeOptions.Asynchronous);
             pipe.Connect(5000);
             byte[] bytes = new UTF8Encoding(false).GetBytes(Frames(session.Token, WakeText(messages.Select(m => m.Id)), receipts?.Address, wakeId));
-            pipe.Write(bytes); pipe.Flush(); pipe.WaitForPipeDrain();
+            // A session whose process is frozen accepts the connection and never reads: without a limit the write held the
+            // Claude worker for good. Some of it may have been read, so the wake counts as sent, unconfirmed, and is repeated only as any unread one.
+            using var limit = new CancellationTokenSource(WriteTimeout);
+            try { pipe.WriteAsync(bytes, limit.Token).AsTask().GetAwaiter().GetResult(); }
+            catch (OperationCanceledException)
+            {
+                var silent = Outcome(null, session.HostSessionId);
+                silent["note"] = $"The Claude session did not read its inbox within {WriteTimeout.TotalSeconds:0} s (busy or frozen); read(id) confirms pickup";
+                return silent;
+            }
         }
         catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException)
         {

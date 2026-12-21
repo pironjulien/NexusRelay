@@ -127,10 +127,14 @@ public sealed class StdioBridge
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(message, Utf8, "application/json") };
             request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
             Authorize(request);
+            Modern(request, message);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             if (response.Headers.TryGetValues("Mcp-Session-Id", out var ids)) foreach (string id in ids) session = id;
             if (!response.IsSuccessStatusCode)
             {
+                // The daemon's own JSON-RPC error says more than its HTTP code (unsupported version, unknown method…).
+                string refusal = (await response.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim();
+                if (Parse(refusal) is { } answer && answer["jsonrpc"] is not null && answer["error"] is not null && Parse(message)?["id"] is not null) { Write(answer.ToJsonString()); return; }
                 Fail(message, $"{Product} answered HTTP {(int)response.StatusCode}.");
                 return;
             }
@@ -161,13 +165,27 @@ public sealed class StdioBridge
         }
     }
 
+    /// <summary>MCP 2026-07-28 repeats the version, the method and the tool's name in the HTTP headers.</summary>
+    private static void Modern(HttpRequestMessage request, string message)
+    {
+        if (Parse(message) is not { } body || StatelessMcp.RequestedVersion(body) is not { } version) return;
+        request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", version);
+        if (body["method"]?.ToString() is { } method) request.Headers.TryAddWithoutValidation("Mcp-Method", method);
+        if (body["params"]?["name"]?.ToString() is { } name)
+            request.Headers.TryAddWithoutValidation("Mcp-Name", name.All(c => c is > ' ' and < (char)127) ? name : "=?base64?" + Convert.ToBase64String(Utf8.GetBytes(name)) + "?=");
+    }
+
+    private static JsonObject? Parse(string text)
+    {
+        try { return JsonNode.Parse(text) as JsonObject; }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>Reports <paramref name="reason"/> on stderr and, for a request (id and method), as its JSON-RPC error.</summary>
     private void Fail(string message, string reason)
     {
         lock (gate) error.WriteLine(reason);
-        JsonObject? parsed;
-        try { parsed = JsonNode.Parse(message) as JsonObject; }
-        catch (System.Text.Json.JsonException) { return; }
+        var parsed = Parse(message);
         if (parsed is null || !parsed.TryGetPropertyValue("id", out var id) || !parsed.ContainsKey("method")) return;
         var reply = new JsonObject
         {

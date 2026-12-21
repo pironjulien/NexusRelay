@@ -99,7 +99,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         if (!recovered)
         {
             foreach (var (id, attempt, claim) in box.AllClaims())
-                if (claim["owner"]?.ToString() == "sidecar" && RelayBox.ClaimLabel(claim) == "uncertain")
+                if (claim["owner"]?.ToString() == "sidecar" && claim["phase"]?.ToString() == "submitting" && RelayBox.ClaimLabel(claim) == "uncertain") // Once: a claim already recorded as uncertain is not reported again at each start.
                 { box.SetClaim(id, attempt, "sidecar", "uncertain", new() { ["reason"] = "Previous sidecar stopped during submission" }); box.Event(id, "livraison incertaine", new() { ["via"] = "sidecar", ["attempt"] = attempt }); }
             recovered = true;
         }
@@ -246,7 +246,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             while (!cancelled.IsCancellationRequested)
             {
                 try { new RelayBox().SetState("sidecar", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["runtime"] = "native" }); }
-                catch (IOException e) { Console.Error.WriteLine(e.Message); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"sidecar heartbeat: {e.Message}"); }
                 try { await Task.Delay(TimeSpan.FromSeconds(5), cancelled.Token); } catch (OperationCanceledException) { /* Stopping: the loop condition ends the heartbeat. */ }
             }
         });
@@ -276,7 +276,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             cancelled.Cancel(); beat.GetAwaiter().GetResult();
             // Why it stopped, for status() and selftest: a dead heartbeat alone does not say whether Antigravity was closed.
             try { new RelayBox().SetState("sidecar-stopped", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["reason"] = stopped }); }
-            catch (IOException e) { Console.Error.WriteLine(e.Message); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(e.Message); }
         }
     }
     public const string StoppedWithAntigravity = "Antigravity closed";

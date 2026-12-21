@@ -23,6 +23,10 @@ public static class NativeUpdater
             RelayBox.WriteState(StateFile, data); return data;
         }
     }
+    /// <summary>An update whose process never reported itself is given up on after this long (a blocked or removed engine).</summary>
+    public const double LaunchSeconds = 600;
+    /// <summary>What a submitted update has become: at start, and again at each update request. A failure only written in
+    /// update.log left "updating" until the relay restarted, and a launch that never started left it for good.</summary>
     public static void Resume()
     {
         var marker = RelayBox.ReadJson(Marker);
@@ -30,8 +34,9 @@ public static class NativeUpdater
         string? target = marker["target"]?.ToString();
         if (target is not null && Parse(RelayPaths.Version) >= Parse(target)) { File.Delete(Marker); Status(new() { ["state"] = "done", ["message"] = "updated to " + RelayPaths.Version }); return; }
         if (RelayBox.PidAlive(marker["pid"]?.GetValue<int>())) { Status(new() { ["state"] = "updating" }); return; }
-        if (marker["pid"] is null && marker["launch"]?.ToString() == "pending") { Status(new() { ["state"] = "updating", ["message"] = "Installer launch awaiting confirmation; no duplicate is submitted" }); return; }
-        File.Delete(Marker); Status(new() { ["state"] = "failed", ["message"] = "Update did not complete; see update.log" });
+        if (marker["launch"]?.ToString() == "installed" && Reservations.Now() - (AppSessions.Epoch(marker["installed_at"]?.ToString()) ?? 0) < 3600) { Status(new() { ["state"] = "updating", ["message"] = "Installed; the relay restarts on it as soon as it is idle" }); return; }
+        if (marker["pid"] is null && marker["launch"]?.ToString() == "pending" && Reservations.Now() - (AppSessions.Epoch(marker["started_at"]?.ToString()) ?? 0) < LaunchSeconds) { Status(new() { ["state"] = "updating", ["message"] = "Installer launch awaiting confirmation; no duplicate is submitted" }); return; }
+        File.Delete(Marker); Status(new() { ["state"] = "failed", ["message"] = marker["failed"]?.ToString() is { Length: > 0 } why ? $"Update failed: {why}" : "Update did not complete; see update.log" });
     }
     /// <summary>The cached latest version is read again from GitHub when asked (an update request), when the last
     /// check is a day old, or, at most hourly, when the cache names a version older than the running one: it is then
@@ -42,6 +47,7 @@ public static class NativeUpdater
 
     public static void RefreshDue(bool force = false)
     {
+        if (File.Exists(Marker)) Resume(); // The state file, which the NexusSystem app reads, follows an update that failed.
         var data = Status(); double checkedAt = AppSessions.Epoch(data["checked_at"]?.ToString()) ?? 0;
         if (!Managed || Environment.GetEnvironmentVariable("NEXUS_RELAY_UPDATE_CHECK") == "0" ||
             !NeedsRefresh(Reservations.Now(), checkedAt, data["latest"]?.ToString(), RelayPaths.Version, force)) return;
@@ -58,6 +64,7 @@ public static class NativeUpdater
     public static (int Http, JsonObject Data) Start()
     {
         if (!Managed) return (409, Status(new() { ["message"] = "This development checkout follows git; no public updater is run" }));
+        if (File.Exists(Marker)) Resume();
         var data = Status(); if (data["state"]?.ToString() == "updating" && File.Exists(Marker)) return (202, data);
         RefreshDue(force: true); data = Status(); string? latest = data["latest"]?.ToString();
         if (latest is not null && Parse(latest) <= Parse(RelayPaths.Version)) return (200, Status(new() { ["message"] = "Already up to date" }));

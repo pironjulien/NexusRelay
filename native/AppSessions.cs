@@ -279,7 +279,8 @@ public static partial class AppSessions
             {
                 var w = limits![name]!;
                 double reset = w["resets_at"]?.GetValue<double>() ?? 0;
-                windows[name] = new JsonObject { ["used_pct"] = reset > Reservations.Now() ? w["used_percent"]?.DeepClone() : 0, ["resets_at"] = reset, ["current"] = reset > Reservations.Now(), ["minutes"] = w["window_minutes"]?.DeepClone() };
+                windows[name] = new JsonObject { ["used_pct"] = reset > Reservations.Now() ? w["used_percent"]?.DeepClone() : null, // An elapsed window says nothing of the current one.
+                    ["resets_at"] = reset, ["current"] = reset > Reservations.Now(), ["minutes"] = w["window_minutes"]?.DeepClone() };
             }
             return new() { ["source"] = "journal Codex (lecture passive)", ["observed"] = readings["timestamp"]?.DeepClone(), ["windows"] = windows };
         }

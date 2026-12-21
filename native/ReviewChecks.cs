@@ -123,7 +123,7 @@ public static partial class ReviewChecks
 
     /// <summary>Resolves a cited path. Null: cannot be checked (relative path without a known folder); empty: no such
     /// file. A bare or partial path (McpServer.cs) matches the tracked files that end with it.</summary>
-    public static List<string>? Resolve(string cited, string? repo, Lazy<List<string>>? tracked = null)
+    public static List<string>? Resolve(string cited, string? repo, Lazy<List<string>?>? tracked = null)
     {
         var path = cited.Replace('\\', '/');
         if (Path.IsPathFullyQualified(cited))
@@ -137,15 +137,14 @@ public static partial class ReviewChecks
         var direct = Path.GetFullPath(Path.Join(repo, path.TrimStart('/')));
         if (File.Exists(direct))
             return [direct];
-        var files = (tracked ?? Tracked(repo)).Value;
+        if ((tracked ?? Tracked(repo)).Value is not { } files) return null; // git gave no answer: unchecked, not missing.
         var suffix = "/" + path.TrimStart('.', '/');
         return files.Where(f => ("/" + f).EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetFullPath(Path.Join(repo, f))).Where(File.Exists).ToList();
     }
 
-    public static Lazy<List<string>> Tracked(string repo) => new(() =>
-        (Git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard") ?? "")
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList());
+    public static Lazy<List<string>?> Tracked(string repo) => new(() =>
+        Git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")?.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList());
 
     private static int LineCount(string path)
     {

@@ -18,9 +18,9 @@ public static class CodexSpace
     public static JsonObject Configured()
     {
         string workspace = Setting("NEXUS_RELAY_CODEX_WORKSPACE", "codex_workspace"), label = Setting("NEXUS_RELAY_CODEX_PROJECT", "codex_project"), id = Setting("NEXUS_RELAY_CODEX_PROJECT_ID", "codex_project_id");
-        bool explicitChoice = workspace.Length + label.Length + id.Length > 0;
-        if (explicitChoice && (workspace.Length == 0 || label.Length == 0 || id.Length == 0)) throw new RelayError("Codex execution space requires workspace path, project label and official project ID");
-        return new() { ["path"] = explicitChoice ? Path.GetFullPath(workspace) : Path.Join(RelayPaths.RelayHome(), "codex-projet"), ["label"] = explicitChoice ? label : DefaultLabels[0], ["labels"] = new JsonArray((explicitChoice ? new[] { label } : DefaultLabels).Select(l => (JsonNode?)l).ToArray()), ["project_id"] = id.Length > 0 ? id : null, ["explicit"] = explicitChoice, ["ownership"] = "verified Relay conversation IDs only" };
+        // The workspace is all a wake uses; the label and the project ID, once needed to click in the app, are only shown.
+        bool explicitChoice = workspace.Length > 0;
+        return new() { ["path"] = explicitChoice ? Path.GetFullPath(workspace) : Path.Join(RelayPaths.RelayHome(), "codex-projet"), ["label"] = label.Length > 0 ? label : DefaultLabels[0], ["labels"] = new JsonArray((label.Length > 0 ? new[] { label } : DefaultLabels).Select(l => (JsonNode?)l).ToArray()), ["project_id"] = id.Length > 0 ? id : null, ["explicit"] = explicitChoice, ["ownership"] = "verified Relay conversation IDs only" };
     }
     public static bool AcceptsCreated(string created)
     {

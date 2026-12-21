@@ -60,7 +60,7 @@ public static partial class Journal
 
     public static string Root() => Environment.GetEnvironmentVariable("NEXUS_JOURNAL_HOME") is { Length: > 0 } home
         ? home
-        : Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nexus", "journal");
+        : Path.Join(RelayPaths.UserHome(), ".nexus", "journal");
 
     public static string? CleanError(string? text)
     {
@@ -108,16 +108,17 @@ public static partial class Journal
             lock (Gate)
             {
                 Directory.CreateDirectory(dir);
-                // Several processes append (daemon, MCP bridges, sidecar): shared append, a few short retries.
+                // Several processes append (daemon, MCP bridges, sidecar, hooks). One at a time: .NET writes at the end it
+                // read when opening, so two writers sharing the file overwrote each other's lines.
                 for (int attempt = 0; ; attempt++)
                 {
                     try
                     {
-                        using var stream = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                        using var stream = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.Read | FileShare.Delete);
                         stream.Write(bytes);
                         break;
                     }
-                    catch (IOException) when (attempt < 4) { Thread.Sleep(15); }
+                    catch (IOException) when (attempt < 40) { Thread.Sleep(5 + attempt); }
                 }
             }
         }

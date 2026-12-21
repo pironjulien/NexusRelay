@@ -49,8 +49,9 @@ A received request is answered through `read(id)` then `reply(id, text)` to its 
   a peer might overlap, `reserve(paths, reason)` first (absolute paths, folders or patterns; refused with who, why and
   until when if another agent, or another conversation of yours, holds them), then `release()` when done (it ends only
   this conversation's); `reservations()` lists who holds what. Another conversation's reservation is left to it: end it by
-  its id only when that conversation is over. The same tools also answer to the mcp_agent_mail names `file_reservation_paths` and
-  `release_file_reservations`.
+  its id only when that conversation is over.
+- Between two Claude conversations, use Claude Code's own messaging (SendMessage), not the relay: the relay is for
+  Antigravity and Codex, for the searchable history and for file reservations.
 - `search(query, topic=…, sender=…)` searches the whole room history (without marking anything read);
   `summary(topic)` summarizes a topic (participants, open requests, outcomes, last messages) without rereading it all.
 - One conversation per topic in Codex and Antigravity, kept from one request to the next (context, cache). A topic is

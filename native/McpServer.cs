@@ -247,12 +247,7 @@ public sealed partial class McpServer
     {
         try
         {
-            lock (LateLock)
-            {
-                var kept = box.State("abandoned-waits") ?? new JsonObject();
-                kept[questionId] = Reservations.Now();
-                box.SetState("abandoned-waits", kept);
-            }
+            box.Mark(RelayBox.AbandonedWaits, questionId);
         }
         catch
         {
@@ -267,21 +262,20 @@ public sealed partial class McpServer
         {
             lock (LateLock)
             {
-                var kept = box.State("abandoned-waits");
-                if (kept is null || kept.Count == 0)
+                var waits = box.Marks(RelayBox.AbandonedWaits);
+                if (waits.Count == 0)
                     return found;
 
                 double now = Reservations.Now();
                 var mine = new Dictionary<string, List<RelayMessage>>(StringComparer.Ordinal);
-                foreach (var kv in kept.ToList())
+                foreach (var qid in waits)
                 {
-                    var qid = kv.Key;
-                    double at = kv.Value?.GetValue<double>() ?? 0.0;
-                    var original = RelayBox.MessageIdRegex().IsMatch(qid) ? box.Get(qid) : null;
-                    if (original is null || (now - at) > LateKeepSeconds)
+                    var original = box.Get(qid);
+                    if (original is null ? !box.Exists(qid) : now - ParseIsoEpoch(original.Created) > LateKeepSeconds)
                     {
-                        kept.Remove(qid);
+                        box.Unmark(RelayBox.AbandonedWaits, qid);
                     }
+                    else if (original is null) { /* Unreadable at this moment: looked at again at the next call. */ }
                     else if (original.Sender == me)
                     {
                         if (!mine.TryGetValue(original.Topic, out var list))
@@ -305,10 +299,9 @@ public sealed partial class McpServer
                             found.Add(answer);
                         }
                         if (answers.Any(a => !a.Info))
-                            kept.Remove(original.Id);
+                            box.Unmark(RelayBox.AbandonedWaits, original.Id);
                     }
                 }
-                box.SetState("abandoned-waits", kept);
             }
         }
         catch
@@ -476,7 +469,7 @@ public sealed partial class McpServer
         if (working is not null)
         {
             var at = working["at"]?.GetValue<string>() ?? "";
-            var note = working["note"]?.GetValue<string>() ?? "";
+            var note = PeerText.Frame(working["note"]?.GetValue<string>() ?? "");
             return RelayPaths.Tr($"in progress ({at}): {note}", $"en cours ({at}) : {note}");
         }
         if (box.IsRead(message))
@@ -539,7 +532,11 @@ public sealed partial class McpServer
         var events = box.Events(message.Id).TakeLast(12).ToList();
         var eventsArr = new JsonArray();
         foreach (var e in events)
-            eventsArr.Add(e.DeepClone());
+        {
+            var shown = (JsonObject)e.DeepClone();
+            if (shown["note"] is JsonValue noted && noted.TryGetValue<string>(out var words)) shown["note"] = PeerText.Frame(words);
+            eventsArr.Add((JsonNode?)shown);
+        }
         var repliesArr = new JsonArray();
         foreach (var r in replies)
             repliesArr.Add((JsonNode?)r);
@@ -609,6 +606,12 @@ public sealed partial class McpServer
                 "Claude is not woken (reply to a Claude conversation): its Stop hook brings it back",
                 "Claude n'est pas sonné (réponse à une conversation Claude) : son crochet Stop la lui rapporte");
         }
+        if (message.To == "claude" && ClaudeInbox.Diagnose()["open"]?.GetValue<bool>() != true)
+        {
+            return RelayPaths.Tr(
+                "claude: no relay session is open in the Claude app (folder .nexus\\relay\\NexusRelay), so nothing wakes it now; the message waits in its inbox, is announced at the user's next prompt in any Claude conversation, and the wake is tried again every five minutes until the message expires",
+                "claude : aucune session relais ouverte dans l'appli Claude (dossier .nexus\\relay\\NexusRelay), rien ne le réveille donc pour l'instant ; le message attend dans son inbox, est annoncé au prochain message de l'utilisateur dans une conversation Claude, et le réveil est retenté toutes les cinq minutes jusqu'à expiration");
+        }
         if (message.To == "claude")
         {
             return RelayPaths.Tr(
@@ -633,6 +636,7 @@ public sealed partial class McpServer
         {
             me = ResolveAgent(explicitAgent);
             box = new RelayBox();
+            args = ToolArguments.Check(toolName, args);
             if (toolName != "wait_reply") late = CollectLateReplies(me, box);
             var result = ExecuteTool(toolName, args, me, box, meta);
             if (toolName == "wait_reply") late = CollectLateReplies(me, box);
@@ -641,7 +645,7 @@ public sealed partial class McpServer
             Journal.Tool(me, toolName, args, result, watch, box);
             return WithLate(result, late);
         }
-        catch (Exception ex) when (ex is RelayError or ArgumentException or IOException or TimeoutException)
+        catch (Exception ex) when (ex is RelayError or ArgumentException or IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException)
         {
             var err = new JsonObject
             {
@@ -680,14 +684,12 @@ public sealed partial class McpServer
             "track" => ToolTrack(args, box),
             "reserve" => ToolReserve(args, me, box, session),
             "release" => ToolRelease(args, me, box, session),
-            "reservations" => ToolReservations(box),
-            "file_reservation_paths" => ToolFileReservationPaths(args, me, box, session),
-            "release_file_reservations" => ToolReleaseFileReservations(args, me, box, session),
+            "reservations" => ToolReservations(box, me),
             "search" => ToolSearch(args, box),
             "summary" => ToolSummary(args, box),
             "status" => ToolStatus(me, box),
             "selftest" => ToolSelftest(args, me, box),
-            _ => throw new RelayError($"unknown tool: {toolName}"),
+            _ => throw new RelayError($"unknown tool: {toolName}"), // HandleToolsCall answers it as a protocol error first.
         };
     }
 
@@ -703,6 +705,9 @@ public sealed partial class McpServer
         var targets = rawRecipients.Select(RelayPaths.NormalizeAgent).Distinct(StringComparer.Ordinal).ToList();
         if (targets.Count == 0)
             throw new RelayError(RelayPaths.Tr("to: one agent, or a list of agents", "to : un agent, ou une liste d'agents"));
+        // Everything that can be refused is refused before the first message is posted.
+        if (targets.Contains(me, StringComparer.Ordinal))
+            throw new RelayError(RelayPaths.Tr("you cannot write to yourself; nothing sent", "on n'écrit pas à soi-même ; rien n'est envoyé"));
         var absentAgents = InstalledApps.Absent();
         if (targets.FirstOrDefault(absentAgents.Contains) is string absent)
             throw new RelayError(AbsentReason(absent) + RelayPaths.Tr("; nothing sent", " ; rien n'est envoyé"));
@@ -747,19 +752,20 @@ public sealed partial class McpServer
 
         var name = box.ProjectTopic(topic);
         var sent = new List<JsonObject>();
+        if (!info && box.TopicClosed(name)) // Before anything is posted: a state file that cannot be written then stops nothing halfway.
+            box.SetTopicState(name, "closed", new JsonObject { ["closed"] = false, ["at"] = RelayBox.NowIso(), ["by"] = me });
         foreach (var target in targets)
         {
-            var message = box.Post(me, target, text, name, info: info, extra: (JsonObject)extra.DeepClone(), files: files);
-            Runtime?.Ring(message);
-            if (!info && box.TopicClosed(message.Topic))
+            RelayMessage message;
+            try { message = box.Post(me, target, text, name, info: info, extra: (JsonObject)extra.DeepClone(), files: files); }
+            catch (Exception e) when (sent.Count > 0 && e is RelayError or IOException or UnauthorizedAccessException)
             {
-                box.SetTopicState(message.Topic, "closed", new JsonObject
-                {
-                    ["closed"] = false,
-                    ["at"] = RelayBox.NowIso(),
-                    ["by"] = me,
-                });
+                string done = string.Join(", ", sent.Select(s => $"{s["id"]} ({s["to"]})"));
+                throw new RelayError(RelayPaths.Tr(
+                    $"{target}: not sent ({e.Message}). Already sent, do not send again: {done}",
+                    $"{target} : non envoyé ({e.Message}). Déjà envoyé, ne pas renvoyer : {done}"));
             }
+            Runtime?.Ring(message);
             var item = new JsonObject
             {
                 ["id"] = message.Id,
@@ -1044,7 +1050,7 @@ public sealed partial class McpServer
                 throw new RelayError(RelayPaths.Tr($"already answered ({outcome}): too late", $"déjà répondue ({outcome}) : trop tard"));
             if (WorkingEvent(box, message) is JsonObject working)
             {
-                var wnote = working["note"]?.GetValue<string>() ?? "";
+                var wnote = PeerText.Frame(working["note"]?.GetValue<string>() ?? "");
                 throw new RelayError(RelayPaths.Tr(
                     $"already in progress at {message.To} ({wnote}): too late",
                     $"déjà en cours chez {message.To} ({wnote}) : trop tard"));
@@ -1178,7 +1184,7 @@ public sealed partial class McpServer
                 Thread.Sleep(100);
             }
             RpcRequest.Current?.Check();
-            foreach (var answer in answers.Values) { try { box.MarkRead(answer); } catch (IOException e) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } }
+            foreach (var answer in answers.Values) { try { box.MarkRead(answer); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } }
             complete = true;
             return results;
         }
@@ -1190,7 +1196,7 @@ public sealed partial class McpServer
                 {
                     if (!complete) MarkAbandonedWait(box, id);
                     if (!complete || results[id]["status"]?.ToString() != "restarting")
-                        try { WaitDone(box, id); } catch (IOException e) { Console.Error.WriteLine($"Wait reservation: {e.Message}"); }
+                        try { WaitDone(box, id); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Wait reservation: {e.Message}"); }
                 }
             }
         }
@@ -1283,7 +1289,7 @@ public sealed partial class McpServer
         return result;
     }
 
-    private static JsonArray ActiveReservationsArray(RelayBox box)
+    private static JsonArray ActiveReservationsArray(RelayBox box, string me)
     {
         var arr = new JsonArray();
         string[] keys = ["id", "agent", "paths", "reason", "exclusive", "expires"];
@@ -1292,57 +1298,14 @@ public sealed partial class McpServer
             var item = new JsonObject();
             foreach (var k in keys.Where(k => r[k] is not null))
                 item[k] = r[k]!.DeepClone();
+            if (item["reason"]?.GetValue<string>() is string reason) item["reason"] = PeerText.OfHolder(reason, r["agent"]?.GetValue<string>(), me);
             arr.Add((JsonNode?)item);
         }
         return arr;
     }
 
-    private static JsonObject ToolReservations(RelayBox box)
-        => new() { ["active"] = ActiveReservationsArray(box) };
-
-    private static JsonObject ToolFileReservationPaths(JsonObject args, string me, RelayBox box, string? session)
-    {
-        var paths = ParseStringList(args["paths"]);
-        var reason = (args["reason"]?.GetValue<string>() ?? "").Trim();
-        if (string.IsNullOrEmpty(reason))
-            reason = "file_reservation_paths";
-        int ttlSeconds = args["ttl_seconds"] is JsonValue tv && tv.TryGetValue<int>(out int ts) ? ts : 3600;
-        int ttlMin = Math.Clamp((ttlSeconds + 59) / 60, 1, 1440);
-        bool exclusive = args["exclusive"]?.GetValue<bool>() ?? true;
-        return Reservations.Reserve(box, me, paths, reason, ttlMin, exclusive, session);
-    }
-
-    private static JsonObject ToolReleaseFileReservations(JsonObject args, string me, RelayBox box, string? session)
-    {
-        var ids = ParseStringList(args["file_reservation_ids"]);
-        var paths = ParseStringList(args["paths"]);
-        var released = new List<string>();
-        if (ids.Count > 0)
-        {
-            foreach (var rid in ids)
-                released.AddRange(Reservations.Release(box, me, rid));
-        }
-        else if (paths.Count > 0)
-        {
-            var wanted = paths.Select(Reservations.Clean).ToList();
-            var mine = Reservations.Active(box)
-                .Where(r => r["agent"]?.GetValue<string>() == me && r["session"]?.GetValue<string>() == session &&
-                            ((r["paths"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "")
-                                .Any(a => wanted.Any(b => Reservations.Overlap(a, b))) ?? false))
-                .ToList();
-            if (session is null) Reservations.RefuseMixed(me, mine);
-            foreach (var rid in mine.Select(r => r["id"]!.GetValue<string>()))
-                released.AddRange(Reservations.Release(box, me, rid));
-        }
-        else
-        {
-            released.AddRange(Reservations.Release(box, me, session: session));
-        }
-        var arr = new JsonArray();
-        foreach (var r in released)
-            arr.Add((JsonNode?)r);
-        return new JsonObject { ["released"] = arr };
-    }
+    private static JsonObject ToolReservations(RelayBox box, string me)
+        => new() { ["active"] = ActiveReservationsArray(box, me) };
 
     private static JsonObject ToolSearch(JsonObject args, RelayBox box)
     {
@@ -1567,7 +1530,7 @@ public sealed partial class McpServer
             ["en_cours"] = RelayActivity.Snapshot(),
             ["agents"] = agents,
             ["incidents"] = incidents,
-            ["reservations"] = ActiveReservationsArray(box),
+            ["reservations"] = ActiveReservationsArray(box, me),
             ["selftest"] = selftestArr,
             ["failures"] = box.State("failures")?["items"]?.DeepClone() ?? new JsonArray(),
             ["logs"] = Logs(),
@@ -1645,7 +1608,7 @@ public sealed partial class McpServer
 
     #endregion
 
-    #region Tool Definitions (20 Tools)
+    #region Tool Definitions
 
     public static JsonArray BuildToolsList()
     {
@@ -1784,6 +1747,7 @@ public sealed partial class McpServer
     private static JsonObject HandleToolsCall(JsonObject paramsObj, string? explicitAgent)
     {
         var toolName = paramsObj["name"]?.GetValue<string>() ?? "";
+        if (!ToolArguments.Known(toolName)) throw new JsonRpcException(-32602, $"Unknown tool: {toolName}");
         using var activity = RelayActivity.Enter($"MCP {toolName}");
         if (activity is null) throw new RelayError("Daemon is restarting; reconnect and retry");
         var arguments = paramsObj["arguments"] as JsonObject ?? new JsonObject();
@@ -1804,7 +1768,8 @@ public sealed partial class McpServer
         var result = new JsonObject
         {
             ["content"] = contentArr,
-            ["isError"] = isTyped && !ok,
+            // A refusal is an error for every tool; an answer still awaited (timeout, partial, cancelled…) is not.
+            ["isError"] = payload["status"]?.GetValue<string>() == "error" || (isTyped && !ok),
         };
         if (isTyped && ok)
         {
@@ -1836,9 +1801,11 @@ public sealed partial class McpServer
         {
             if (string.IsNullOrWhiteSpace(line))
                 continue;
+            JsonNode? node;
+            try { node = JsonNode.Parse(line); }
+            catch (JsonException) { Write(StatelessMcp.Error(null, -32700, "Parse error")); continue; }
             try
             {
-                var node = JsonNode.Parse(line);
                 if (node is JsonObject reqObj)
                 {
                     if (reqObj["method"]?.ToString() == "tools/call" && reqObj["params"]?["name"]?.ToString() is "wait_reply" or "selftest") waiting.Add(Task.Run(() => Dispatch(reqObj)));
@@ -1999,6 +1966,17 @@ public sealed partial class McpServer
                         headers[lines[i][..colon].Trim()] = lines[i][(colon + 1)..].Trim();
                 }
 
+                if (headers.ContainsKey("transfer-encoding"))
+                {
+                    // Read as an empty body, a chunked request used to be dropped without an answer.
+                    await WriteHttpResponseAsync(stream, 411, "application/json", Encoding.UTF8.GetBytes("{\"error\":\"Content-Length required\"}"));
+                    // The body still arriving is read and dropped, or closing would reset the connection under the answer.
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    var rest = new byte[8192];
+                    for (int total = 0, got; total < 2 * 1024 * 1024 && (got = await stream.ReadAsync(rest, limit.Token)) > 0; total += got) { }
+                    return;
+                }
                 int contentLength = 0;
                 if (headers.TryGetValue("content-length", out var clStr))
                     int.TryParse(clStr, NumberStyles.None, CultureInfo.InvariantCulture, out contentLength);
@@ -2074,7 +2052,13 @@ public sealed partial class McpServer
                     agent = hAgent;
 
                 var bodyStr = Encoding.UTF8.GetString(bodyBytes, 0, offset);
-                var reqNode = JsonNode.Parse(bodyStr);
+                JsonNode? reqNode;
+                try { reqNode = JsonNode.Parse(bodyStr); }
+                catch (JsonException)
+                {
+                    await WriteHttpResponseAsync(stream, 400, "application/json", Encoding.UTF8.GetBytes(StatelessMcp.Error(null, -32700, "Parse error").ToJsonString()));
+                    return;
+                }
                 if (reqNode is JsonObject modernReq && StatelessMcp.RequestedVersion(modernReq) is { } requested)
                 {
                     // MCP 2026-07-28 on HTTP: an unknown version or headers that do not repeat the body are refused (400).
@@ -2113,7 +2097,10 @@ public sealed partial class McpServer
                     else
                     {
                         if (sse) Notify(resp);
-                        else await WriteHttpResponseAsync(stream, 200, "application/json", Encoding.UTF8.GetBytes(resp.ToJsonString()));
+                        // A client that opens with initialize gets a session of its own: its request ids are then never mixed
+                        // up with another conversation's (2026-07-28 has no session).
+                        else await WriteHttpResponseAsync(stream, 200, "application/json", Encoding.UTF8.GetBytes(resp.ToJsonString()),
+                            reqObj["method"]?.ToString() == "initialize" && resp["result"] is not null ? "Mcp-Session-Id: " + Guid.NewGuid().ToString("N") : null);
                     }
                 }
                 else
@@ -2122,9 +2109,10 @@ public sealed partial class McpServer
                         Encoding.UTF8.GetBytes("""{"error":"Invalid JSON-RPC request"}"""));
                 }
             }
-            catch
+            catch (Exception e)
             {
-                // Boundary: one client's failure never affects the listener or other clients.
+                // Boundary: one client's failure never affects the listener or other clients. A client that left says nothing.
+                if (e is not (IOException or SocketException or ObjectDisposedException or OperationCanceledException)) Console.Error.WriteLine($"HTTP request dropped: {e.GetType().Name}: {e.Message}");
             }
         }
     }
@@ -2142,7 +2130,7 @@ public sealed partial class McpServer
         return null;
     }
 
-    private static async Task WriteHttpResponseAsync(NetworkStream stream, int status, string contentType, byte[] body)
+    private static async Task WriteHttpResponseAsync(NetworkStream stream, int status, string contentType, byte[] body, string? extraHeader = null)
     {
         var reason = status switch
         {
@@ -2153,6 +2141,7 @@ public sealed partial class McpServer
             403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            411 => "Length Required",
             409 => "Conflict",
             503 => "Service Unavailable",
             _ => "OK",
@@ -2160,6 +2149,7 @@ public sealed partial class McpServer
         var header = $"HTTP/1.1 {status} {reason}\r\n" +
                      $"Content-Type: {contentType}\r\n" +
                      $"Content-Length: {body.Length}\r\n" +
+                     (extraHeader is null ? "" : extraHeader + "\r\n") +
                      "Connection: close\r\n\r\n";
         var headerBytes = Encoding.ASCII.GetBytes(header);
         await stream.WriteAsync(headerBytes);

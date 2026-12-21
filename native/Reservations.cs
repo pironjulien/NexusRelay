@@ -13,6 +13,8 @@ public static partial class Reservations
     public const int TtlMin = 1;
     public const int TtlMax = 24 * 60;
     public const double KeepEndedSeconds = 24 * 3600;
+    /// <summary>Where ended edit leases go: which agent and conversation edited which file, and when.</summary>
+    public const string EndedFolder = "ended";
     public const string AutoReason = "modification en cours (réservation automatique)";
 
     private static readonly Lock SyncLock = new();
@@ -148,7 +150,7 @@ public static partial class Reservations
     }
 
     private static bool HasWildcard(string segment)
-        => segment.IndexOfAny(['*', '?', '[']) >= 0;
+        => segment.IndexOfAny(['*', '?']) >= 0; // Brackets are ordinary characters of a name (Next.js: app\[id]\page.tsx).
 
     private static bool WildcardMatch(string text, string pattern)
     {
@@ -159,22 +161,6 @@ public static partial class Reservations
             char c = pattern[i];
             if (c == '*') sb.Append(".*");
             else if (c == '?') sb.Append('.');
-            else if (c == '[')
-            {
-                int close = pattern.IndexOf(']', i + 1);
-                if (close > i)
-                {
-                    var inner = pattern[(i + 1)..close];
-                    if (inner.StartsWith('!'))
-                        inner = "^" + inner[1..];
-                    sb.Append('[').Append(inner).Append(']');
-                    i = close;
-                }
-                else
-                {
-                    sb.Append(@"\[");
-                }
-            }
             else
             {
                 sb.Append(Regex.Escape(c.ToString()));
@@ -200,13 +186,13 @@ public static partial class Reservations
         if (!wa || !wb)
             return wb ? WildcardMatch(a, b) : WildcardMatch(b, a);
 
-        int firstWildA = a.IndexOfAny(['*', '?', '[']);
-        int firstWildB = b.IndexOfAny(['*', '?', '[']);
+        int firstWildA = a.IndexOfAny(['*', '?']);
+        int firstWildB = b.IndexOfAny(['*', '?']);
         var headA = firstWildA >= 0 ? a[..firstWildA] : a;
         var headB = firstWildB >= 0 ? b[..firstWildB] : b;
 
-        int lastWildA = a.LastIndexOfAny(['*', '?', ']']);
-        int lastWildB = b.LastIndexOfAny(['*', '?', ']']);
+        int lastWildA = a.LastIndexOfAny(['*', '?']);
+        int lastWildB = b.LastIndexOfAny(['*', '?']);
         var tailA = lastWildA >= 0 ? a[(lastWildA + 1)..] : a;
         var tailB = lastWildB >= 0 ? b[(lastWildB + 1)..] : b;
 
@@ -403,7 +389,7 @@ public static partial class Reservations
             var lines = clash.Take(5).Select(c =>
             {
                 var exp = c.Held["expires"]?.GetValue<string>() ?? "";
-                var rsn = c.Held["reason"]?.GetValue<string>() ?? "";
+                var rsn = PeerText.OfHolder(c.Held["reason"]?.GetValue<string>() ?? "", c.Held["agent"]?.GetValue<string>(), agent);
                 return RelayPaths.Tr(
                     $"{c.Mine} overlaps {c.Theirs}, reserved by {Holder(c.Held, agent)} ({rsn}) until {exp}",
                     $"{c.Mine} recouvre {c.Theirs}, réservé par {Holder(c.Held, agent)} ({rsn}) jusqu'à {exp}")
@@ -519,7 +505,7 @@ public static partial class Reservations
     }
 
     /// <summary>Several explicit reservations that name no conversation may be different conversations': never ended together.</summary>
-    public static void RefuseMixed(string agent, IEnumerable<JsonObject> held)
+    private static void RefuseMixed(string agent, IEnumerable<JsonObject> held)
     {
         var explicitOnes = held.Where(r => !IsAutomatic(r)).ToList();
         if (explicitOnes.Count < 2) return;
@@ -616,7 +602,7 @@ public static partial class Reservations
         return list;
     }
 
-    internal static string? Git(string directory, params string[] args)
+    public static string? Git(string directory, params string[] args)
     {
         try
         {
@@ -640,16 +626,19 @@ public static partial class Reservations
             using var proc = Process.Start(psi);
             if (proc is null)
                 return null;
-            var output = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(5000) || proc.ExitCode != 0)
+            // Both streams are drained while waiting: a warning per unreadable folder fills the pipe and git would wait for ever.
+            var output = proc.StandardOutput.ReadToEndAsync(); var error = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(GitTimeoutMs)) { proc.Kill(entireProcessTree: true); return null; }
+            if (!Task.WaitAll([output, error], GitTimeoutMs) || proc.ExitCode != 0)
                 return null;
-            return output;
+            return output.Result;
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException)
         {
             return null;
         }
     }
+    private const int GitTimeoutMs = 15_000; // As the hooks: a large repository with a cold disk cache takes several seconds.
 
     /// <summary>Ends a conversation's automatic leases: the one of a finished tool call (PostToolUse, success or failure,
     /// whatever the Git state of the file), or all of them at the end of its turn or session. A lease only says
@@ -692,9 +681,13 @@ public static partial class Reservations
                 // Parallel calls on the same file share one lease: it ends with the last of them.
                 if (sessionEnded || (pending.Count == 0 && !(record["pending_unknown"]?.GetValue<bool>() ?? false)))
                 {
-                    record["released"] = Iso(Now());
-                    record["released_by"] = sessionEnded ? "turn-end" : "tool-end";
                     ended.Add(id);
+                    record["released"] = Iso(Now()); record["released_by"] = sessionEnded ? "turn-end" : "tool-end";
+                    // Set aside: who edited which file stays readable for a week, but hundreds of ended leases are no longer
+                    // read again at each edit.
+                    RelayBox.WriteState(Path.Join(Folder(box), EndedFolder, $"{id}.json"), record);
+                    try { File.Delete(Path.Join(Folder(box), $"{id}.json")); continue; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Marked released in place instead. */ }
                 }
                 RelayBox.WriteState(Path.Join(Folder(box), $"{id}.json"), record);
             }

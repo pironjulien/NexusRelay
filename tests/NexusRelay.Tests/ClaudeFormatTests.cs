@@ -105,6 +105,8 @@ public sealed class ClaudeFormatTests : IDisposable
         {
             string sessions = Path.Join(config, "sessions"), entryPath = Path.Join(sessions, $"{claude.Id}.json");
             Assert.True(AppTransport.Wait(() => File.Exists(entryPath) && Directory.EnumerateFiles(sessions, $"{claude.Id}.*.key").Any(), 30), $"Claude Code {exe} wrote no session registry entry and peer key under {sessions}");
+            // The entry is written at start, then completed with the session's state (updatedAt) a moment later (22/12/2026).
+            AppTransport.Wait(() => RelayBox.ReadJson(entryPath)?["updatedAt"] is not null, 30);
             var entry = JsonNode.Parse(File.ReadAllText(entryPath))!.AsObject();
             var key = JsonNode.Parse(File.ReadAllText(Directory.EnumerateFiles(sessions, $"{claude.Id}.*.key").Single()))!.AsObject();
             string fields = string.Join(", ", entry.Select(p => p.Key).Order(StringComparer.Ordinal)) + " | " + string.Join(", ", key.Select(p => p.Key).Order(StringComparer.Ordinal));

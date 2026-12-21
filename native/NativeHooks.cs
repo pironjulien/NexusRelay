@@ -17,9 +17,6 @@ public static class NativeHooks
                 RelayBox.WriteState(HostRewake.PromptMark(box, session), new JsonObject { ["at"] = RelayBox.NowIso() });
             var pending = box.Unread("claude").Where(m => m.Topic != "selftest" && (m.ReplyTo is null || box.State("waited")?[m.ReplyTo] is not JsonValue until || !until.TryGetValue<double>(out double expiry) || expiry <= Reservations.Now())).ToList();
             string path = Path.Join(box.Root, "hook", session + ".json");
-            string folder = Path.GetDirectoryName(path)!;
-            if (Directory.Exists(folder)) foreach (string stale in Directory.EnumerateFiles(folder, "*.json").Where(f => DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromDays(7)))
-                { try { File.Delete(stale); } catch (IOException) { /* Purged on a later prompt. */ } }
             var seen = (RelayBox.ReadJson(path)?["ids"] as JsonArray ?? []).Select(n => n?.ToString()).ToHashSet();
             if (!pending.Any(m => !seen.Contains(m.Id))) return 0;
             foreach (var message in pending) seen.Add(message.Id);
@@ -57,7 +54,7 @@ public static class NativeHooks
             if (!release)
             {
                 var conflicts = Reservations.Blocking(agent, files, box, session);
-                foreach (var conflict in conflicts) Console.Error.WriteLine($"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]} ({conflict["reason"]}, {conflict["id"]})");
+                foreach (var conflict in conflicts) Console.Error.WriteLine($"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})");
                 return conflicts.Count > 0 ? 1 : 0;
             }
             Reservations.ReleaseCommitted(agent, files, session, box);

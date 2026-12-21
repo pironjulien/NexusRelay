@@ -17,6 +17,8 @@ namespace NexusRelay;
 public static partial class SelfUpdate
 {
     public const string Repository = "pironjulien/NexusRelay";
+    /// <summary>The only workflow whose signature a release package may carry.</summary>
+    public const string SignerWorkflow = "pironjulien/NexusSystem/.github/workflows/product-dev-release.yml";
 
     [GeneratedRegex(@"^v\d+\.\d+\.\d+(-dev\.\d+)?$")]
     public static partial Regex Tag();
@@ -59,12 +61,20 @@ public static partial class SelfUpdate
     }
 
     /// <summary>Build provenance (Sigstore, signed by NexusSystem's shared release workflow) when the GitHub CLI is
-    /// installed and signed in; a failed check refuses the package. Not signed in: nothing checked, said in the log.</summary>
-    private static void Provenance(string file, TextWriter log)
+    /// installed; a failed check refuses the package. Not signed in, gh checks the bundle published with the release (its
+    /// signature and the workflow that made it need no account).</summary>
+    private static void Provenance(string file, Func<byte[]?> bundle, TextWriter log)
     {
         if (InstallNative.OnPath("gh") is not { } gh || !gh.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
-        if (InstallNative.Run(gh, ["auth", "status"], 60).Code != 0) { log.WriteLine("Build provenance not checked (GitHub CLI not signed in); SHA-256 checked."); return; }
-        if (InstallNative.Run(gh, ["attestation", "verify", file, "--repo", Repository, "--signer-repo", "pironjulien/NexusSystem"], 180).Code != 0)
+        List<string> verify = ["attestation", "verify", file, "--repo", Repository, "--signer-workflow", SignerWorkflow];
+        if (InstallNative.Run(gh, ["auth", "status"], 60).Code != 0)
+        {
+            if (bundle() is not { } published) { log.WriteLine("Build provenance not checked (GitHub CLI not signed in, no bundle in this release); SHA-256 checked."); return; }
+            string path = file + ".intoto.jsonl";
+            File.WriteAllBytes(path, published);
+            verify.AddRange(["--bundle", path]);
+        }
+        if (InstallNative.Run(gh, [.. verify], 180).Code != 0)
             throw new InvalidDataException($"Build provenance of {Path.GetFileName(file)} not verified (gh attestation verify): installation refused.");
         log.WriteLine("Build provenance verified.");
     }
@@ -78,6 +88,12 @@ public static partial class SelfUpdate
         data["pid"] = Environment.ProcessId;
         data["launch"] = "started";
         RelayBox.WriteState(marker, data);
+        // Read by NativeUpdater.Resume once this process is gone: the reason, not only "see update.log".
+        void Failed(string why)
+        {
+            data["failed"] = why;
+            try { RelayBox.WriteState(marker, data); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* update.log has it. */ }
+        }
         using var log = new StreamWriter(Path.Join(state, "update.log"), append: false, InstallFiles.Utf8) { AutoFlush = true };
         string local = Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } appData ? appData : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string root = Environment.GetEnvironmentVariable("NEXUS_RELAY_ROOT") is { Length: > 0 } custom ? custom : Path.Join(local, "NexusRelay");
@@ -98,19 +114,32 @@ public static partial class SelfUpdate
                 throw new InvalidDataException($"SHA-256 mismatch for {name}: the download is not the published package.");
             File.WriteAllBytes(zip, package);
             log.WriteLine("Package checked against SHA256SUMS.txt.");
-            Provenance(zip, log);
+            Provenance(zip, () =>
+            {
+                using var answer = http.GetAsync(new Uri($"{baseUrl}/NexusRelay-{Regex.Replace(tag, @"^v|-dev\.\d+$", "")}.intoto.jsonl")).GetAwaiter().GetResult();
+                if (answer.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+                return answer.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            }, log);
             string unpacked = Path.Join(work, "package");
             ZipFile.ExtractToDirectory(zip, unpacked);
             string engine = Path.Join(unpacked, "bin", "NexusRelay.exe");
             if (!File.Exists(engine) || !InstallNative.IsPeImage(engine)) throw new InvalidDataException("Not a NexusRelay release package (bin\\NexusRelay.exe missing).");
             var (code, _) = InstallNative.Run(engine, ["--install", "--source", unpacked, "--mirror", "--register"], 900,
                 new Dictionary<string, string?> { ["NEXUS_PACK"] = "1" }, line => log.WriteLine(line));
+            if (code == 0)
+            {
+                data["launch"] = "installed"; data["installed_at"] = RelayBox.NowIso();
+                // The new daemon may already have closed the update: its marker is not written again.
+                try { if (File.Exists(marker)) RelayBox.WriteState(marker, data); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* The restart settles it. */ }
+            }
+            else Failed($"installer exit code {code.ToString(CultureInfo.InvariantCulture)}");
             log.WriteLine(code == 0 ? "Update installed." : $"Update failed (exit code {code.ToString(CultureInfo.InvariantCulture)}).");
             return code;
         }
         catch (Exception e) // Boundary: the update runs alone in the background; every failure ends in its log and exit code.
         {
             log.WriteLine("Update failed: " + e.Message);
+            Failed(e.Message);
             return 1;
         }
         finally

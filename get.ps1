@@ -74,18 +74,29 @@ function Get-ExpectedHash([string]$Sums, [string]$Name) {
     return $expected
 }
 
-# Build provenance when the GitHub CLI is installed and signed in; a failed check refuses the package. gh writes to
+# Build provenance when the GitHub CLI is installed; a failed check refuses the package. Not signed in, gh checks the
+# bundle published with the release (signature and signing workflow, no account needed). gh writes to
 # stderr when it is not signed in: under Windows PowerShell 5.1 with ErrorActionPreference Stop, a redirected stderr
 # line of a native command is a terminating error, so gh runs with Continue here.
-function Confirm-Provenance([string]$File) {
+function Confirm-Provenance([string]$File, [string]$BundleUrl) {
     $gh = Get-Command gh.exe -ErrorAction SilentlyContinue
     if (-not $gh) { return }
     $preference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
         & $gh.Source auth status *> $null
-        if ($LASTEXITCODE -ne 0) { Write-Host 'Build provenance not checked (GitHub CLI not signed in); SHA-256 checked.'; return }
-        & $gh.Source attestation verify $File --repo $repository --signer-repo pironjulien/NexusSystem *> $null
+        $signed = $LASTEXITCODE -eq 0
+        $arguments = @('attestation', 'verify', $File, '--repo', $repository, '--signer-workflow', 'pironjulien/NexusSystem/.github/workflows/product-dev-release.yml')
+        if (-not $signed) {
+            $bundle = "$File.intoto.jsonl"
+            try { Invoke-WebRequest -UseBasicParsing $BundleUrl -OutFile $bundle -ErrorAction Stop }
+            catch {
+                if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { Write-Host 'Build provenance not checked (GitHub CLI not signed in, no bundle in this release); SHA-256 checked.'; return }
+                throw
+            }
+            $arguments += @('--bundle', $bundle)
+        }
+        & $gh.Source @arguments *> $null
         $verified = $LASTEXITCODE -eq 0
     } finally { $ErrorActionPreference = $preference }
     if (-not $verified) { throw "Build provenance of $(Split-Path -Leaf $File) not verified (gh attestation verify): installation refused." }
@@ -128,7 +139,7 @@ try {
         $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne (Get-ExpectedHash $sums $name)) { throw "$name does not match its SHA-256 in SHA256SUMS.txt: the download is not the published package." }
         Write-Host 'Package checked against SHA256SUMS.txt.'
-        Confirm-Provenance $zip
+        Confirm-Provenance $zip "$base/NexusRelay-$($tag.TrimStart('v') -replace '-dev\.\d+$').intoto.jsonl"
         $package = Join-Path $work 'package'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $package)

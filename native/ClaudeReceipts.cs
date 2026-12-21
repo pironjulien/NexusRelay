@@ -92,13 +92,25 @@ public sealed class ClaudeReceipts : IDisposable
         {
             while (true)
             {
-                await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
-                var connected = server;
-                _ = Task.Run(() => Serve(connected));
-                server = Listen();
+                try
+                {
+                    await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
+                    var connected = server;
+                    _ = Task.Run(() => Serve(connected));
+                    server = Listen();
+                }
+                catch (IOException) when (!stop.IsCancellationRequested)
+                {
+                    // A client that connects and leaves at once breaks this instance only: listen again. It used to end the
+                    // listener, and held or refused wakes were then reported as delivered until the relay restarted.
+                    await server.DisposeAsync().ConfigureAwait(false);
+                    await Task.Delay(100, stop.Token).ConfigureAwait(false);
+                    server = Listen();
+                }
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { /* Stopping, or the pipe broke: no more receipts; wakes stay reported as written. */ }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { /* Stopping. */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Claude receipts stopped: {e.Message}"); }
         finally { server.Dispose(); }
     }
 
@@ -170,7 +182,7 @@ public sealed class ClaudeReceipts : IDisposable
     public string Expect(IEnumerable<string> messageIds)
     {
         double now = Reservations.Now();
-        foreach (var old in wakes.Where(w => now - w.Value.At > 2 * 3600)) wakes.TryRemove(old.Key, out _); // A request expires after one hour; so does interest in its receipt.
+        foreach (var old in wakes.Where(w => now - w.Value.At > RelayExpiry.MaxAgeSeconds)) wakes.TryRemove(old.Key, out _); // As long as a request itself.
         string id = Guid.NewGuid().ToString("D");
         wakes[id] = new(messageIds.ToArray(), now);
         return id;

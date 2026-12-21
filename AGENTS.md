@@ -65,6 +65,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   undocumented, seen on 2.1.354) and gives the same id to the PreToolUse hook with the conversation; `ToolCaller` joins the
   two. `ClaudeFormatTests` runs the whole call with the installed Claude Code and fails if the id goes. A hook's
   `updatedInput` was not used: auto mode can deny a call changed without a permission decision.
+- A wake that breaks after an app update: read first what two comparable projects found, `open-cross-session`
+  (leeguooooo) and `agmsg` (fujibee); they meet the same undocumented changes of Claude Code's and Codex's channels.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.

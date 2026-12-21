@@ -106,8 +106,9 @@ public static partial class EditGuard
             Journal.Note(agent, Action, hits[0]["agent"]?.GetValue<string>(), "refus", watch.Elapsed.TotalMilliseconds, "fichier réservé");
             var lines = string.Join("; ", hits.Take(5).Select(h =>
                 RelayPaths.Tr(
-                    $"{h["file"]?.GetValue<string>()} reserved by {h["agent"]?.GetValue<string>()} ({h["reason"]?.GetValue<string>()}) until {h["expires"]?.GetValue<string>()}",
-                    $"{h["file"]?.GetValue<string>()} réservé par {h["agent"]?.GetValue<string>()} ({h["reason"]?.GetValue<string>()}) jusqu'à {h["expires"]?.GetValue<string>()}")));
+                    $"{h["file"]?.GetValue<string>()} reserved by {h["agent"]?.GetValue<string>()} ({Reason(h)}) until {h["expires"]?.GetValue<string>()}",
+                    $"{h["file"]?.GetValue<string>()} réservé par {h["agent"]?.GetValue<string>()} ({Reason(h)}) jusqu'à {h["expires"]?.GetValue<string>()}")));
+            static string Reason(JsonObject h) => h["same_agent"]?.GetValue<bool>() == true ? h["reason"]?.GetValue<string>() ?? "" : PeerText.Frame(h["reason"]?.GetValue<string>() ?? "");
             var firstHolder = hits[0]["agent"]?.GetValue<string>() ?? "";
             if (hits[0]["same_agent"]?.GetValue<bool>() == true)
             {

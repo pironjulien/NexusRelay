@@ -13,7 +13,7 @@ public sealed class ProtocolTests : IDisposable
 
     public static readonly string[] ExpectedTools =
         ["send", "close", "inbox", "read", "reply", "progress", "cancel", "wait_reply", "track", "reserve", "release", "reservations",
-         "file_reservation_paths", "release_file_reservations", "search", "summary", "status", "selftest"];
+         "search", "summary", "status", "selftest"];
 
     /// <summary>initialize answers the client's version only when the engine speaks it, otherwise its latest one.</summary>
     [Theory]
@@ -55,7 +55,7 @@ public sealed class ProtocolTests : IDisposable
             Assert.False(listed.Headers.Contains("Mcp-Session-Id"));
             var result = JsonNode.Parse(listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!;
             Assert.Equal("complete", result["resultType"]?.ToString());
-            Assert.Equal(18, result["tools"]!.AsArray().Count);
+            Assert.Equal(McpServer.BuildToolsList().Count, result["tools"]!.AsArray().Count);
         }
         using (var called = daemon.Post("claude", Modern("tools/call", extra: new() { ["name"] = "status", ["arguments"] = new JsonObject() }), headers: Headers("tools/call", name: "status")))
             Assert.Equal("claude", JsonNode.Parse(called.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!["structuredContent"]!["me"]?.ToString());

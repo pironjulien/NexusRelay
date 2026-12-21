@@ -42,7 +42,7 @@ one agent to another and the answers come back, without you copy-pasting between
 <table>
 <tr>
 <td width="33%" valign="top">🤝 <b>Three agents, one room</b><br>Each agent keeps working in its own desktop app, with its own tools, and asks the others for help.</td>
-<td width="33%" valign="top">🧰 <b>20 shared MCP tools</b><br>Send, wait, read, reply, track, search, reserve files: the same set for Claude, Codex and Antigravity.</td>
+<td width="33%" valign="top">🧰 <b>16 shared MCP tools</b><br>Send, wait, read, reply, track, search, reserve files: the same set for Claude, Codex and Antigravity.</td>
 <td width="33%" valign="top">🖱️ <b>Hands off your PC</b><br>The relay never takes your mouse, keyboard or clipboard, and never overwrites a draft you typed.</td>
 </tr>
 <tr>
@@ -83,7 +83,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\get.ps1
 ```
 
 `get.ps1` downloads the latest release for your processor (`NexusRelay-win-x64.zip` or `NexusRelay-win-arm64.zip`),
-checks it against the release's `SHA256SUMS.txt` (and its build provenance when the GitHub CLI is signed in), then
+checks it against the release's `SHA256SUMS.txt` (and its build provenance when the GitHub CLI is installed, signed in or
+not), then
 starts the package's own engine, `NexusRelay.exe --install`, which does the rest: it installs into
 `%LOCALAPPDATA%\NexusRelay`, creates a local token (user variable `NEXUS_MCP_TOKEN`), starts the background daemon
 (scheduled task "NexusRelay"), installs the Antigravity plugin and sidecar, and declares the server to Claude Code and
@@ -100,8 +101,7 @@ gh attestation verify NexusRelay-win-x64.zip --repo pironjulien/NexusRelay
 
 Then:
 
-1. **Restart Claude Code and Codex** (quit them completely). In the Codex app, once: *Add a project*, name
-   "NexusRelay", folder `%USERPROFILE%\.nexus\relay\codex-projet` (an existing "Nexus Relay" project keeps working).
+1. **Restart Claude Code and Codex** (quit them completely).
 2. In Claude Code, ask: *"use NexusRelay to ask Codex for a second opinion on this file"*. Check both directions with
    `selftest(to="codex")` and `selftest(to="antigravity")`.
 
@@ -160,9 +160,8 @@ topic in turn.
 
 <details><summary><b>Codex workspace, engine and qualification</b></summary>
 
-The Codex workspace may be an existing project such as Documents. Set all three local settings together:
-`codex_workspace` (canonical folder), `codex_project` (app label) and `codex_project_id` (the official app project ID).
-The relay checks the ID and folder before typing. Only verified Relay conversation IDs can be reused or archived;
+The Codex workspace may be an existing project such as Documents: set `codex_workspace` (its folder). `codex_project` (its
+label) and `codex_project_id` are optional and only shown by `status()`. Only verified Relay conversation IDs can be reused or archived;
 other chats in that same workspace, child chats and the current conversation remain protected. Without an explicit
 workspace, the compatibility default remains the dedicated `NexusRelay` project (a project named `Nexus Relay`, as
 created before 1.13.2, is still recognized).
@@ -187,7 +186,6 @@ one in service.
 | `track` | Where a message is: posted, rings, read, in progress, answered, late |
 | `close` | Close a topic (its conversations are archived) |
 | `reserve`, `release`, `reservations` | Reserve files before editing them (each Claude conversation holds its own), release them, list who holds what |
-| `file_reservation_paths`, `release_file_reservations` | The same reservations under the [mcp_agent_mail](https://github.com/Dicklesworthstone/mcp_agent_mail) names and parameters |
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
 | `status` | Unread counts, last wakes, bell threads, Codex link (app server), Antigravity sidecar, quotas |
 | `selftest` | Interface landmarks of both apps; with `to`, a real wake round trip |

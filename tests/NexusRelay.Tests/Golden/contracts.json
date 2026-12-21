@@ -14,11 +14,9 @@
         },
         "type": "array"
        }
-      ],
-      "title": "To"
+      ]
      },
      "text": {
-      "title": "Text",
       "type": "string"
      },
      "topic": {
@@ -30,12 +28,10 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Topic"
+      "default": null
      },
      "info": {
       "default": false,
-      "title": "Info",
       "type": "boolean"
      },
      "due_min": {
@@ -47,8 +43,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Due Min"
+      "default": null
      },
      "files": {
       "anyOf": [
@@ -62,8 +57,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Files"
+      "default": null
      },
      "review": {
       "anyOf": [
@@ -74,8 +68,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Review"
+      "default": null
      },
      "repo": {
       "anyOf": [
@@ -86,8 +79,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Repo"
+      "default": null
      },
      "round": {
       "anyOf": [
@@ -98,15 +90,13 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Round"
+      "default": null
      }
     },
     "required": [
      "to",
      "text"
     ],
-    "title": "sendArguments",
     "type": "object"
    }
   },
@@ -114,21 +104,18 @@
    "inputSchema": {
     "properties": {
      "topic": {
-      "title": "Topic",
       "type": "string"
      }
     },
     "required": [
      "topic"
     ],
-    "title": "closeArguments",
     "type": "object"
    }
   },
   "inbox": {
    "inputSchema": {
     "properties": {},
-    "title": "inboxArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -136,111 +123,87 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -252,44 +215,36 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "unread": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Unread",
       "type": "array"
      },
      "note": {
-      "title": "Note",
       "type": "string"
      },
      "hidden": {
-      "title": "Hidden",
       "type": "string"
      },
      "error": {
-      "title": "Error",
       "type": "string"
      }
     },
@@ -298,7 +253,6 @@
      "unread",
      "note"
     ],
-    "title": "InboxOut",
     "type": "object"
    }
   },
@@ -306,14 +260,12 @@
    "inputSchema": {
     "properties": {
      "id": {
-      "title": "Id",
       "type": "string"
      }
     },
     "required": [
      "id"
     ],
-    "title": "readArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -321,111 +273,87 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -437,32 +365,27 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "message": {
       "$ref": "#/$defs/RenderedMessage"
      },
      "note": {
-      "title": "Note",
       "type": "string"
      }
     },
@@ -471,7 +394,6 @@
      "message",
      "note"
     ],
-    "title": "ReadOut",
     "type": "object"
    }
   },
@@ -479,16 +401,13 @@
    "inputSchema": {
     "properties": {
      "id": {
-      "title": "Id",
       "type": "string"
      },
      "text": {
-      "title": "Text",
       "type": "string"
      },
      "info": {
       "default": false,
-      "title": "Info",
       "type": "boolean"
      },
      "vote": {
@@ -500,12 +419,10 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Vote"
+      "default": null
      },
      "state": {
       "default": "done",
-      "title": "State",
       "type": "string"
      },
      "files": {
@@ -520,15 +437,13 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Files"
+      "default": null
      }
     },
     "required": [
      "id",
      "text"
     ],
-    "title": "replyArguments",
     "type": "object"
    }
   },
@@ -536,11 +451,9 @@
    "inputSchema": {
     "properties": {
      "id": {
-      "title": "Id",
       "type": "string"
      },
      "note": {
-      "title": "Note",
       "type": "string"
      }
     },
@@ -548,7 +461,6 @@
      "id",
      "note"
     ],
-    "title": "progressArguments",
     "type": "object"
    }
   },
@@ -556,14 +468,12 @@
    "inputSchema": {
     "properties": {
      "id": {
-      "title": "Id",
       "type": "string"
      }
     },
     "required": [
      "id"
     ],
-    "title": "cancelArguments",
     "type": "object"
    }
   },
@@ -581,19 +491,16 @@
         },
         "type": "array"
        }
-      ],
-      "title": "Id"
+      ]
      },
      "timeout_s": {
       "default": 300,
-      "title": "Timeout S",
       "type": "integer"
      }
     },
     "required": [
      "id"
     ],
-    "title": "wait_replyArguments",
     "type": "object"
    }
   },
@@ -601,14 +508,12 @@
    "inputSchema": {
     "properties": {
      "id": {
-      "title": "Id",
       "type": "string"
      }
     },
     "required": [
      "id"
     ],
-    "title": "trackArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -616,111 +521,87 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -732,41 +613,33 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "id": {
-      "title": "Id",
       "type": "string"
      },
      "to": {
-      "title": "To",
       "type": "string"
      },
      "topic": {
-      "title": "Topic",
       "type": "string"
      },
      "state": {
-      "title": "State",
       "type": "string"
      },
      "events": {
@@ -774,14 +647,12 @@
        "additionalProperties": true,
        "type": "object"
       },
-      "title": "Events",
       "type": "array"
      },
      "replies": {
       "items": {
        "type": "string"
       },
-      "title": "Replies",
       "type": "array"
      },
      "rings": {
@@ -793,8 +664,7 @@
        {
         "type": "null"
        }
-      ],
-      "title": "Rings"
+      ]
      },
      "wake": {
       "anyOf": [
@@ -805,25 +675,21 @@
        {
         "type": "null"
        }
-      ],
-      "title": "Wake"
+      ]
      },
      "delivery": {
       "items": {
        "additionalProperties": true,
        "type": "object"
       },
-      "title": "Delivery",
       "type": "array"
      },
      "tool_errors": {
       "additionalProperties": true,
-      "title": "Tool Errors",
       "type": "object"
      },
      "stale": {
       "additionalProperties": true,
-      "title": "Stale",
       "type": "object"
      }
     },
@@ -838,7 +704,6 @@
      "rings",
      "wake"
     ],
-    "title": "TrackOut",
     "type": "object"
    }
   },
@@ -849,21 +714,17 @@
       "items": {
        "type": "string"
       },
-      "title": "Paths",
       "type": "array"
      },
      "reason": {
-      "title": "Reason",
       "type": "string"
      },
      "ttl_min": {
       "default": 60,
-      "title": "Ttl Min",
       "type": "integer"
      },
      "exclusive": {
       "default": true,
-      "title": "Exclusive",
       "type": "boolean"
      }
     },
@@ -871,7 +732,6 @@
      "paths",
      "reason"
     ],
-    "title": "reserveArguments",
     "type": "object"
    }
   },
@@ -887,23 +747,19 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Id"
+      "default": null
      },
      "force": {
       "default": false,
-      "title": "Force",
       "type": "boolean"
      }
     },
-    "title": "releaseArguments",
     "type": "object"
    }
   },
   "reservations": {
    "inputSchema": {
     "properties": {},
-    "title": "reservationsArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -911,111 +767,87 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -1027,36 +859,29 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      },
      "Reservation": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "agent": {
-        "title": "Agent",
         "type": "string"
        },
        "paths": {
         "items": {
          "type": "string"
         },
-        "title": "Paths",
         "type": "array"
        },
        "reason": {
-        "title": "Reason",
         "type": "string"
        },
        "exclusive": {
-        "title": "Exclusive",
         "type": "boolean"
        },
        "expires": {
-        "title": "Expires",
         "type": "string"
        }
       },
@@ -1065,32 +890,27 @@
        "agent",
        "paths"
       ],
-      "title": "Reservation",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "active": {
       "items": {
        "$ref": "#/$defs/Reservation"
       },
-      "title": "Active",
       "type": "array"
      }
     },
@@ -1098,126 +918,6 @@
      "status",
      "active"
     ],
-    "title": "ReservationsOut",
-    "type": "object"
-   }
-  },
-  "file_reservation_paths": {
-   "inputSchema": {
-    "properties": {
-     "paths": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Paths",
-      "type": "array"
-     },
-     "reason": {
-      "default": "",
-      "title": "Reason",
-      "type": "string"
-     },
-     "ttl_seconds": {
-      "default": 3600,
-      "title": "Ttl Seconds",
-      "type": "integer"
-     },
-     "exclusive": {
-      "default": true,
-      "title": "Exclusive",
-      "type": "boolean"
-     },
-     "project_key": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Project Key"
-     },
-     "agent_name": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Agent Name"
-     }
-    },
-    "required": [
-     "paths"
-    ],
-    "title": "file_reservation_pathsArguments",
-    "type": "object"
-   }
-  },
-  "release_file_reservations": {
-   "inputSchema": {
-    "properties": {
-     "paths": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Paths"
-     },
-     "file_reservation_ids": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "File Reservation Ids"
-     },
-     "project_key": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Project Key"
-     },
-     "agent_name": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Agent Name"
-     }
-    },
-    "title": "release_file_reservationsArguments",
     "type": "object"
    }
   },
@@ -1225,7 +925,6 @@
    "inputSchema": {
     "properties": {
      "query": {
-      "title": "Query",
       "type": "string"
      },
      "topic": {
@@ -1237,8 +936,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Topic"
+      "default": null
      },
      "sender": {
       "anyOf": [
@@ -1249,19 +947,16 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Sender"
+      "default": null
      },
      "limit": {
       "default": 20,
-      "title": "Limit",
       "type": "integer"
      }
     },
     "required": [
      "query"
     ],
-    "title": "searchArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -1269,111 +964,87 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -1385,41 +1056,32 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      },
      "SearchHit": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "score": {
-        "title": "Score",
         "type": "number"
        },
        "snippet": {
-        "title": "Snippet",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        }
       },
@@ -1432,40 +1094,33 @@
        "score",
        "snippet"
       ],
-      "title": "SearchHit",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "total": {
-      "title": "Total",
       "type": "integer"
      },
      "hits": {
       "items": {
        "$ref": "#/$defs/SearchHit"
       },
-      "title": "Hits",
       "type": "array"
      },
      "note": {
-      "title": "Note",
       "type": "string"
      }
     },
@@ -1475,7 +1130,6 @@
      "hits",
      "note"
     ],
-    "title": "SearchOut",
     "type": "object"
    }
   },
@@ -1483,7 +1137,6 @@
    "inputSchema": {
     "properties": {
      "topic": {
-      "title": "Topic",
       "type": "string"
      },
      "round": {
@@ -1495,14 +1148,12 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Round"
+      "default": null
      }
     },
     "required": [
      "topic"
     ],
-    "title": "summaryArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -1510,31 +1161,24 @@
      "AnsweredAsk": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "outcome": {
-        "title": "Outcome",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply": {
-        "title": "Reply",
         "type": "string"
        }
       },
@@ -1546,47 +1190,37 @@
        "text",
        "reply"
       ],
-      "title": "AnsweredAsk",
       "type": "object"
      },
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "LastMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        }
       },
@@ -1596,29 +1230,23 @@
        "created",
        "text"
       ],
-      "title": "LastMessage",
       "type": "object"
      },
      "OpenAsk": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        }
       },
@@ -1629,95 +1257,75 @@
        "state",
        "text"
       ],
-      "title": "OpenAsk",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -1729,90 +1337,73 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "topic": {
-      "title": "Topic",
       "type": "string"
      },
      "closed": {
-      "title": "Closed",
       "type": "boolean"
      },
      "messages": {
-      "title": "Messages",
       "type": "integer"
      },
      "participants": {
       "additionalProperties": {
        "type": "integer"
       },
-      "title": "Participants",
       "type": "object"
      },
      "first_at": {
-      "title": "First At",
       "type": "string"
      },
      "last_at": {
-      "title": "Last At",
       "type": "string"
      },
      "open_total": {
-      "title": "Open Total",
       "type": "integer"
      },
      "open": {
       "items": {
        "$ref": "#/$defs/OpenAsk"
       },
-      "title": "Open",
       "type": "array"
      },
      "answered_total": {
-      "title": "Answered Total",
       "type": "integer"
      },
      "answered": {
       "items": {
        "$ref": "#/$defs/AnsweredAsk"
       },
-      "title": "Answered",
       "type": "array"
      },
      "last": {
       "items": {
        "$ref": "#/$defs/LastMessage"
       },
-      "title": "Last",
       "type": "array"
      },
      "note": {
-      "title": "Note",
       "type": "string"
      },
      "round": {
       "additionalProperties": true,
-      "title": "Round",
       "type": "object"
      }
     },
@@ -1831,14 +1422,12 @@
      "last",
      "note"
     ],
-    "title": "SummaryOut",
     "type": "object"
    }
   },
   "status": {
    "inputSchema": {
     "properties": {},
-    "title": "statusArguments",
     "type": "object"
    },
    "outputSchema": {
@@ -1846,29 +1435,23 @@
      "Attachment": {
       "properties": {
        "name": {
-        "title": "Name",
         "type": "string"
        },
        "mime": {
-        "title": "Mime",
         "type": "string"
        },
        "size": {
-        "title": "Size",
         "type": "integer"
        },
        "path": {
-        "title": "Path",
         "type": "string"
        }
       },
-      "title": "Attachment",
       "type": "object"
      },
      "Incident": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "to": {
@@ -1879,19 +1462,15 @@
          {
           "type": "null"
          }
-        ],
-        "title": "To"
+        ]
        },
        "incident": {
-        "title": "Incident",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        }
       },
@@ -1902,95 +1481,75 @@
        "topic",
        "state"
       ],
-      "title": "Incident",
       "type": "object"
      },
      "RenderedMessage": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "from": {
-        "title": "From",
         "type": "string"
        },
        "to": {
-        "title": "To",
         "type": "string"
        },
        "topic": {
-        "title": "Topic",
         "type": "string"
        },
        "created": {
-        "title": "Created",
         "type": "string"
        },
        "text": {
-        "title": "Text",
         "type": "string"
        },
        "reply_to": {
-        "title": "Reply To",
         "type": "string"
        },
        "vote": {
-        "title": "Vote",
         "type": "string"
        },
        "state": {
-        "title": "State",
         "type": "string"
        },
        "due": {
-        "title": "Due",
         "type": "string"
        },
        "quality": {
-        "title": "Quality",
         "type": "string"
        },
        "info": {
-        "title": "Info",
         "type": "boolean"
        },
        "attachments": {
         "items": {
          "$ref": "#/$defs/Attachment"
         },
-        "title": "Attachments",
         "type": "array"
        },
        "cancelled": {
-        "title": "Cancelled",
         "type": "string"
        },
        "expired": {
-        "title": "Expired",
         "type": "string"
        },
        "round": {
-        "title": "Round",
         "type": "integer"
        },
        "not_read": {
         "items": {
          "type": "string"
         },
-        "title": "Not Read",
         "type": "array"
        },
        "bad_citations": {
         "items": {
          "type": "string"
         },
-        "title": "Bad Citations",
         "type": "array"
        },
        "stale": {
         "additionalProperties": true,
-        "title": "Stale",
         "type": "object"
        }
       },
@@ -2002,36 +1561,29 @@
        "created",
        "text"
       ],
-      "title": "RenderedMessage",
       "type": "object"
      },
      "Reservation": {
       "properties": {
        "id": {
-        "title": "Id",
         "type": "string"
        },
        "agent": {
-        "title": "Agent",
         "type": "string"
        },
        "paths": {
         "items": {
          "type": "string"
         },
-        "title": "Paths",
         "type": "array"
        },
        "reason": {
-        "title": "Reason",
         "type": "string"
        },
        "exclusive": {
-        "title": "Exclusive",
         "type": "boolean"
        },
        "expires": {
-        "title": "Expires",
         "type": "string"
        }
       },
@@ -2040,42 +1592,34 @@
        "agent",
        "paths"
       ],
-      "title": "Reservation",
       "type": "object"
      }
     },
     "properties": {
      "status": {
       "const": "success",
-      "title": "Status",
       "type": "string"
      },
      "late_replies": {
       "items": {
        "$ref": "#/$defs/RenderedMessage"
       },
-      "title": "Late Replies",
       "type": "array"
      },
      "late_note": {
-      "title": "Late Note",
       "type": "string"
      },
      "me": {
-      "title": "Me",
       "type": "string"
      },
      "host": {
-      "title": "Host",
       "type": "string"
      },
      "version": {
-      "title": "Version",
       "type": "string"
      },
      "bell": {
       "additionalProperties": true,
-      "title": "Bell",
       "type": "object"
      },
      "en_cours": {
@@ -2083,7 +1627,6 @@
        "additionalProperties": true,
        "type": "object"
       },
-      "title": "En Cours",
       "type": "array"
      },
      "agents": {
@@ -2091,21 +1634,18 @@
        "additionalProperties": true,
        "type": "object"
       },
-      "title": "Agents",
       "type": "object"
      },
      "incidents": {
       "items": {
        "$ref": "#/$defs/Incident"
       },
-      "title": "Incidents",
       "type": "array"
      },
      "reservations": {
       "items": {
        "$ref": "#/$defs/Reservation"
       },
-      "title": "Reservations",
       "type": "array"
      },
      "selftest": {
@@ -2113,7 +1653,6 @@
        "additionalProperties": true,
        "type": "object"
       },
-      "title": "Selftest",
       "type": "array"
      }
     },
@@ -2129,7 +1668,6 @@
      "reservations",
      "selftest"
     ],
-    "title": "StatusOut",
     "type": "object"
    }
   },
@@ -2145,16 +1683,13 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "To"
+      "default": null
      },
      "timeout_s": {
       "default": 420,
-      "title": "Timeout S",
       "type": "integer"
      }
     },
-    "title": "selftestArguments",
     "type": "object"
    }
   }

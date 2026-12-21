@@ -3,7 +3,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Edit|Write|MultiEdit|NotebookEdit|mcp__(plugin_nexus-relay_)?nexus-relay__(reserve|release|file_reservation_paths|release_file_reservations))$",
+        "matcher": "^(Edit|Write|MultiEdit|NotebookEdit|mcp__(plugin_nexus-relay_)?nexus-relay__(reserve|release))$",
         "hooks": [
           {
             "type": "command",

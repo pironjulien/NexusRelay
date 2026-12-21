@@ -315,7 +315,7 @@ public sealed class Installer
             Say("");
             Say(Tr("Last steps:", "Dernières étapes :"));
             Say(Tr("  1. Restart Claude Code and Codex (quit them completely) so they see NEXUS_MCP_TOKEN.", "  1. Redémarrer Claude Code et Codex (les quitter complètement) pour qu'ils voient NEXUS_MCP_TOKEN."));
-            Say(Tr(@"  2. Codex app, once: Add a project, name ""NexusRelay"", folder %USERPROFILE%\.nexus\relay\codex-projet.", @"  2. Appli Codex, une fois : Ajouter un projet, nom « NexusRelay », dossier %USERPROFILE%\.nexus\relay\codex-projet."));
+            Say(Tr(@"  2. Optional, to see the relay's chats grouped in the Codex app: Add a project, name ""NexusRelay"", folder %USERPROFILE%\.nexus\relay\codex-projet.", @"  2. Facultatif, pour voir les chats du relais regroupés dans l'appli Codex : Ajouter un projet, nom « NexusRelay », dossier %USERPROFILE%\.nexus\relay\codex-projet."));
             Say(Tr(@"  3. In Claude Code, ask: ""use NexusRelay to ask Codex for a second opinion on this file"".", "  3. Dans Claude Code, demander : « utilise NexusRelay pour demander à Codex un second avis sur ce fichier »."));
         }
         return 0;

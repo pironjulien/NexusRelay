@@ -12,8 +12,6 @@ public static partial class AppLifecycle
     {
         public void Dispose() { foreach (var process in this) process.Dispose(); }
     }
-    public static bool Busy(string app)
-        => Activity(app)["status"]?.ToString() != "idle";
     public static JsonObject Activity(string app)
     {
         try

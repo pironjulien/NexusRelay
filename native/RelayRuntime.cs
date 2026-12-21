@@ -44,6 +44,7 @@ public sealed class RelayRuntime : IDisposable
     private readonly Func<double> awake;
     private readonly Func<double> wall;
     private (double Awake, double Wall)? lastTick;
+    private double resumedAt;
     private readonly ConcurrentDictionary<string, string> errors = new();
     private readonly ConcurrentDictionary<string, double> errorSince = new();
     private readonly Lock healthGate = new();
@@ -70,10 +71,12 @@ public sealed class RelayRuntime : IDisposable
             if (previous is not { } before) return;
             asleep = (now.Wall - before.Wall) - (now.Awake - before.Awake);
         }
+        if (asleep >= 60) resumedAt = now.Wall;
         if (asleep >= 60) Console.Error.WriteLine($"health: resumed after sleep ({Math.Round(asleep)} s asleep, ages count awake time only)");
     }
     public void Start()
     {
+        box.ImportMarks();
         foreach (string name in Workers)
             workers.TryAdd(name, Task.Run(() => Run(name)));
         Recover();
@@ -81,7 +84,7 @@ public sealed class RelayRuntime : IDisposable
     public int Recover()
     {
         int count = 0;
-        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(Reservations.Now() - AppSessions.Epoch(m.Created) >= 3600 || RelayExpiry.Reason(m, Reservations.Now()) is not null || !NeedsWake(m) || box.RingState(m.Id)?["incident"] is not null)))
+        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null || !NeedsWake(m) || box.RingState(m.Id)?["incident"] is not null)))
         {
             RecoverDelivery(message);
             pending.TryAdd(message.Id, Reservations.Now() - 2); count++;
@@ -208,11 +211,14 @@ public sealed class RelayRuntime : IDisposable
             Optional("codex tidy-up", () => box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box))));
         }
         else warnings.Clear();
+        Do(() => { if (awake() - purgedAt >= 3600 || purgedAt == 0) { purgedAt = awake(); box.PurgeWorkFiles(); } });
+        Do(() => AppAutomation.InterruptSilentTurns());
         Do(() => NativeUpdater.RefreshDue());
         Do(() => AppAutomation.StopIdleCodex());
         if (broken.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(broken[0]).Throw();
         if (broken.Count > 1) throw new AggregateException(broken);
     }
+    private double purgedAt;
     private readonly ConcurrentDictionary<string, string> warnings = new();
     private void Optional(string name, Action step)
     {
@@ -226,6 +232,10 @@ public sealed class RelayRuntime : IDisposable
         }
     }
     private static JsonObject WithAt(JsonObject result) { result["at"] = RelayBox.NowIso(); return result; }
+    /// <summary>A request waits for its recipient as long as it is valid (RelayExpiry, 12 hours by default): an hour of
+    /// wall-clock time, sleep included, used to end the wakes of Codex and Claude. Antigravity keeps that hour: past it the
+    /// relay no longer opens the app by itself, and its sidecar delivers the request once the user opens it.</summary>
+    public const double AntigravityLaunchSeconds = 3600;
     public JsonObject? Step(string agent)
     {
         double now = Reservations.Now();
@@ -234,6 +244,7 @@ public sealed class RelayRuntime : IDisposable
         foreach (var pair in pending.ToArray())
         {
             var message = box.Get(pair.Key);
+            if (message is null && box.Exists(pair.Key)) continue; // Held by another program for a moment: looked at again at the next step.
             if (message is null || box.IsRead(message)) { pending.TryRemove(pair.Key, out _); continue; }
             if (message.To != agent || now - pair.Value < 2 || !NeedsWake(message)) continue;
             if (RelayExpiry.Reason(message, now) is not null) { RelayExpiry.Expire(box, message, now); pending.TryRemove(message.Id, out _); continue; }
@@ -243,7 +254,7 @@ public sealed class RelayRuntime : IDisposable
             int attempt = ring?["attempt"]?.GetValue<int>() ?? 0;
             if (ring?["status"]?.ToString() is "uncertain" or "held") continue; // Unknown send outcome is never replayed; neither is a wake Claude holds (each replay would show the user one more held message).
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
-            if (attempt >= 3 || now - (AppSessions.Epoch(message.Created) ?? now) > 3600)
+            if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
             {
                 var incident = ring ?? new(); incident["incident"] = attempt >= 3 ? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
                 box.SetRingState(message.Id, incident); box.Event(message.Id, "incident", new() { ["reason"] = incident["incident"]!.DeepClone() }); pending.TryRemove(message.Id, out _); continue;
@@ -358,8 +369,10 @@ public sealed class RelayRuntime : IDisposable
     private JsonObject Record(string agent, string topic, List<RelayMessage> messages, JsonObject holds, double now, JsonObject result)
     {
         string? status = result["status"]?.ToString();
-        Journal.Note(messages[0].Sender, "wake", agent, Journal.WakeIssues.GetValueOrDefault(status ?? "", "✗"), (Reservations.Now() - now) * 1000,
-            status is "started" ? null : result["reason"]?.ToString(), messages[0].Id, result["via"]?.ToString(), AppTransport.Truth(result["activated"]));
+        // The same wait again (every five minutes for up to twelve hours) is one line, not a hundred.
+        bool sameWait = status == "deferred" && holds[topic]?["status"]?.ToString() == status && holds[topic]?["reason"]?.ToString() == result["reason"]?.ToString();
+        if (!sameWait) Journal.Note(messages[0].Sender, "wake", agent, Journal.WakeIssues.GetValueOrDefault(status ?? "", "✗"), (Reservations.Now() - now) * 1000,
+            status is "started" ? null : result["reason"]?.ToString(), messages[0].Id, result["via"]?.ToString(), premierPlan: false);
         if (FailedWake(status))
             RememberFailure(box, new JsonObject { ["kind"] = "wake", ["agent"] = agent, ["topic"] = topic, ["status"] = status, ["reason"] = result["reason"]?.DeepClone(), ["via"] = result["via"]?.DeepClone(), ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()) });
         int failed = status is "deferred" or "failed" or "refused" ? (holds[topic]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
@@ -484,7 +497,7 @@ public sealed class RelayRuntime : IDisposable
             double since = (wake["tried_at"]?.GetValue<double>() ?? AppSessions.Epoch(wake["at"]?.ToString()) ?? 0) - 2;
             string journal = AppSessions.CodexJournal(chat.Path) ?? chat.Path;
             var turn = AppSessions.CodexTurn(journal, since); double now = Reservations.Now();
-            string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : !turn.Finished && turn.Last is double last && now - last >= 1200 ? "Turn silent for twenty minutes" : null;
+            string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : !turn.Finished && turn.Last is double last && now - Math.Max(last, resumedAt) >= 1200 ? "Turn silent for twenty minutes" : null;
             if (reason is null || box.Events(message.Id).Count != events.Count || box.Replies(message.Id).Any(r => r.Sender == "codex") || AppSessions.CodexTurn(journal, since) != turn) continue;
             HaltCodex(message, id, reason, "journal Codex", dropChat: wake["conversation"]?.ToString() == id && latest.GetValueOrDefault(id!) <= since + 3);
         }

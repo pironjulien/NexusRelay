@@ -150,7 +150,6 @@ public sealed class CliTests : IDisposable
         var nothing = Call("conv-b", "release", new());
         Assert.Empty(nothing["released"]!.AsArray());
         Assert.NotNull(nothing["note"]);
-        Assert.Empty(Call("conv-b", "release_file_reservations", new() { ["paths"] = new JsonArray(folder) })["released"]!.AsArray());
         Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == first);
         // Asking again extends one's own; a release without an id ends one's own; by its id, one ends a finished conversation's.
         Assert.Equal(first, Call("conv-a", "reserve", Paths("travail de A, suite"))["id"]?.ToString());
@@ -173,7 +172,6 @@ public sealed class CliTests : IDisposable
         var refused = Tool("release", new());
         Assert.Equal("error", refused["status"]?.ToString());
         Assert.Contains(a, refused["error"]?.ToString()); Assert.Contains(b, refused["error"]?.ToString());
-        Assert.Equal("error", Tool("release_file_reservations", new() { ["paths"] = new JsonArray(iso.Root) })["status"]?.ToString());
         Assert.Equal(2, Reservations.Active(box).Count);
         Tool("release", new() { ["id"] = a });
         Assert.Equal([b], Tool("release", new())["released"]!.AsArray().Select(r => r!.ToString()));   // a single one: no doubt

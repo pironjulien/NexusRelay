@@ -190,6 +190,31 @@ public sealed class CodexAppServerTests : IDisposable
         Assert.Null(runtime.Step("codex"));
         Assert.Single(fake.Calls("turn/start"));
     }
+    [Fact]
+    public void A_turn_that_stops_talking_is_interrupted_and_frees_its_topic()
+    {
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var message = box.Post("claude", "codex", "Question", "app-server-silent");
+        fake.Handler = (method, _) => method == "turn/interrupt" ? new JsonObject() : null;
+        Assert.Equal("started", AppAutomation.WakeCodex(box, [message])["status"]?.ToString());
+        double now = RelayClock.Awake();   // a night's sleep does not count
+        Assert.Equal(0, AppAutomation.InterruptSilentTurns(now + AppAutomation.SilentTurnSeconds - 60));
+        // A command that prints nothing is waited for longer.
+        void Item(string method) => fake.Send(new JsonObject { ["method"] = method, ["params"] = new JsonObject { ["threadId"] = "thread-1", ["item"] = new JsonObject { ["id"] = "item-1", ["type"] = "commandExecution" } } });
+        Item("item/started");
+        Assert.True(AppTransport.Wait(() => AppAutomation.InterruptSilentTurns(now + AppAutomation.SilentTurnSeconds - 1) == 0, 1));
+        Thread.Sleep(300);
+        Assert.Equal(0, AppAutomation.InterruptSilentTurns(now + AppAutomation.SilentTurnSeconds + 60));
+        Item("item/completed");
+        Thread.Sleep(300);
+        Assert.True(AppAutomation.CodexTurnRunning("thread-1"));
+        Assert.Equal(1, AppAutomation.InterruptSilentTurns(now + AppAutomation.SilentTurnSeconds + 60));
+        Assert.Equal("turn-1", fake.Calls("turn/interrupt").Single()["params"]?["turnId"]?.ToString());
+        Assert.False(AppAutomation.CodexTurnRunning("thread-1"));
+        Assert.Contains("silent", AppAutomation.TakeFailedCodexTurns().Single().Reason);
+        Assert.True(AppAutomation.StopIdleCodex(Reservations.Now() + AppAutomation.CodexIdleSeconds + 1));
+    }
     private static JsonObject With(JsonObject source, string key, JsonNode value) { var copy = (JsonObject)source.DeepClone(); copy[key] = value; return copy; }
 
     [Fact]
