@@ -27,6 +27,65 @@ public sealed class ClaudeFormatTests : IDisposable
         return found ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => Path.Join(d, "claude.exe")).FirstOrDefault(File.Exists);
     }
 
+    /// <summary>A whole call with the installed Claude Code: a local stand-in for the Messages API asks for reserve(), the
+    /// real PreToolUse hook and the relay's own daemon handle it. The reservation must name the conversation, which holds
+    /// only while Claude Code sends the call's id to MCP servers ("claudecode/toolUseId", undocumented).</summary>
+    [Fact]
+    public async Task Claude_Code_tells_the_relay_which_call_it_makes_so_a_reservation_names_its_conversation()
+    {
+        string? exe = InstalledClaude();
+        if (exe is null) Assert.Skip("No Claude Code installed on this machine");
+        string config = Path.Join(iso.Root, "claude-config"), home = Path.Join(iso.Root, "claude-home"), work = Path.Join(iso.Root, "claude-work");
+        foreach (string dir in new[] { config, home, work }) Directory.CreateDirectory(dir);
+        const string tool = "mcp__nexus-relay__reserve";
+        var token = TestContext.Current.CancellationToken;
+        int port = Native.FreePort();
+        using var api = new System.Net.HttpListener();
+        api.Prefixes.Add($"http://localhost:{port}/");
+        api.Start();
+        var serving = Task.Run(async () =>
+        {
+            while (api.IsListening)
+            {
+                System.Net.HttpListenerContext context;
+                try { context = await api.GetContextAsync(); } catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { return; }
+                using var reader = new StreamReader(context.Request.InputStream);
+                string body = await reader.ReadToEndAsync(token);
+                bool ask = body.Contains(tool, StringComparison.Ordinal) && !body.Contains("\"tool_result\"", StringComparison.Ordinal);
+                var block = ask ? new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_fixture01", ["name"] = tool, ["input"] = new JsonObject() } : new JsonObject { ["type"] = "text", ["text"] = "" };
+                var delta = ask ? new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = new JsonObject { ["paths"] = new JsonArray(work), ["reason"] = "fixture" }.ToJsonString() } : new JsonObject { ["type"] = "text_delta", ["text"] = "ok" };
+                var events = new[]
+                {
+                    new JsonObject { ["type"] = "message_start", ["message"] = new JsonObject { ["id"] = "msg_fixture", ["type"] = "message", ["role"] = "assistant", ["model"] = "claude-fixture", ["content"] = new JsonArray(), ["stop_reason"] = null, ["stop_sequence"] = null, ["usage"] = new JsonObject { ["input_tokens"] = 1, ["output_tokens"] = 1 } } },
+                    new JsonObject { ["type"] = "content_block_start", ["index"] = 0, ["content_block"] = block },
+                    new JsonObject { ["type"] = "content_block_delta", ["index"] = 0, ["delta"] = delta },
+                    new JsonObject { ["type"] = "content_block_stop", ["index"] = 0 },
+                    new JsonObject { ["type"] = "message_delta", ["delta"] = new JsonObject { ["stop_reason"] = ask ? "tool_use" : "end_turn", ["stop_sequence"] = null }, ["usage"] = new JsonObject { ["output_tokens"] = 1 } },
+                    new JsonObject { ["type"] = "message_stop" },
+                };
+                context.Response.ContentType = "text/event-stream";
+                byte[] payload = System.Text.Encoding.UTF8.GetBytes(string.Concat(events.Select(e => $"event: {e["type"]}\ndata: {e.ToJsonString()}\n\n")));
+                try { await context.Response.OutputStream.WriteAsync(payload, token); context.Response.Close(); } catch (System.Net.HttpListenerException) { /* The client left. */ }
+            }
+        }, token);
+        using var daemon = new Daemon(env: new Dictionary<string, string?> { ["NEXUS_RELAY_HOST"] = "all" });
+        string mcp = Path.Join(iso.Root, "mcp.json"), settings = Path.Join(iso.Root, "claude-settings.json"), session = Guid.NewGuid().ToString();
+        File.WriteAllText(mcp, new JsonObject { ["mcpServers"] = new JsonObject { ["nexus-relay"] = new JsonObject { ["type"] = "http", ["url"] = $"http://127.0.0.1:{daemon.Port}/mcp?agent=claude", ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + Daemon.Token } } } }.ToJsonString());
+        // The plugin's own matcher, on the engine under test.
+        string matcher = JsonNode.Parse(File.ReadAllText(Path.Join(Paths.Repo(), "plugin", "hooks", "hooks.json")))!["hooks"]!["PreToolUse"]!.AsArray().Single()!["matcher"]!.ToString();
+        File.WriteAllText(settings, new JsonObject { ["hooks"] = new JsonObject { ["PreToolUse"] = new JsonArray(new JsonObject { ["matcher"] = matcher, ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = $"\"{Native.Exe.Replace('\\', '/')}\" --edit-guard claude" }) }) } }.ToJsonString());
+        var ran = await Task.Run(() => Native.RunFile(exe, ["-p", "Reserve the folder.", "--model", "claude-fixture", "--session-id", session, "--mcp-config", mcp, "--strict-mcp-config", "--settings", settings, "--allowedTools", tool], "", work, new Dictionary<string, string?>
+        {
+            ["CLAUDE_CONFIG_DIR"] = config, ["USERPROFILE"] = home, ["HOME"] = home, ["ANTHROPIC_API_KEY"] = "sk-ant-test-nexusrelay", ["ANTHROPIC_AUTH_TOKEN"] = null, ["CLAUDE_CODE_OAUTH_TOKEN"] = null,
+            ["ANTHROPIC_BASE_URL"] = $"http://localhost:{port}", ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["ENABLE_TOOL_SEARCH"] = "false", ["CLAUDE_CODE_SESSION_ID"] = null, ["CLAUDECODE"] = null,
+        }, timeoutS: 90), token);
+        api.Stop();
+        await serving;
+        var held = Reservations.Active(iso.Box());
+        Assert.True(held.Count == 1, $"no reservation: exit {ran.Code} {ran.Out} {ran.Err}");
+        Assert.Equal(session, held[0]["session"]?.ToString());
+    }
+
     [Fact]
     public void Claude_Code_session_registry_and_peer_key_keep_the_fields_the_relay_reads()
     {

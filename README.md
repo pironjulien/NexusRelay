@@ -186,7 +186,7 @@ one in service.
 | `inbox`, `read` | Unread messages; read one |
 | `track` | Where a message is: posted, rings, read, in progress, answered, late |
 | `close` | Close a topic (its conversations are archived) |
-| `reserve`, `release`, `reservations` | Reserve files before editing them, release them, list who holds what |
+| `reserve`, `release`, `reservations` | Reserve files before editing them (each Claude conversation holds its own), release them, list who holds what |
 | `file_reservation_paths`, `release_file_reservations` | The same reservations under the [mcp_agent_mail](https://github.com/Dicklesworthstone/mcp_agent_mail) names and parameters |
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
 | `status` | Unread counts, last wakes, bell threads, Codex link (app server), Antigravity sidecar, quotas |
@@ -296,6 +296,7 @@ the daemon's environment win.
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |
 | `NEXUS_RELAY_UPDATE_CHECK` | — | on | `0`: never look up the latest version |
 | `NEXUS_RELAY_HOST` | `host` | `all` | Who opens exchanges: `all` (every AI app, the default) or a single host (`claude`, `codex` or `antigravity`, never woken) |
+| `NEXUS_RELAY_ABSENT_AGENTS` | `absent_agents` | none | AI apps not used on this PC, e.g. `["codex"]`: nothing is sent to them and reviews are not widened to them (read at each use, no restart) |
 | `NEXUS_RELAY_LANG` | `lang` | `en` | Language of the texts agents receive (tool results, errors, wake text) and of the deployed instructions: `en` or `fr` |
 
 </details>
@@ -378,7 +379,9 @@ peer's change. On top of that, the edit hook takes an automatic **lease**: advis
 the tool call runs and released when it returns (success or failure), whatever the Git state of the file, or at the
 end of the turn; 10-minute safety expiry if no completion event comes. While another agent's edit tool runs on the same
 file, Claude receives a note naming it. Only an explicit exclusive `reserve()` (long multi-file work) refuses another
-holder's edit or commit.
+holder's edit or commit. For Claude, a holder is a conversation: the edit hook notes which conversation calls `reserve()` or
+`release()` (Claude Code sends the call's id to the server), so two conversations never share or end each other's
+reservations. When the other conversation is over, the refusal gives the id to release.
 
 <details><summary><b>Hooks and commit guard</b></summary>
 

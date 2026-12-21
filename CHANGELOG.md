@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-21
+
+### Added
+- `absent_agents` setting (or `NEXUS_RELAY_ABSENT_AGENTS`): the AI apps this PC does not use, e.g. `["codex"]`. A review
+  is no longer widened to them, a message to them is refused at once with the reason, they are never woken, `wait_reply`
+  and the Stop hook stop waiting for them, and `status()` says so. Read at each use: no restart.
+
+### Changed
+- Claude's reservations belong to a conversation. `reserve()` named only the agent, so any Claude conversation could edit
+  the files another one had reserved, take its reservation over, and end it with a `release()` without an id. The edit
+  hook now also notes which conversation calls a reservation tool: another conversation's edit, `reserve()` or commit is
+  refused, with the reservation's id for the case where that conversation is over, and `release()` ends only one's own.
+- Without a known conversation (Codex, Antigravity, a conversation opened before this version), `release()` without an id
+  is refused when several reservations could be meant, and lists them; two reservations of the same files with different
+  reasons stay two.
+
+### Fixed
+- A Codex turn that fails (signed out, refused plan or model) closes its request at once with Codex's own reason. It was
+  reported as started, repeated twice, then given up on as "Unread after three wakes".
+- A Codex database the relay cannot read is a warning in `status()` and `/health`, never a 503: a renamed column could
+  have the relay restarted in a loop, cut Antigravity's exchanges and stop the update check. Each housekeeping step now
+  runs whatever happens to the others, and neither that database nor Codex's `config.toml` can refuse an update any more.
+- Claude's Stop hook stops waiting for a request the relay has given up on, as `wait_reply` already did; it went on for up
+  to 55 minutes. An answer that comes after all still reaches the conversation, and a request the peer has opened since is
+  still waited for.
+- `status()` no longer opens the files of old wakes and deliveries, and reads a topic only for a recent incident. One that
+  still takes over a second writes to the relay's log which part was slow.
+
 ## [1.20.2] - 2026-12-18
 
 ### Fixed
@@ -1318,7 +1346,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/pironjulien/NexusRelay/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/pironjulien/NexusRelay/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/pironjulien/NexusRelay/compare/v1.19.1...v1.20.0

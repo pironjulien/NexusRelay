@@ -109,6 +109,11 @@ public static partial class EditGuard
                     $"{h["file"]?.GetValue<string>()} reserved by {h["agent"]?.GetValue<string>()} ({h["reason"]?.GetValue<string>()}) until {h["expires"]?.GetValue<string>()}",
                     $"{h["file"]?.GetValue<string>()} réservé par {h["agent"]?.GetValue<string>()} ({h["reason"]?.GetValue<string>()}) jusqu'à {h["expires"]?.GetValue<string>()}")));
             var firstHolder = hits[0]["agent"]?.GetValue<string>() ?? "";
+            if (hits[0]["same_agent"]?.GetValue<bool>() == true)
+            {
+                string hint = Reservations.SameAgentHint(hits[0]["id"]?.GetValue<string>());
+                return RelayPaths.Tr($"NexusRelay: {lines}. Do not edit it: {hint}", $"NexusRelay : {lines}. Ne pas le modifier : {hint}");
+            }
             return RelayPaths.Tr(
                 $"NexusRelay: {lines}. Do not edit it: ask {firstHolder} through the relay to release it, or wait",
                 $"NexusRelay : {lines}. Ne pas le modifier : demander à {firstHolder} par le relais de le libérer, ou attendre");
@@ -202,6 +207,12 @@ public static partial class EditGuard
                     tool: Invocation(agent, eventObj),
                     sessionEnded: finishSession);
                 Console.Out.Write("{}");
+                return 0;
+            }
+
+            if (ToolCaller.IsReservationTool(eventObj["tool_name"]?.ToString()))
+            {
+                ToolCaller.Remember(new RelayBox(), eventObj["tool_use_id"]?.ToString(), Session(eventObj));
                 return 0;
             }
 

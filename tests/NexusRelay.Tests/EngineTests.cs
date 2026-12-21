@@ -228,6 +228,9 @@ public sealed class EngineTests : IDisposable
             Assert.Equal(true, box.RingState(stale.Id)?["expired"]?.GetValue<bool>());
         }
         Assert.Single(results); Assert.True(box.HasEvent(current.Id, "livraison ratée"), "A current request is still delivered");
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", "agy");
+        Assert.Empty(new NativeSidecar(box, new NativeAgentApi([Path.Join(iso.Root, "missing-agentapi.exe")])).Step());   // declared absent: nothing handed to it
+        iso.Set("NEXUS_RELAY_ABSENT_AGENTS", null);
         Assert.DoesNotContain(new NativeSidecar(box, new NativeAgentApi([Path.Join(iso.Root, "missing-agentapi.exe")])).Step(), r => r["status"]?.ToString() == "delivered");
 
         // The sender sees it: track, status, wait_reply, and the recipient is told not to act on it.
@@ -504,6 +507,35 @@ public sealed class EngineTests : IDisposable
         Sqlite.Run(db, "DROP TABLE threads; CREATE TABLE threads(id TEXT,rollout_path TEXT,archived INTEGER);");
         var refused = Assert.Throws<RelayError>(() => AppSessions.CodexChats());
         Assert.Contains("threads lacks cwd", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_Codex_database_the_relay_cannot_read_never_makes_it_unhealthy()
+    {
+        // 21/12/2026: a column renamed by Codex answered 503 for good; the supervisor then restarted the relay in a loop,
+        // and the daily update check, run after it, never ran again.
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = iso.Box();
+        string db = Path.Join(iso.CodexHome, "state_5.sqlite");
+        Sqlite.Run(db, "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT);");
+        var stale = box.Post("claude", "antigravity", "Échue", "sante", extra: new JsonObject { ["due"] = "2026-10-20T07:00:00Z" });
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated test adapter"));
+        var previous = Console.Error; var error = new StringWriter();
+        Console.SetError(error);
+        try
+        {
+            runtime.Housekeep(); runtime.Housekeep();
+            runtime.Start();
+            Assert.True(AppTransport.Wait(() => runtime.HealthResponse()["status"]?.ToString() == "ok", 10), runtime.HealthResponse().ToJsonString());
+            Assert.Contains("threads lacks archived", runtime.Health()["warnings"]!["codex chats"]?.ToString(), StringComparison.Ordinal);
+            Assert.Equal("failed", box.State("codex-tidy")?["status"]?.ToString());
+            Assert.NotNull(RelayExpiry.Event(box, stale));   // the other steps ran
+            Assert.Single(error.ToString().Split('\n'), l => l.StartsWith("codex chats: ", StringComparison.Ordinal));
+            Sqlite.Run(db, "ALTER TABLE threads ADD COLUMN archived INTEGER;");
+            runtime.Housekeep();
+            Assert.Null(runtime.Health()["warnings"]);
+        }
+        finally { Console.SetError(previous); }
     }
 
     [Fact]

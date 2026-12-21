@@ -9,7 +9,7 @@ namespace NexusRelay;
 
 public static partial class RelayPaths
 {
-    public const string Version = "1.20.2";
+    public const string Version = "1.21.0";
     public static readonly string[] Agents = ["claude", "antigravity", "codex"];
     public const string User = "user";
     public static readonly string[] Parties = ["claude", "antigravity", "codex", "user"];
@@ -106,6 +106,19 @@ public static partial class RelayPaths
         if (string.Equals(raw, User, StringComparison.OrdinalIgnoreCase))
             return User;
         return NormalizeAgent(name);
+    }
+
+    /// <summary>Agents declared absent on this PC (setting absent_agents, or NEXUS_RELAY_ABSENT_AGENTS): no account or no
+    /// longer used. Nothing is sent to them, a review is not widened to them, they are never woken and status() says so.
+    /// Read at each use, so that a change applies without restarting the relay.</summary>
+    public static HashSet<string> AbsentAgents()
+    {
+        IEnumerable<string> names;
+        if (Environment.GetEnvironmentVariable("NEXUS_RELAY_ABSENT_AGENTS") is { Length: > 0 } listed)
+            names = listed.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries);
+        else
+            names = (RelaySettings.Load(RelaySettings.Files(Environment.GetEnvironmentVariable("NEXUS_RELAY_SOURCE_ROOT")))["absent_agents"] as JsonArray ?? []).Select(n => n?.ToString() ?? "");
+        return names.Select(n => Aliases.GetValueOrDefault(n.Trim())).OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
 
     public static string RelayHost()

@@ -145,7 +145,7 @@ public sealed class RelayRuntime : IDisposable
     private static readonly string[] Workers = ["codex", "antigravity", "claude", "rangement"];
     public static bool NeedsWake(RelayMessage message)
     {
-        if (message.To is not ("codex" or "antigravity" or "claude") || message.Info || message.Sender == message.To || message.To == RelayPaths.RelayHost()) return false;
+        if (message.To is not ("codex" or "antigravity" or "claude") || message.Info || message.Sender == message.To || message.To == RelayPaths.RelayHost() || RelayPaths.AbsentAgents().Contains(message.To)) return false;
         if ((RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) || !CodexSpace.AcceptsCreated(message.Created)) return false;
         if (message.ReplyTo is null) return true;
         if (message.To == "claude") return false; // A reply goes back to the Claude conversation that asked: its Stop hook (HostRewake) wakes it.
@@ -171,14 +171,7 @@ public sealed class RelayRuntime : IDisposable
                     if (name == "rangement")
                     {
                         if (tidyOverride is not null) tidyOverride();
-                        else
-                        {
-                            RelayExpiry.Sweep(box);
-                            WatchCodex();
-                            NativeUpdater.RefreshDue();
-                            box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box)));
-                            AppAutomation.StopIdleCodex();
-                        }
+                        else Housekeep();
                     }
                     else Step(name);
                 }
@@ -198,10 +191,45 @@ public sealed class RelayRuntime : IDisposable
             try { await Task.Delay(TimeSpan.FromSeconds(name == "rangement" ? 10 : 2), stop.Token); } catch (OperationCanceledException) { /* Stopping: the loop condition ends the worker. */ }
         }
     }
+    /// <summary>
+    /// The housekeeping steps, each on its own: one that fails does not keep the next ones from running. What only reads
+    /// Codex's files (its chats and journals, whose format is Codex's) never makes the relay unhealthy: it is a warning in
+    /// health and status, logged once per cause. A renamed column used to answer 503, have the supervisor restart the relay
+    /// in a loop, cut Antigravity's exchanges and stop the update check that would have brought the fix.
+    /// </summary>
+    public void Housekeep()
+    {
+        var broken = new List<Exception>();
+        void Do(Action step) { try { step(); } catch (Exception e) when (e is not OutOfMemoryException) { broken.Add(e); } } // Boundary: rethrown below, once every step has run.
+        Do(() => RelayExpiry.Sweep(box));
+        if (!RelayPaths.AbsentAgents().Contains("codex"))
+        {
+            Optional("codex chats", WatchCodex);
+            Optional("codex tidy-up", () => box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box))));
+        }
+        else warnings.Clear();
+        Do(() => NativeUpdater.RefreshDue());
+        Do(() => AppAutomation.StopIdleCodex());
+        if (broken.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(broken[0]).Throw();
+        if (broken.Count > 1) throw new AggregateException(broken);
+    }
+    private readonly ConcurrentDictionary<string, string> warnings = new();
+    private void Optional(string name, Action step)
+    {
+        try { step(); warnings.TryRemove(name, out _); }
+        catch (Exception e) when (e is not OutOfMemoryException) // Boundary: reported as a warning, the relay goes on.
+        {
+            string cause = $"{e.GetType().Name}: {e.Message}";
+            if (warnings.TryGetValue(name, out string? known) && known == cause) return;
+            warnings[name] = cause;
+            Console.Error.WriteLine($"{name}: {cause} (the rest of the relay goes on)");
+        }
+    }
     private static JsonObject WithAt(JsonObject result) { result["at"] = RelayBox.NowIso(); return result; }
     public JsonObject? Step(string agent)
     {
         double now = Reservations.Now();
+        if (agent == "codex") HaltFailedCodexTurns();
         var ready = new List<RelayMessage>();
         foreach (var pair in pending.ToArray())
         {
@@ -423,6 +451,22 @@ public sealed class RelayRuntime : IDisposable
             : "Sidecar ended without a word (killed or crashed) while Antigravity runs: restart Antigravity to start it again";
         return health;
     }
+    /// <summary>A Codex turn that failed closes its requests with Codex's own reason, whether they were read or not. Called
+    /// by the worker that wakes Codex, so that the wake is always recorded before the failure of its turn.</summary>
+    private void HaltFailedCodexTurns()
+    {
+        foreach (var (thread, ids, reason) in AppAutomation.TakeFailedCodexTurns())
+            foreach (var message in ids.Select(box.Get).OfType<RelayMessage>().Where(m => !m.Info && !box.Replies(m.Id).Any(r => r.Sender == "codex") && !box.HasEvent(m.Id, McpServer.CancelledKind) && McpServer.HaltedReason(box, m) is null))
+                HaltCodex(message, thread, reason, "app-server", dropChat: true);
+    }
+    private void HaltCodex(RelayMessage message, string? id, string reason, string via, bool dropChat)
+    {
+        box.Event(message.Id, "arrêt sur erreur", new() { ["conversation"] = id, ["reason"] = reason, ["via"] = via });
+        Journal.Note(message.Sender, "tour", "codex", "✗", null, reason, message.Id, via);
+        var ring = box.RingState(message.Id) ?? new(); ring["agent"] = "codex"; ring["incident"] = reason; ring["incident_at"] = RelayBox.NowIso(); ring["halt"] = true; box.SetRingState(message.Id, ring);
+        if (dropChat && box.TopicState(message.Topic, "codex")?["conversation"]?.ToString() == id)
+            box.SetTopicState(message.Topic, "codex", new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
+    }
     private void WatchCodex()
     {
         var chats = AppSessions.CodexChats();
@@ -442,11 +486,7 @@ public sealed class RelayRuntime : IDisposable
             var turn = AppSessions.CodexTurn(journal, since); double now = Reservations.Now();
             string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : !turn.Finished && turn.Last is double last && now - last >= 1200 ? "Turn silent for twenty minutes" : null;
             if (reason is null || box.Events(message.Id).Count != events.Count || box.Replies(message.Id).Any(r => r.Sender == "codex") || AppSessions.CodexTurn(journal, since) != turn) continue;
-            box.Event(message.Id, "arrêt sur erreur", new() { ["conversation"] = id, ["reason"] = reason, ["via"] = "journal Codex" });
-            Journal.Note(message.Sender, "tour", "codex", "✗", null, reason, message.Id, "journal Codex");
-            var ring = box.RingState(message.Id) ?? new(); ring["agent"] = "codex"; ring["incident"] = reason; ring["incident_at"] = RelayBox.NowIso(); ring["halt"] = true; box.SetRingState(message.Id, ring);
-            if (wake["conversation"]?.ToString() == id && box.TopicState(message.Topic, "codex")?["conversation"]?.ToString() == id && latest.GetValueOrDefault(id!) <= since + 3)
-                box.SetTopicState(message.Topic, "codex", new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
+            HaltCodex(message, id, reason, "journal Codex", dropChat: wake["conversation"]?.ToString() == id && latest.GetValueOrDefault(id!) <= since + 3);
         }
     }
     public JsonObject Health()
@@ -459,7 +499,9 @@ public sealed class RelayRuntime : IDisposable
             if (age > 420) { stuck.Add((JsonNode?)name); since[name] = Iso(at.Wall); }
         }
         foreach (var (name, at) in errorSince) if (errors.ContainsKey(name)) since[name] ??= Iso(at);
-        return new() { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
+        var health = new JsonObject { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
+        if (!warnings.IsEmpty) health["warnings"] = new JsonObject(warnings.Select(w => new KeyValuePair<string, JsonNode?>(w.Key, JsonValue.Create(w.Value)))); // Never part of the verdict.
+        return health;
     }
     private static string Iso(double at) => DateTimeOffset.FromUnixTimeMilliseconds((long)(at * 1000)).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
     public JsonObject HealthResponse()

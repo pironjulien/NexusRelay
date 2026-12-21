@@ -24,7 +24,10 @@ public static partial class AppAutomation
     private static CodexAppServer? codexServer;
     /// <summary>Turns the relay's app server is running: turn ID → thread ID. A turn ends with its <c>turn/completed</c>.</summary>
     private static readonly ConcurrentDictionary<string, string> CodexTurns = new();
-    private static readonly ConcurrentDictionary<string, byte> CodexEnded = new();
+    /// <summary>Ended turns: turn ID → why it failed, null when it completed.</summary>
+    private static readonly ConcurrentDictionary<string, string?> CodexEnded = new();
+    /// <summary>The messages each turn was started for, until its end is known.</summary>
+    private static readonly ConcurrentDictionary<string, (string Thread, string[] Messages)> CodexTurnMessages = new();
     private static double codexIdleSince = Reservations.Now();
     /// <summary>Replaces the real app server in tests.</summary>
     public static Func<CodexAppServer>? CodexServerFactory { get; set; }
@@ -38,18 +41,36 @@ public static partial class AppAutomation
         {
             if (codexServer is { Alive: true }) return codexServer;
             codexServer?.Dispose();
-            CodexTurns.Clear(); CodexEnded.Clear();
+            CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear();
             var server = CodexServerFactory?.Invoke() ?? CodexAppServer.Start(CodexAppServer.FindEngine()
                 ?? throw new RelayError("Codex engine not found: the Codex app (Microsoft Store) is not installed"));
             server.Notified += (method, parameters) =>
             {
                 if (method != "turn/completed" || parameters["turn"]?["id"]?.ToString() is not string turn) return;
-                CodexEnded[turn] = 0;
+                CodexEnded[turn] = parameters["turn"]!["status"]?.ToString() is "failed" or "interrupted"
+                    ? $"Codex turn {parameters["turn"]!["status"]}" + (TurnError(parameters["turn"]!["error"]) is { Length: > 0 } why ? $": {why}" : "")
+                    : null;
                 if (CodexTurns.TryRemove(turn, out _) && CodexTurns.IsEmpty) codexIdleSince = Reservations.Now();
             };
             codexIdleSince = Reservations.Now();
             return codexServer = server;
         }
+    }
+    private static string? TurnError(JsonNode? error)
+    {
+        string? text = error is JsonObject details ? details["message"]?.ToString() ?? details.ToJsonString() : error?.ToString();
+        return text is { Length: > 300 } ? text[..300] : text;
+    }
+    /// <summary>The turns that failed since the last call, with the messages they were started for. Codex signed out, a
+    /// refused plan or model: the turn starts, then fails before Codex reads anything. The reason used to be dropped, the
+    /// wake reported as started and repeated twice, then "Unread after three wakes".</summary>
+    public static List<(string Thread, string[] Messages, string Reason)> TakeFailedCodexTurns()
+    {
+        var failed = new List<(string, string[], string)>();
+        foreach (var (turn, started) in CodexTurnMessages.ToArray())
+            if (CodexEnded.TryGetValue(turn, out string? reason) && CodexTurnMessages.TryRemove(turn, out _) && reason is not null)
+                failed.Add((started.Thread, started.Messages, reason));
+        return failed;
     }
     /// <summary>Whether the relay's app server is still running a turn of this thread.</summary>
     public static bool CodexTurnRunning(string thread) => codexServer is { Alive: true } && CodexTurns.Values.Contains(thread);
@@ -68,7 +89,7 @@ public static partial class AppAutomation
         {
             if (codexServer is null) return false;
             if (codexServer.Alive && (!CodexTurns.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
-            codexServer.Dispose(); codexServer = null; CodexTurns.Clear(); CodexEnded.Clear();
+            codexServer.Dispose(); codexServer = null; CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear();
             return true;
         }
     }
@@ -125,7 +146,12 @@ public static partial class AppAutomation
             submitted = true;
             var turn = server.Request("turn/start", new() { ["threadId"] = thread, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) });
             string? turnId = turn["turn"]?["id"]?.ToString();
-            if (turnId is not null && !CodexEnded.ContainsKey(turnId)) CodexTurns[turnId] = thread;
+            if (turnId is not null)
+            {
+                CodexTurnMessages[turnId] = (thread, messages.Select(m => m.Id).ToArray());
+                CodexTurns[turnId] = thread;
+                if (CodexEnded.ContainsKey(turnId)) CodexTurns.TryRemove(turnId, out _); // Ended before it was noted.
+            }
             var result = AppTransport.Result("started");
             result["via"] = "app-server"; result["conversation"] = thread; result["turn"] = turnId;
             return result;

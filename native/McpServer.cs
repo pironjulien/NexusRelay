@@ -488,6 +488,7 @@ public sealed partial class McpServer
         }
         if (message.Info)
             return RelayPaths.Tr("for information (nobody is woken)", "pour info (personne n'est réveillé)");
+        if (RelayPaths.AbsentAgents().Contains(message.To)) return AbsentReason(message.To);
         if (!RelayRuntime.NeedsWake(message) && (message.To == RelayPaths.RelayHost() || message.To == "claude"))
             return RelayPaths.Tr("posted", "déposé");
 
@@ -585,8 +586,15 @@ public sealed partial class McpServer
         return now;
     }
 
+    /// <summary>Why an agent declared absent (setting absent_agents) gets nothing.</summary>
+    public static string AbsentReason(string agent) => RelayPaths.Tr(
+        $"{agent} is declared absent on this PC (absent_agents in ~\\.nexus\\nexus-relay\\settings.json)",
+        $"{agent} est déclaré absent sur ce PC (absent_agents dans ~\\.nexus\\nexus-relay\\settings.json)");
+
     private static string WakeNote(RelayMessage message)
     {
+        if (!message.Info && RelayPaths.AbsentAgents().Contains(message.To))
+            return AbsentReason(message.To);
         if (message.Info)
             return RelayPaths.Tr("for information: nobody is woken", "pour info : personne n'est réveillé");
         if (message.To == RelayPaths.RelayHost())
@@ -616,7 +624,7 @@ public sealed partial class McpServer
 
     #region Tool Implementations
 
-    public static JsonObject CallToolPayload(string toolName, JsonObject args, string? explicitAgent = null)
+    public static JsonObject CallToolPayload(string toolName, JsonObject args, string? explicitAgent = null, JsonNode? meta = null)
     {
         var late = new List<RelayMessage>();
         var watch = Stopwatch.StartNew();
@@ -626,7 +634,7 @@ public sealed partial class McpServer
             me = ResolveAgent(explicitAgent);
             box = new RelayBox();
             if (toolName != "wait_reply") late = CollectLateReplies(me, box);
-            var result = ExecuteTool(toolName, args, me, box);
+            var result = ExecuteTool(toolName, args, me, box, meta);
             if (toolName == "wait_reply") late = CollectLateReplies(me, box);
             if (result["status"] is null)
                 result["status"] = "success";
@@ -656,8 +664,9 @@ public sealed partial class McpServer
         return [];
     }
 
-    private static JsonObject ExecuteTool(string toolName, JsonObject args, string me, RelayBox box)
+    private static JsonObject ExecuteTool(string toolName, JsonObject args, string me, RelayBox box, JsonNode? meta)
     {
+        string? session = ToolCaller.IsReservationTool(toolName) ? ToolCaller.SessionOf(box, meta) : null;
         return toolName switch
         {
             "send" => ToolSend(args, me, box),
@@ -669,11 +678,11 @@ public sealed partial class McpServer
             "cancel" => ToolCancel(args, me, box),
             "wait_reply" => ToolWaitReply(args, me, box),
             "track" => ToolTrack(args, box),
-            "reserve" => ToolReserve(args, me, box),
-            "release" => ToolRelease(args, me, box),
+            "reserve" => ToolReserve(args, me, box, session),
+            "release" => ToolRelease(args, me, box, session),
             "reservations" => ToolReservations(box),
-            "file_reservation_paths" => ToolFileReservationPaths(args, me, box),
-            "release_file_reservations" => ToolReleaseFileReservations(args, me, box),
+            "file_reservation_paths" => ToolFileReservationPaths(args, me, box, session),
+            "release_file_reservations" => ToolReleaseFileReservations(args, me, box, session),
             "search" => ToolSearch(args, box),
             "summary" => ToolSummary(args, box),
             "status" => ToolStatus(me, box),
@@ -694,6 +703,9 @@ public sealed partial class McpServer
         var targets = rawRecipients.Select(RelayPaths.NormalizeAgent).Distinct(StringComparer.Ordinal).ToList();
         if (targets.Count == 0)
             throw new RelayError(RelayPaths.Tr("to: one agent, or a list of agents", "to : un agent, ou une liste d'agents"));
+        var absentAgents = RelayPaths.AbsentAgents();
+        if (targets.FirstOrDefault(absentAgents.Contains) is string absent)
+            throw new RelayError(AbsentReason(absent) + RelayPaths.Tr("; nothing sent", " ; rien n'est envoyé"));
 
         var text = args["text"]?.GetValue<string>() ?? "";
         var topic = args["topic"]?.GetValue<string>();
@@ -711,7 +723,7 @@ public sealed partial class McpServer
         if (!info && (reviewArg ?? AsksReview(text)))
         {
             extra["review"] = true;
-            foreach (var agent in RelayPaths.Agents.Where(a => a != me && !targets.Contains(a, StringComparer.Ordinal)))
+            foreach (var agent in RelayPaths.Agents.Where(a => a != me && !absentAgents.Contains(a) && !targets.Contains(a, StringComparer.Ordinal)))
             {
                 widened.Add(agent);
                 targets.Add(agent);
@@ -1186,13 +1198,23 @@ public sealed partial class McpServer
     private static string? Unavailable(RelayBox box, RelayMessage message)
     {
         var events = box.Events(message.Id);
-        if (HaltedReason(box, message) is string halted) return halted;
+        if (GivenUpReason(box, message) is string givenUp) return givenUp;
         if (ToolErrors(box, message) is JsonObject blocked && AppTransport.Truth(blocked["ended"])) return blocked["hint"]?.ToString() ?? blocked["reason"]?.ToString();
-        var ring = box.RingState(message.Id);
-        if (!AppTransport.Truth(ring?["halt"]) && ring?["incident"]?.ToString() is string incident) return incident;
         if (!box.IsRead(message) && ClaudeVerdict(box, message) is string verdict) return verdict;
         if (!box.IsRead(message) && !events.Any(e => e["kind"]?.ToString() == "en cours")) return message.To == "codex" ? AppSessions.CodexQuota(100) : message.To == "antigravity" ? AppSessions.AntigravityQuota(box, 0) : null;
         return null;
+    }
+    /// <summary>Why the relay no longer expects an answer to a request: its turn stopped, its wakes ended in an incident, or
+    /// its recipient is declared absent. The same answer for wait_reply and for Claude's Stop hook, which used to keep
+    /// waiting up to 55 minutes for a request wait_reply already called unavailable.</summary>
+    public static string? GivenUpReason(RelayBox box, RelayMessage message)
+    {
+        if (HaltedReason(box, message) is string halted) return halted;
+        if (RelayPaths.AbsentAgents().Contains(message.To)) return AbsentReason(message.To);
+        // An incident says that no wake got the message read: a peer that opened it since is working on it.
+        if (box.IsRead(message) || box.HasEvent(message.Id, "en cours")) return null;
+        var ring = box.RingState(message.Id);
+        return !AppTransport.Truth(ring?["halt"]) ? ring?["incident"]?.ToString() : null;
     }
     public static string? HaltedReason(RelayBox box, RelayMessage message)
     {
@@ -1209,14 +1231,19 @@ public sealed partial class McpServer
     private static JsonArray Incidents(RelayBox box)
     {
         var found = new Dictionary<string, string>();
-        foreach (var (id, ring) in box.RingStates()) if (ring["incident"]?.ToString() is string reason) found[id] = reason;
-        foreach (var (id, _, claim) in box.AllClaims()) if (RelayBox.ClaimLabel(claim) == "uncertain") found.TryAdd(id, claim["reason"]?.ToString() ?? "Delivery uncertain; never replayed");
+        // A file last written before the oldest incident still shown cannot hold one: it is not even opened (700 rings and
+        // 270 claims were read at each status).
+        var since = DateTime.UtcNow.AddSeconds(-IncidentKeepSeconds);
+        foreach (var (id, ring) in box.RingStates(since)) if (ring["incident"]?.ToString() is string reason) found[id] = reason;
+        foreach (var (id, _, claim) in box.AllClaims(writtenSince: since)) if (RelayBox.ClaimLabel(claim) == "uncertain") found.TryAdd(id, claim["reason"]?.ToString() ?? "Delivery uncertain; never replayed");
         bool Active(RelayMessage? message)
         {
-            if (message is null || CancelledEvent(box, message) is not null || box.Replies(message.Id).Any(r => r.Sender == message.To)) return false;
+            if (message is null) return false;
             if (string.CompareOrdinal(message.Created, box.TopicState(message.Topic, "settled")?["at"]?.ToString() ?? "") < 0) return false;
             var ring = box.RingState(message.Id); double at = AppSessions.Epoch(ring?["incident_at"]?.ToString() ?? message.Created) ?? Reservations.Now();
             if (Reservations.Now() - at > IncidentKeepSeconds) return false;
+            // Last: Replies reads the whole topic.
+            if (CancelledEvent(box, message) is not null || box.Replies(message.Id).Any(r => r.Sender == message.To)) return false;
             if (AppTransport.Truth(ring?["halt"]) && HaltedReason(box, message) is null) return false;
             return true;
         }
@@ -1234,23 +1261,26 @@ public sealed partial class McpServer
         return res;
     }
 
-    private static JsonObject ToolReserve(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolReserve(JsonObject args, string me, RelayBox box, string? session)
     {
         var paths = ParseStringList(args["paths"]);
         var reason = args["reason"]?.GetValue<string>() ?? "";
         int ttlMin = args["ttl_min"] is JsonValue tv && tv.TryGetValue<int>(out int tm) ? tm : 60;
         bool exclusive = args["exclusive"]?.GetValue<bool>() ?? true;
-        return Reservations.Reserve(box, me, paths, reason, ttlMin, exclusive);
+        return Reservations.Reserve(box, me, paths, reason, ttlMin, exclusive, session);
     }
 
-    private static JsonObject ToolRelease(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolRelease(JsonObject args, string me, RelayBox box, string? session)
     {
         var id = args["id"]?.GetValue<string>();
-        var released = Reservations.Release(box, me, id, args["force"]?.GetValue<bool>() ?? false);
+        var released = Reservations.Release(box, me, id, args["force"]?.GetValue<bool>() ?? false, session);
         var arr = new JsonArray();
         foreach (var r in released)
             arr.Add((JsonNode?)r);
-        return new JsonObject { ["released"] = arr };
+        var result = new JsonObject { ["released"] = arr };
+        if (released.Count == 0)
+            result["note"] = RelayPaths.Tr("this conversation held no reservation; reservations() lists the others, release(id) ends one of them", "cette conversation ne tenait aucune réservation ; reservations() liste les autres, release(id) en termine une");
+        return result;
     }
 
     private static JsonArray ActiveReservationsArray(RelayBox box)
@@ -1270,7 +1300,7 @@ public sealed partial class McpServer
     private static JsonObject ToolReservations(RelayBox box)
         => new() { ["active"] = ActiveReservationsArray(box) };
 
-    private static JsonObject ToolFileReservationPaths(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolFileReservationPaths(JsonObject args, string me, RelayBox box, string? session)
     {
         var paths = ParseStringList(args["paths"]);
         var reason = (args["reason"]?.GetValue<string>() ?? "").Trim();
@@ -1279,10 +1309,10 @@ public sealed partial class McpServer
         int ttlSeconds = args["ttl_seconds"] is JsonValue tv && tv.TryGetValue<int>(out int ts) ? ts : 3600;
         int ttlMin = Math.Clamp((ttlSeconds + 59) / 60, 1, 1440);
         bool exclusive = args["exclusive"]?.GetValue<bool>() ?? true;
-        return Reservations.Reserve(box, me, paths, reason, ttlMin, exclusive);
+        return Reservations.Reserve(box, me, paths, reason, ttlMin, exclusive, session);
     }
 
-    private static JsonObject ToolReleaseFileReservations(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolReleaseFileReservations(JsonObject args, string me, RelayBox box, string? session)
     {
         var ids = ParseStringList(args["file_reservation_ids"]);
         var paths = ParseStringList(args["paths"]);
@@ -1296,17 +1326,17 @@ public sealed partial class McpServer
         {
             var wanted = paths.Select(Reservations.Clean).ToList();
             var mine = Reservations.Active(box)
-                .Where(r => r["agent"]?.GetValue<string>() == me &&
+                .Where(r => r["agent"]?.GetValue<string>() == me && r["session"]?.GetValue<string>() == session &&
                             ((r["paths"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "")
                                 .Any(a => wanted.Any(b => Reservations.Overlap(a, b))) ?? false))
-                .Select(r => r["id"]!.GetValue<string>())
                 .ToList();
-            foreach (var rid in mine)
+            if (session is null) Reservations.RefuseMixed(me, mine);
+            foreach (var rid in mine.Select(r => r["id"]!.GetValue<string>()))
                 released.AddRange(Reservations.Release(box, me, rid));
         }
         else
         {
-            released.AddRange(Reservations.Release(box, me));
+            released.AddRange(Reservations.Release(box, me, session: session));
         }
         var arr = new JsonArray();
         foreach (var r in released)
@@ -1475,37 +1505,60 @@ public sealed partial class McpServer
     private static JsonObject ToolStatus(string me, RelayBox box)
     {
         var agents = new JsonObject();
+        var absent = RelayPaths.AbsentAgents();
+        // Each part is timed: a slow status says in the relay's log which part was slow.
+        var watch = Stopwatch.StartNew(); var parts = new List<(string Name, long Ms)>(); long before = 0;
+        void Mark(string name) { parts.Add((name, watch.ElapsedMilliseconds - before)); before = watch.ElapsedMilliseconds; }
         foreach (var agent in RelayPaths.Agents)
         {
             var aObj = new JsonObject
             {
                 ["unread"] = box.Unread(agent).Count,
             };
+            if (absent.Contains(agent))
+            {
+                aObj["absent"] = true; aObj["note"] = AbsentReason(agent);
+                agents[agent] = aObj;
+                continue;
+            }
             if (agent is "codex" or "antigravity" or "claude")
                 aObj["last_wake"] = box.State($"wake-{agent}")?.DeepClone();
             agents[agent] = aObj;
         }
-        agents["claude"]!["relay_session"] = ClaudeInbox.Diagnose();
+        Mark("unread");
+        if (!absent.Contains("claude")) agents["claude"]!["relay_session"] = ClaudeInbox.Diagnose();
         if (box.State(HostRewake.CappedState) is JsonObject capped && capped["resolved_at"] is null)
             agents["claude"]!["rewake_capped"] = capped;
-        agents["codex"]!["link"] = AppAutomation.CodexLink();
-        agents["codex"]!["credits"] = AppSessions.CodexUsage();
-        agents["codex"]!["execution_space"] = CodexSpace.Configured();
-        agents["antigravity"]!["running"] = AppLifecycle.IsRunning("antigravity");
-        agents["antigravity"]!["tidy"] = box.State("agy-tidy");
-        agents["antigravity"]!["sidecar"] = RelayRuntime.SidecarHealth(box);
-        agents["antigravity"]!["credits"] = AppSessions.AntigravityUsage(box);
-        agents["antigravity"]!["unavailable"] = AppSessions.AntigravityQuota(box);
+        Mark("claude session");
+        if (!absent.Contains("codex"))
+        {
+            agents["codex"]!["link"] = AppAutomation.CodexLink();
+            Mark("codex link");
+            agents["codex"]!["credits"] = AppSessions.CodexUsage();
+            agents["codex"]!["execution_space"] = CodexSpace.Configured();
+            Mark("codex credits");
+        }
+        if (!absent.Contains("antigravity"))
+        {
+            agents["antigravity"]!["running"] = AppLifecycle.IsRunning("antigravity");
+            agents["antigravity"]!["tidy"] = box.State("agy-tidy");
+            agents["antigravity"]!["sidecar"] = RelayRuntime.SidecarHealth(box);
+            agents["antigravity"]!["credits"] = AppSessions.AntigravityUsage(box);
+            agents["antigravity"]!["unavailable"] = AppSessions.AntigravityQuota(box);
+        }
+        Mark("antigravity");
         var host = RelayPaths.RelayHost();
         var selftestArr = new JsonArray();
-        foreach (var to in Lists.Peers.Where(a => a != host))
+        foreach (var to in Lists.Peers.Where(a => a != host && !absent.Contains(a)))
         {
             var st = box.State($"selftest-{host}-{to}")?.DeepClone()
                 ?? new JsonObject { ["source"] = host, ["to"] = to, ["result"] = "non testé" };
             selftestArr.Add(st);
         }
 
-        return new JsonObject
+        var incidents = Incidents(box);
+        Mark("incidents");
+        var status = new JsonObject
         {
             ["me"] = me,
             ["host"] = host,
@@ -1513,13 +1566,18 @@ public sealed partial class McpServer
             ["bell"] = Runtime?.Health() ?? new JsonObject { ["missing"] = new JsonArray("codex", "antigravity", "claude", "rangement"), ["reason"] = "Background workers are hosted by the shared HTTP daemon" },
             ["en_cours"] = RelayActivity.Snapshot(),
             ["agents"] = agents,
-            ["incidents"] = Incidents(box),
+            ["incidents"] = incidents,
             ["reservations"] = ActiveReservationsArray(box),
             ["selftest"] = selftestArr,
             ["failures"] = box.State("failures")?["items"]?.DeepClone() ?? new JsonArray(),
             ["logs"] = Logs(),
         };
+        Mark("rest");
+        if (watch.ElapsedMilliseconds >= SlowStatusMs)
+            Console.Error.WriteLine($"status took {watch.ElapsedMilliseconds} ms: {string.Join(", ", parts.Where(p => p.Ms >= 20).Select(p => $"{p.Name} {p.Ms}"))}");
+        return status;
     }
+    private const long SlowStatusMs = 1000;
 
     /// <summary>The logs that exist on this PC, so an agent finds them without guessing: the daemon's output (under the
     /// workstation's supervisor ~\.nexus\daemons\nexus-relay.log, under the relay's own ~\.nexus\nexus-relay\daemon.log,
@@ -1729,7 +1787,7 @@ public sealed partial class McpServer
         using var activity = RelayActivity.Enter($"MCP {toolName}");
         if (activity is null) throw new RelayError("Daemon is restarting; reconnect and retry");
         var arguments = paramsObj["arguments"] as JsonObject ?? new JsonObject();
-        var payload = CallToolPayload(toolName, arguments, explicitAgent);
+        var payload = CallToolPayload(toolName, arguments, explicitAgent, paramsObj["_meta"]);
         var text = payload.ToJsonString(RelayBox.JsonOptions);
         bool ok = payload["status"]?.GetValue<string>() == "success";
         bool isTyped = TypedTools.Contains(toolName);

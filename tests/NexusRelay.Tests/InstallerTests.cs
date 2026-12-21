@@ -876,6 +876,25 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Empty(Directory.EnumerateDirectories(State, "bin.old-*"));
     }
 
+    [Fact]
+    public void What_Codex_changed_in_its_own_files_never_blocks_an_update()
+    {
+        // 21/12/2026: an unreadable Codex database refused the very version that would have fixed the reading of it.
+        Sandbox();
+        using var run = new Run();
+        Install(Package("one", "1"), run);
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT);");
+        File.WriteAllText(Path.Join(iso.CodexHome, "config.toml"), "= not toml [");
+        run.Out.GetStringBuilder().Clear();
+        Install(Package("two", "2"), run);
+        Assert.Equal("2", File.ReadAllText(Path.Join(LocalAppData, "NexusRelay", "app", "bin", "release.txt")));
+        Assert.Matches("WARNING: .*(earlier Codex chats|anciens chats Codex).*threads lacks", run.Out.ToString());
+        iso.Set("NEXUS_PACK", "1"); iso.Set("NEXUS_PACK_TARGETS", "codex,antigravity");
+        Install(Package("three", "3"), run, register: true);   // as get.ps1 runs it: declared to the others, a warning for Codex
+        Assert.Matches("WARNING: .*(not declared to Codex|pas déclaré à Codex)", run.Out.ToString());
+        Assert.Equal("= not toml [", File.ReadAllText(Path.Join(iso.CodexHome, "config.toml")));   // left as it is
+    }
+
     // 30/11/2026: Defender had quarantined the engine of the stable copy; the next update failed and the installer
     // announced "the previous installation was put back" over a bin folder without any engine.
     [Fact]

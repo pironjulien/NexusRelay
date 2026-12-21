@@ -823,13 +823,13 @@ public sealed partial class RelayBox
     public void SetRingState(string messageId, JsonObject data)
         => WriteState(Path.Combine(Root, "rings", $"{messageId}.json"), data);
 
-    public List<(string MessageId, JsonObject Data)> RingStates()
+    public List<(string MessageId, JsonObject Data)> RingStates(DateTime? writtenSince = null)
     {
         var folder = Path.Join(Root, "rings");
         if (!Directory.Exists(folder))
             return [];
         var list = new List<(string, JsonObject)>();
-        foreach (var (p, d) in Directory.EnumerateFiles(folder, "*.json").OrderBy(Path.GetFileName, StringComparer.Ordinal).Select(p => (p, ReadJson(p))).Where(item => item.Item2 is not null))
+        foreach (var (p, d) in Directory.EnumerateFiles(folder, "*.json").Where(p => writtenSince is null || File.GetLastWriteTimeUtc(p) >= writtenSince).OrderBy(Path.GetFileName, StringComparer.Ordinal).Select(p => (p, ReadJson(p))).Where(item => item.Item2 is not null))
             list.Add((Path.GetFileNameWithoutExtension(p), d!));
         return list;
     }
@@ -966,13 +966,13 @@ public sealed partial class RelayBox
     }
 
     // skip(messageId, attempt) leaves a claim out before its file is read (a watcher's finished claims).
-    public List<(string MessageId, int Attempt, JsonObject Claim)> AllClaims(Func<string, int, bool>? skip = null)
+    public List<(string MessageId, int Attempt, JsonObject Claim)> AllClaims(Func<string, int, bool>? skip = null, DateTime? writtenSince = null)
     {
         var folder = Path.Join(Root, "claims");
         if (!Directory.Exists(folder))
             return [];
         var all = new List<(string, int, JsonObject)>();
-        foreach (var msgId in Directory.EnumerateDirectories(folder).OrderBy(Path.GetFileName, StringComparer.Ordinal).Select(d => Path.GetFileName(d)))
+        foreach (var msgId in Directory.EnumerateDirectories(folder).Where(d => writtenSince is null || Directory.GetLastWriteTimeUtc(d) >= writtenSince).OrderBy(Path.GetFileName, StringComparer.Ordinal).Select(d => Path.GetFileName(d))) // Every write of a claim is a rename into its folder, which dates it.
         {
             foreach (var (n, c) in Claims(msgId, skip))
             {

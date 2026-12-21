@@ -96,7 +96,7 @@ public static partial class HostRewake
                 if (Superseded())
                     return 0;
                 var answered = pending.Where(m => AnswerOf(box, m) is not null).ToList();
-                var closed = pending.Where(m => !answered.Contains(m) && (box.HasEvent(m.Id, McpServer.CancelledKind) || box.HasEvent(m.Id, RelayExpiry.Kind) || McpServer.HaltedReason(box, m) is not null)).ToList();
+                var closed = pending.Where(m => !answered.Contains(m) && (box.HasEvent(m.Id, McpServer.CancelledKind) || box.HasEvent(m.Id, RelayExpiry.Kind) || McpServer.GivenUpReason(box, m) is not null)).ToList();
                 if (answered.Any(m => !AnswerOf(box, m)!.Info))
                     firstAnswer ??= Reservations.Now();   // an info answer closes its request silently: no partial wake
                 double now = Reservations.Now();
@@ -236,7 +236,9 @@ public static partial class HostRewake
     {
         var given = box.State("rewake-given-up") ?? new JsonObject();
         double now = Reservations.Now();
-        return ids.Where(id => given[id] is null).Select(box.Get).OfType<RelayMessage>()
+        // Given up on: said once, never waited for again; an answer that comes after all is still brought.
+        return ids.Select(box.Get).OfType<RelayMessage>()
+            .Where(m => given[m.Id] is null || AnswerOf(box, m) is { Info: false })
             .Where(m => m.Sender == me && !m.Info && m.To != me && m.Topic != "selftest")
             .Where(m => now - ParseEpoch(m.Created) <= MaxAgeSeconds)
             .Where(m => !box.HasEvent(m.Id, McpServer.CancelledKind))

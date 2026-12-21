@@ -211,6 +211,86 @@ public sealed class ReviewTests : IDisposable
     }
 
     [Fact]
+    public void A_request_the_relay_gave_up_on_ends_the_stop_hooks_wait_as_it_ends_wait_reply()
+    {
+        // 21/12/2026: wait_reply answered "unavailable" at once, the Stop hook went on waiting up to 55 minutes.
+        var box = iso.Box();
+        string lost = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Jamais prise", ["topic"] = "reveil-test" }, "claude")["id"]!.ToString();
+        box.SetRingState(lost, new() { ["agent"] = "antigravity", ["attempt"] = 3, ["incident"] = "Unread after three wakes", ["incident_at"] = RelayBox.NowIso() });
+        Assert.Equal("unavailable", Tool("wait_reply", new() { ["id"] = lost, ["timeout_s"] = 5 }, "claude")["status"]?.ToString());
+        string stop = Transcript(lost);
+        var woken = Native.Run(["--await-replies", "claude"], stop);
+        Assert.Equal(2, woken.Code);
+        Assert.Contains("Unread after three wakes", woken.Err);
+        Assert.Equal(0, Native.Run(["--await-replies", "claude"], stop).Code);   // said once
+        // The answer that comes after all still reaches the conversation.
+        Tool("reply", new() { ["id"] = lost, ["text"] = "Finalement, voici" }, "antigravity");
+        var late = Native.Run(["--await-replies", "claude"], stop);
+        Assert.Equal(2, late.Code);
+        Assert.Contains("Finalement, voici", late.Err);
+        Assert.Equal(0, Native.Run(["--await-replies", "claude"], stop).Code);
+
+        // Opened since its incident: the peer is working on it, nothing is given up.
+        string slow = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Prise tard", ["topic"] = "reveil-test" }, "claude")["id"]!.ToString();
+        box.SetRingState(slow, new() { ["agent"] = "antigravity", ["attempt"] = 3, ["incident"] = "Unread after three wakes", ["incident_at"] = RelayBox.NowIso() });
+        Assert.NotNull(McpServer.GivenUpReason(box, box.Get(slow)!));
+        Tool("read", new() { ["id"] = slow }, "antigravity");
+        Assert.Null(McpServer.GivenUpReason(box, box.Get(slow)!));
+    }
+
+    [Fact]
+    public void An_agent_declared_absent_gets_nothing_and_no_review_is_widened_to_it()
+    {
+        var box = iso.Box();
+        string before = Tool("send", new() { ["to"] = "codex", ["text"] = "Avant", ["topic"] = "absent" }, "claude")["id"]!.ToString();
+        string settings = Path.Join(iso.Home, ".nexus", "nexus-relay", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        File.WriteAllText(settings, """{"absent_agents": ["chatgpt", "inconnu"]}""");
+        Assert.Equal(["codex"], RelayPaths.AbsentAgents());
+
+        var review = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Relis src/a.cs:3", ["topic"] = "absent", ["review"] = true, ["repo"] = repo }, "claude");
+        Assert.Equal("success", review["status"]?.ToString());
+        Assert.Null(review["widened"]); Assert.Null(review["ids"]);
+        foreach (JsonNode to in new JsonNode[] { "codex", new JsonArray("antigravity", "codex") })
+        {
+            int count = box.All().Count;
+            var refused = Tool("send", new() { ["to"] = to, ["text"] = "Question", ["topic"] = "absent" }, "claude");
+            Assert.Equal("error", refused["status"]?.ToString());
+            Assert.Contains("absent_agents", refused["error"]?.ToString());
+            Assert.Equal(count, box.All().Count);   // nothing half sent
+        }
+        Assert.False(RelayRuntime.NeedsWake(box.Get(before)!));
+        Assert.Equal("unavailable", Tool("wait_reply", new() { ["id"] = before, ["timeout_s"] = 5 }, "claude")["status"]?.ToString());
+        var status = Tool("status", new(), "claude");
+        Assert.True(status["agents"]!["codex"]!["absent"]!.GetValue<bool>());
+        Assert.Null(status["agents"]!["codex"]!["credits"]);
+        Assert.DoesNotContain(status["selftest"]!.AsArray(), s => s!["to"]?.ToString() == "codex");
+        Assert.NotNull(status["agents"]!["antigravity"]!["sidecar"]);
+        File.WriteAllText(settings, "{}");
+        Assert.Empty(RelayPaths.AbsentAgents());   // read at each use: no restart
+    }
+
+    [Fact]
+    public void Status_shows_recent_unanswered_incidents_only()
+    {
+        var box = iso.Box();
+        string Lost(string text) { string id = Tool("send", new() { ["to"] = "antigravity", ["text"] = text, ["topic"] = "incidents" }, "claude")["id"]!.ToString(); box.SetRingState(id, new() { ["incident"] = "Unread after three wakes", ["incident_at"] = RelayBox.NowIso() }); return id; }
+        string open = Lost("Sans réponse"), answered = Lost("Répondue");
+        Tool("reply", new() { ["id"] = answered, ["text"] = "Voilà" }, "antigravity");
+        string old = Lost("Ancienne");
+        File.SetLastWriteTimeUtc(Path.Join(box.Root, "rings", old + ".json"), DateTime.UtcNow.AddDays(-4));
+        Assert.Equal([open], Tool("status", new(), "claude")["incidents"]!.AsArray().Select(i => i!["id"]!.ToString()));
+        // An old request whose incident is fresh (the PC stayed off for days, then the relay expired it) is shown.
+        const string away = "20261020T063043070-6597c8";
+        string source = Directory.EnumerateFiles(Path.Join(box.Root, "messages"), open + ".*.json").Single();
+        var copy = RelayBox.ReadJson(source)!;
+        copy["id"] = away; copy["created"] = "2026-10-20T06:30:43Z";
+        RelayBox.WriteState(source.Replace(open, away), copy);
+        box.SetRingState(away, new() { ["incident"] = "expirée", ["incident_at"] = RelayBox.NowIso() });
+        Assert.Contains(away, Tool("status", new(), "claude")["incidents"]!.AsArray().Select(i => i!["id"]!.ToString()));
+    }
+
+    [Fact]
     public void Wakes_in_a_row_stop_short_of_Claude_Codes_cap_and_leave_the_answers_in_the_inbox()
     {
         // Claude Code 2.1.333: after eight stop-hook continuations in a row without a tool call, the next wake is dropped,

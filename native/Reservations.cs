@@ -297,6 +297,16 @@ public static partial class Reservations
         return !string.IsNullOrEmpty(session) && !string.IsNullOrEmpty(theirs) && theirs != session;
     }
 
+    /// <summary>A conversation's name as reservations store it (trimmed, 120 characters at most), or null.</summary>
+    public static string? SessionKey(string? session)
+        => string.IsNullOrWhiteSpace(session) ? null : session.Trim()[..Math.Min(120, session.Trim().Length)];
+
+    /// <summary>What to do about a reservation held by another conversation of the same agent: that conversation cannot be
+    /// asked through the relay, and may be over (a cleared or restarted conversation has a new id).</summary>
+    public static string SameAgentHint(string? id) => RelayPaths.Tr(
+        $"held by another conversation of yours: leave these files to it; only if that conversation is over, release(id=\"{id}\")",
+        $"tenue par une autre de tes conversations : laisse-lui ces fichiers ; seulement si cette conversation est finie, release(id=\"{id}\")");
+
     public static string Holder(JsonObject record, string agent)
     {
         var recAgent = record["agent"]?.GetValue<string>() ?? "";
@@ -366,7 +376,7 @@ public static partial class Reservations
             dedup[Norm(p)] = Clean(p);
         }
         var wanted = dedup.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Value).ToList();
-        session = !string.IsNullOrWhiteSpace(session) ? session.Trim()[..Math.Min(120, session.Trim().Length)] : null;
+        session = SessionKey(session);
 
         lock (SyncLock)
         {
@@ -396,7 +406,8 @@ public static partial class Reservations
                 var rsn = c.Held["reason"]?.GetValue<string>() ?? "";
                 return RelayPaths.Tr(
                     $"{c.Mine} overlaps {c.Theirs}, reserved by {Holder(c.Held, agent)} ({rsn}) until {exp}",
-                    $"{c.Mine} recouvre {c.Theirs}, réservé par {Holder(c.Held, agent)} ({rsn}) jusqu'à {exp}");
+                    $"{c.Mine} recouvre {c.Theirs}, réservé par {Holder(c.Held, agent)} ({rsn}) jusqu'à {exp}")
+                    + (c.Held["agent"]?.GetValue<string>() == agent ? " — " + SameAgentHint(c.Held["id"]?.GetValue<string>()) : "");
             });
             var sep = RelayPaths.Tr("; ", " ; ");
             throw new RelayError(RelayPaths.Tr("reservation refused: ", "réservation refusée : ") + string.Join(sep, lines));
@@ -404,11 +415,16 @@ public static partial class Reservations
 
         double at = Now();
         var key = wanted.Select(Norm).ToList();
+        var trimmedReason = reason.Trim();
+        trimmedReason = trimmedReason[..Math.Min(300, trimmedReason.Length)];
+        // Without a conversation to tell them apart, two explicit reservations of the same files are one only when they
+        // give the same reason: another conversation's reservation is never taken over and renamed.
         JsonObject? same = Active(box, at)
             .Where(r => r["agent"]?.GetValue<string>() == agent
                 && (r["session"]?.GetValue<string>() ?? null) == session
                 && (r["automatic"]?.GetValue<bool>() ?? false) == automatic
-                && ((r["reason"]?.GetValue<string>() ?? "") == AutoReason) == (reason == AutoReason))
+                && ((r["reason"]?.GetValue<string>() ?? "") == AutoReason) == (reason == AutoReason)
+                && (automatic || session is not null || r["reason"]?.GetValue<string>() == trimmedReason))
             .FirstOrDefault(r => ((r["paths"] as JsonArray)?.Select(x => Norm(x!.GetValue<string>())).OrderBy(x => x, StringComparer.Ordinal).ToList() ?? []).SequenceEqual(key, StringComparer.Ordinal));
 
         var id = same?["id"]?.GetValue<string>()
@@ -425,8 +441,7 @@ public static partial class Reservations
         foreach (var w in wanted)
             pathsArray.Add((JsonNode?)w);
         record["paths"] = pathsArray;
-        var trimmedReason = reason.Trim();
-        record["reason"] = trimmedReason[..Math.Min(300, trimmedReason.Length)];
+        record["reason"] = trimmedReason;
         record["exclusive"] = exclusive;
         record["created"] = created;
         record["expires"] = Iso(expiresAt);
@@ -488,7 +503,9 @@ public static partial class Reservations
         }
     }
 
-    public static List<string> Release(RelayBox box, string agent, string? reservation = null, bool force = false)
+    /// <summary>Ends a reservation by its id, or without an id every one of this conversation. A caller whose conversation
+    /// is unknown may end its only reservation that way, never several: they may belong to different conversations.</summary>
+    public static List<string> Release(RelayBox box, string agent, string? reservation = null, bool force = false, string? session = null)
     {
         agent = RelayPaths.NormalizeParty(agent);
         // force: the host takes over, on the user's request, an absent agent's reservation; traced, files untouched.
@@ -497,11 +514,22 @@ public static partial class Reservations
         lock (SyncLock)
         {
             using var _ = BetweenProcesses(box);
-            return ReleaseLocked(box, agent, reservation, force);
+            return ReleaseLocked(box, agent, reservation, force, SessionKey(session));
         }
     }
 
-    private static List<string> ReleaseLocked(RelayBox box, string agent, string? reservation, bool force = false)
+    /// <summary>Several explicit reservations that name no conversation may be different conversations': never ended together.</summary>
+    public static void RefuseMixed(string agent, IEnumerable<JsonObject> held)
+    {
+        var explicitOnes = held.Where(r => !IsAutomatic(r)).ToList();
+        if (explicitOnes.Count < 2) return;
+        string listed = string.Join(" ; ", explicitOnes.Select(r => $"{r["id"]} ({r["reason"]})"));
+        throw new RelayError(RelayPaths.Tr(
+            $"release: {explicitOnes.Count} reservations of {agent} do not say which conversation made them; release yours by its id: {listed}",
+            $"release : {explicitOnes.Count} réservations de {agent} ne disent pas quelle conversation les a prises ; libère la tienne par son id : {listed}"));
+    }
+
+    private static List<string> ReleaseLocked(RelayBox box, string agent, string? reservation, bool force = false, string? session = null)
     {
         var held = Active(box);
         if (!string.IsNullOrEmpty(reservation))
@@ -532,7 +560,8 @@ public static partial class Reservations
         }
         else
         {
-            held = held.Where(r => r["session"] is null).ToList();
+            held = held.Where(r => r["agent"]?.GetValue<string>() == agent && r["session"]?.GetValue<string>() == session && !(session is not null && IsAutomatic(r))).ToList();
+            if (session is null) RefuseMixed(agent, held);
         }
 
         var done = new List<string>();
@@ -575,6 +604,8 @@ public static partial class Reservations
             {
                 list.Add(new JsonObject
                 {
+                    ["id"] = r["id"]?.GetValue<string>() ?? "",
+                    ["same_agent"] = r["agent"]?.GetValue<string>() == agent,
                     ["agent"] = Holder(r, agent),
                     ["reason"] = r["reason"]?.GetValue<string>() ?? "",
                     ["expires"] = r["expires"]?.GetValue<string>() ?? "",

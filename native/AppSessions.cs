@@ -283,7 +283,8 @@ public static partial class AppSessions
             }
             return new() { ["source"] = "journal Codex (lecture passive)", ["observed"] = readings["timestamp"]?.DeepClone(), ["windows"] = windows };
         }
-        catch (IOException) { return null; }
+        // Codex's own files: whatever changes in them, the relay only loses the quota.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException) { return null; }
     }
     public static string? CodexQuota(double usedPct = 95)
     {

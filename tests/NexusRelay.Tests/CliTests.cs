@@ -119,6 +119,67 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Two_claude_conversations_hold_their_own_reservations()
+    {
+        // 21/12/2026: reserve() named no conversation, so any Claude conversation could edit, take over and release
+        // what another one had reserved.
+        string folder = Path.Join(iso.Root, "produit"), target = Path.Join(folder, "a.cs");
+        Directory.CreateDirectory(folder);
+        var box = iso.Box();
+        int calls = 0;
+        JsonObject Call(string session, string tool, JsonObject args)
+        {
+            string id = $"toolu_{++calls}";
+            var hook = new JsonObject { ["session_id"] = session, ["tool_use_id"] = id, ["tool_name"] = "mcp__plugin_nexus-relay_nexus-relay__" + tool, ["tool_input"] = args.DeepClone() };
+            var ran = Native.Run(["--edit-guard", "claude"], hook.ToJsonString());
+            Assert.Equal((0, ""), (ran.Code, ran.Out));   // the call is neither changed nor approved
+            return McpServer.CallToolPayload(tool, args, "claude", new JsonObject { [ToolCaller.MetaKey] = id });
+        }
+        string Edit(string session) => Native.Run(["--edit-guard", "claude"], new JsonObject { ["session_id"] = session, ["tool_use_id"] = $"edit-{++calls}", ["tool_name"] = "Edit", ["tool_input"] = new JsonObject { ["file_path"] = target } }.ToJsonString()).Out;
+        JsonObject Paths(string reason) => new() { ["paths"] = new JsonArray(folder), ["reason"] = reason };
+
+        string first = Call("conv-a", "reserve", Paths("travail de A"))["id"]!.ToString();
+        Assert.Equal("conv-a", Reservations.Active(box).Single()["session"]?.ToString());
+        Assert.DoesNotContain("deny", Edit("conv-a"));
+        string refused = JsonNode.Parse(Edit("conv-b"))!["hookSpecificOutput"]!["permissionDecisionReason"]!.ToString();
+        Assert.Contains("travail de A", refused);
+        Assert.Contains($"release(id=\"{first}\")", refused);   // the way out when that conversation is over
+        var taken = Call("conv-b", "reserve", Paths("travail de B"));
+        Assert.Equal("error", taken["status"]?.ToString());
+        Assert.Contains(first, taken["error"]?.ToString());
+        var nothing = Call("conv-b", "release", new());
+        Assert.Empty(nothing["released"]!.AsArray());
+        Assert.NotNull(nothing["note"]);
+        Assert.Empty(Call("conv-b", "release_file_reservations", new() { ["paths"] = new JsonArray(folder) })["released"]!.AsArray());
+        Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == first);
+        // Asking again extends one's own; a release without an id ends one's own; by its id, one ends a finished conversation's.
+        Assert.Equal(first, Call("conv-a", "reserve", Paths("travail de A, suite"))["id"]?.ToString());
+        Assert.Equal([first], Call("conv-a", "release", new())["released"]!.AsArray().Select(r => r!.ToString()));
+        string left = Call("conv-a", "reserve", Paths("conversation finie"))["id"]!.ToString();
+        Assert.Equal([left], Call("conv-b", "release", new() { ["id"] = left })["released"]!.AsArray().Select(r => r!.ToString()));
+    }
+
+    [Fact]
+    public void Reservations_without_a_known_conversation_are_never_mixed_up()
+    {
+        var box = iso.Box();
+        string folder = Path.Join(iso.Root, "produit");
+        JsonObject Tool(string name, JsonObject args) => McpServer.CallToolPayload(name, args, "claude");
+        JsonObject Paths(string reason) => new() { ["paths"] = new JsonArray(folder), ["reason"] = reason };
+        string a = Tool("reserve", Paths("travail de A"))["id"]!.ToString();
+        Assert.Equal(a, Tool("reserve", Paths("travail de A"))["id"]?.ToString());   // extended
+        string b = Tool("reserve", Paths("travail de B"))["id"]!.ToString();
+        Assert.NotEqual(a, b);
+        var refused = Tool("release", new());
+        Assert.Equal("error", refused["status"]?.ToString());
+        Assert.Contains(a, refused["error"]?.ToString()); Assert.Contains(b, refused["error"]?.ToString());
+        Assert.Equal("error", Tool("release_file_reservations", new() { ["paths"] = new JsonArray(iso.Root) })["status"]?.ToString());
+        Assert.Equal(2, Reservations.Active(box).Count);
+        Tool("release", new() { ["id"] = a });
+        Assert.Equal([b], Tool("release", new())["released"]!.AsArray().Select(r => r!.ToString()));   // a single one: no doubt
+    }
+
+    [Fact]
     public void Edit_guard_lease_ends_with_the_last_parallel_call_or_the_turn()
     {
         Native.Git(iso.Root, "init", "-q");

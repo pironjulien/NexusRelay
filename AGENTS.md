@@ -61,6 +61,12 @@ These rules apply to Claude, Codex and Antigravity alike.
   documents them for terminal sessions only. Channels (`claude/channel`) need `--channels` per session, which the
   desktop app cannot pass. What reopens it: events allowed in Bypass and in the desktop app. Then the event first, and
   the current wake (inbox, Stop hook) when the message is still unread a few seconds later.
+- Whose reservation it is: Claude Code sends the tool call's id to MCP servers in `_meta` (`claudecode/toolUseId`,
+  undocumented, seen on 2.1.354) and gives the same id to the PreToolUse hook with the conversation; `ToolCaller` joins the
+  two. `ClaudeFormatTests` runs the whole call with the installed Claude Code and fails if the id goes. A hook's
+  `updatedInput` was not used: auto mode can deny a call changed without a permission decision.
+- What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
+  (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.
 - A bare YAML value containing `: ` in a SKILL.md front matter makes Antigravity reject the skill every 10 s; quote it.
 - Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts

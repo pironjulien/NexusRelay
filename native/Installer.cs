@@ -272,7 +272,11 @@ public sealed class Installer
 
         // --- Edit hook of Codex and Antigravity (the engine by its stable path): refuses a file reserved by another
         //     agent, reserves it otherwise. Claude Code has it through the nexus-relay plugin.
-        if (Registration.RegisterHooks(home, stableExe, backups) != 0) throw new InvalidOperationException(Tr("Edit hook incomplete (see above).", "Hook d'édition incomplet (voir ci-dessus)."));
+        //     Codex's own configuration, unreadable or changed by Codex, never blocks an update of the relay: the hook
+        //     lines already there call the stable path, which this update has just replaced.
+        var incomplete = Registration.IncompleteHooks(home, stableExe, backups);
+        if (incomplete.Contains("Codex")) Warn(Tr("Codex edit hook not declared (see above); the update goes on.", "Hook d'édition de Codex non déclaré (voir ci-dessus) ; la mise à jour continue."));
+        if (incomplete.Any(c => c != "Codex")) throw new InvalidOperationException(Tr("Edit hook incomplete (see above).", "Hook d'édition incomplet (voir ci-dessus)."));
         // Old hook relays (PowerShell to Python or native): no declaration calls them any more.
         InstallFiles.TryDeleteTree(Path.Join(state, "hooks"));
         host.Step("hooks");
@@ -297,7 +301,10 @@ public sealed class Installer
             }
             Environment.SetEnvironmentVariable("NEXUS_MCP_TOKEN", token);
             host.Out.Flush();
-            if (Registration.RegisterClients(home, options.Port, backups, agyResult.Length > 0 ? agyResult : null) != 0)
+            int declared = Registration.RegisterClients(home, options.Port, backups, agyResult.Length > 0 ? agyResult : null);
+            if (declared == Registration.CodexOnlyFailed)
+                Warn(Tr("The server is not declared to Codex (see above); the other apps are.", "Le serveur n'est pas déclaré à Codex (voir ci-dessus) ; les autres applis le sont."));
+            else if (declared != 0)
                 throw new InvalidOperationException(Tr("Declaration to the clients incomplete (see above).", "Déclaration aux clients incomplète (voir ci-dessus)."));
         }
         // Nexus pack: the NEXUS_PACK_RESULT line stays the last one.
@@ -341,7 +348,8 @@ public sealed class Installer
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            throw new InvalidOperationException(Tr("Checking the earlier Relay chats failed; none is claimed by its folder alone.", "Vérification des anciens chats Relay en échec ; aucune appropriation par dossier seul.") + " " + e.Message, e);
+            // Not a reason to refuse the version that may fix it: a chat is claimed later, by its journal's proof, when it is woken.
+            Warn(Tr("Checking the earlier Codex chats of the relay failed; none is claimed, the update goes on.", "Vérification des anciens chats Codex du relais en échec ; aucun n'est repris, la mise à jour continue.") + " " + e.Message);
         }
         finally { foreach (var (key, value) in prior) Environment.SetEnvironmentVariable(key, value); }
     }

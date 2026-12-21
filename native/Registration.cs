@@ -351,21 +351,24 @@ public static partial class Registration
         return $"declared in {path}";
     }
 
-    public static int RegisterHooks(string home, string exe, string backups)
+    public static int RegisterHooks(string home, string exe, string backups) => IncompleteHooks(home, exe, backups).Count > 0 ? 1 : 0;
+
+    /// <summary>Declares the edit hook to Codex and Antigravity; returns the clients where it failed.</summary>
+    public static List<string> IncompleteHooks(string home, string exe, string backups)
     {
         var targets = PackTargets();
-        bool failed = false;
+        var failed = new List<string>();
         foreach (var (client, pack, declare) in new (string, string, Func<string, string, string, string?>)[] { ("Codex", "codex", CodexHooks), ("Antigravity", "antigravity", AntigravityHooks) })
         {
             if (targets is not null && !targets.Contains(pack)) continue;
             string? result;
             try { result = declare(home, exe, backups); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { result = "failed: " + e.Message; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException) { result = "failed: " + e.Message; }
             if (result is null) continue;
             Console.WriteLine($"{client} (edit guard): {result}");
-            failed |= result.StartsWith("failed", StringComparison.Ordinal);
+            if (result.StartsWith("failed", StringComparison.Ordinal)) failed.Add(client);
         }
-        return failed ? 1 : 0;
+        return failed;
     }
 
     // ---------- MCP clients ----------
@@ -487,6 +490,8 @@ public static partial class Registration
         return "declared";
     }
 
+    /// <summary>Every client found is declared but Codex, whose own configuration could not be read or changed.</summary>
+    public const int CodexOnlyFailed = 2;
     public static int RegisterClients(string home, int port, string backups, string? antigravity)
     {
         var targets = PackTargets();
@@ -503,7 +508,9 @@ public static partial class Registration
         if (!found) Console.WriteLine("No AI client found (Claude Code, Codex, Antigravity): install one, then run the installer again.");
         if (Environment.GetEnvironmentVariable("NEXUS_PACK") == "1")
             Console.WriteLine("NEXUS_PACK_RESULT " + string.Join("; ", results.Select(r => $"{r.Client}={Short(r.Result)}")));
-        return results.Any(r => r.Result?.StartsWith("failed", StringComparison.Ordinal) == true) ? 1 : 0;
+        bool Failed((string Client, string? Result) r) => r.Result?.StartsWith("failed", StringComparison.Ordinal) == true;
+        if (!results.Any(Failed)) return 0;
+        return results.Where(Failed).All(r => r.Client == "Codex") && results.Any(r => r.Result is not null && !Failed(r)) ? CodexOnlyFailed : 1;
     }
 
     private static string? Option(string[] args, string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }

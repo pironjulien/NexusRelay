@@ -109,7 +109,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             box.SetState("sidecar-loop", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["runtime"] = "native" });
             loopBeat = Reservations.Now();
         }
-        if (AppTransport.EmergencyStop()) return [];
+        if (AppTransport.EmergencyStop() || RelayPaths.AbsentAgents().Contains("antigravity")) return [];
         if (AppSessions.AntigravityQuota(box) is string reason) { box.SetState("sidecar-paused", new() { ["at"] = RelayBox.NowIso(), ["reason"] = reason }); return []; }
         var pending = box.Unread("antigravity").Where(m =>
         {

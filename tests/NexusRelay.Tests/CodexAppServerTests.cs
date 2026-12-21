@@ -164,6 +164,34 @@ public sealed class CodexAppServerTests : IDisposable
         Assert.False(AppAutomation.CodexLink()["running"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // the turn ends before the relay has noted it
+    public void A_failed_turn_closes_its_request_with_codex_own_reason_and_is_not_repeated(bool atOnce)
+    {
+        // 21/12/2026: a turn refused for want of an account was reported as started, repeated twice, then lost as
+        // "Unread after three wakes": Codex's reason appeared nowhere.
+        void Fail() => fake.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = "thread-1", ["turn"] = new JsonObject { ["id"] = "turn-1", ["status"] = "failed", ["error"] = new JsonObject { ["message"] = "Not signed in" } } } });
+        if (atOnce) fake.Handler = (method, _) => { if (method == "turn/start") Fail(); return null; };
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        using var runtime = new RelayRuntime(box);
+        var message = box.Post("claude", "codex", "Question", "app-server-failed");
+        Assert.True(runtime.Ring(message));
+        JsonObject? wake = null;
+        Assert.True(AppTransport.Wait(() => (wake = runtime.Step("codex")) is not null, 10));
+        Assert.Equal("started", wake!["status"]?.ToString());
+        if (!atOnce) Fail();
+        Assert.True(AppTransport.Wait(() => { runtime.Step("codex"); return McpServer.HaltedReason(box, message) is not null; }, 10));
+        Assert.Contains("Not signed in", McpServer.StateOf(box, message));
+        Assert.Contains("Not signed in", McpServer.GivenUpReason(box, message));
+        Assert.Null(box.TopicState("app-server-failed", "codex")?["conversation"]);   // the next request opens another chat
+        box.SetRingState(message.Id, With(box.RingState(message.Id)!, "recheck_at", 0));
+        Assert.Null(runtime.Step("codex"));
+        Assert.Single(fake.Calls("turn/start"));
+    }
+    private static JsonObject With(JsonObject source, string key, JsonNode value) { var copy = (JsonObject)source.DeepClone(); copy[key] = value; return copy; }
+
     [Fact]
     public void Only_the_codex_engine_of_the_store_package_is_trusted()
     {
