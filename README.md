@@ -147,10 +147,10 @@ the effective setting.
 > installed Claude Code in an empty profile and fails when they change). A session in
 > *Bypass permissions* holds such messages, so keep the relay session in Auto, and pin it so that tidying up chats
 > never archives it. If the session holds or refuses a wake anyway, it tells the relay: `track`, `wait_reply` and
-> `status` then say "held" or "refused" instead of "woken", and a held wake is never sent twice. Turn **Remote Control** on for it: the app otherwise stops an idle session's process after its
-> turn, and with it the inbox (`status()` then shows `relay_session.open: false` and why). Claude Code turns Remote
-> Control off by itself when this PC signs in to another Claude account: turn it on again afterwards. Never clear the
-> session: clearing stops its process, and with it the inbox the daemon wakes it through.
+> `status` then say "held" or "refused" instead of "woken", and a held wake is never sent twice. **Remote Control** is
+> not needed. When the session's process has ended (`status()` then shows `relay_session.open: false` and why), open
+> the session and send it a message; if the app stops it again after its turn, turn Remote Control on for it. Never
+> clear the session: clearing stops its process, and with it the inbox the daemon wakes it through.
 
 A reply to a request a Claude conversation sent goes back to that conversation through its Stop hook, not to the relay
 session. Claude Code ends a turn after 8 such wakes in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`):

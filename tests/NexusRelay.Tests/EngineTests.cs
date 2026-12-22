@@ -162,12 +162,12 @@ public sealed class EngineTests : IDisposable
         Assert.False(RelayRuntime.NeedsWake(box.Post("codex", "claude", "Réponse", "claude-wake", replyTo: request.Id)), "A reply belongs to the asking Claude conversation (Stop hook)");
         Assert.Equal("deferred", ClaudeInbox.Wake([request])["status"]?.ToString());
         Assert.Equal("absent", ClaudeInbox.Diagnose()["state"]?.ToString());
-        // The session's entry left behind by a process that ended (Remote Control off or cut by another account's sign-in).
+        // The session's entry left behind by a process that ended (the app closed or stopped it).
         File.WriteAllText(Path.Join(sessions, "999998.json"), new JsonObject { ["pid"] = 999998, ["cwd"] = project, ["messagingSocketPath"] = @"\\.\pipe\cc-msg-" + new string('c', 32), ["updatedAt"] = 1797167837988 }.ToJsonString());
         var ended = ClaudeInbox.Diagnose();
         Assert.Equal("process ended", ended["state"]?.ToString());
         Assert.False(AppTransport.Truth(ended["open"]));
-        Assert.Contains("another Claude account", ended["hint"]?.ToString(), StringComparison.Ordinal);
+        Assert.Contains("send it a message", ended["hint"]?.ToString(), StringComparison.Ordinal);
         File.Delete(Path.Join(sessions, "999998.json"));
 
         string pipe = "cc-msg-" + Guid.NewGuid().ToString("N"), token = Guid.NewGuid().ToString("N");
@@ -178,8 +178,8 @@ public sealed class EngineTests : IDisposable
         Assert.Equal("local_test", ClaudeInbox.Find()?.HostSessionId);
         var open = ClaudeInbox.Diagnose();
         Assert.Equal("open", open["state"]?.ToString());
-        Assert.False(AppTransport.Truth(open["remote_control"]));   // no bridgeSessionId: its process ends after the next turn
-        Assert.Contains("Remote Control looks off", open["hint"]?.ToString(), StringComparison.Ordinal);
+        Assert.False(AppTransport.Truth(open["remote_control"]));   // no bridgeSessionId
+        Assert.Null(open["hint"]);   // an open session needs nothing, Remote Control or not (22/12/2026)
         File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = "1", ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1, ["bridgeSessionId"] = "session_test" }.ToJsonString());
         Assert.True(AppTransport.Truth(ClaudeInbox.Diagnose()["remote_control"]));
         Assert.Null(ClaudeInbox.Diagnose()["hint"]);

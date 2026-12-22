@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.2] - 2026-12-22
+
+### Changed
+- Claude's relay session no longer asks for Remote Control: the Claude app now keeps its process without it (woken after
+  an hour idle). `status()` gives no hint while the session is open, and says to send it a message when it has ended.
+
 ## [1.22.1] - 2026-12-22
 
 ### Changed
@@ -1399,7 +1405,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...HEAD
+[1.22.2]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...v1.22.2
 [1.22.1]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...v1.21.0
