@@ -307,6 +307,10 @@ the daemon's environment win, except `NEXUS_MCP_TOKEN`: a token file wins over i
 | `NEXUS_RELAY_CLAUDE_REOPEN` | — | on | `0`: never reopen Claude's closed relay session (see *Waking Claude*) |
 | `NEXUS_RELAY_HOST` | `host` | `all` | Who opens exchanges: `all` (every AI app, the default) or a single host (`claude`, `codex` or `antigravity`, never woken) |
 | `NEXUS_RELAY_LANG` | `lang` | `en` | Language of the texts agents receive (tool results, errors, wake text) and of the deployed instructions: `en` or `fr` |
+| `NEXUS_RELAY_CODEX_WORKSPACE` | `codex_workspace` | `~\.nexus\relay\codex-projet` | Folder where Codex's Relay conversations run |
+| `NEXUS_RELAY_CODEX_PROJECT` | `codex_project` | `NexusRelay` | Label of the Codex project, only shown by `status()` |
+| `NEXUS_RELAY_CODEX_PROJECT_ID` | `codex_project_id` | none | ID of the Codex project, only shown by `status()` |
+| `NEXUS_RELAY_WAKE_SINCE` | `wake_since` | none | ISO 8601 date: messages posted before it wake nobody |
 
 </details>
 
@@ -379,8 +383,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
   through its documented hooks, agentapi and Conversation API. After an app update, run `selftest`.
 - A relay turn runs in the relay's own Codex app server, not in the Codex app: it stops if the relay's daemon stops
   (update, sign-out), and the Codex app does not follow it live.
-- The host is never woken: it waits for answers with `wait_reply`. Claude Code is woken only through its relay
-  session (see *Waking Claude*), reopened when it is closed; without one, a message to Claude waits in its inbox.
+- A single configured host (`claude`, `codex` or `antigravity`) is never woken: it waits for answers with
+  `wait_reply`. Claude Code is woken only through its relay session (see *Waking Claude*), reopened when it is closed;
+  without one, a message to Claude waits in its inbox.
 
 ## Development
 

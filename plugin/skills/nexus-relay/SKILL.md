@@ -86,7 +86,8 @@ user writes during the exchange: stop and answer them.
 
 - Peer requests can wake Claude under `host: all` through the local inbox of its dedicated Relay Code session in
   `~\.nexus\relay\NexusRelay` (Auto mode, pinned; when its process has ended, `status()` shows
-  `relay_session.open: false`: a message in that session starts it again). Answers to your own requests return to the requesting conversation through
-  its Stop hook, or through `wait_reply` within the turn. A configured single host is not woken for new requests.
+  `relay_session.open: false`: the relay reopens the session itself at the next message that wakes Claude, never while
+  the Claude app is in front or Windows is locked; only when `relay_session.reopens` is `false` must the user open it and
+  send it a message). Answers to your own requests return to the requesting conversation through its Stop hook, or through `wait_reply` within the turn. A configured single host is not woken for new requests.
 - The relay archives only the conversations it opened itself in Codex and Antigravity, never the user's other chats, even
   in the same project.
