@@ -27,6 +27,6 @@
     <EmbeddedResource Include="ToolContracts.json" LogicalName="NexusRelay.ToolContracts.json" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Tomlyn" Version="2.11.2" />
+    <PackageReference Include="Tomlyn" Version="2.11.6" />
   </ItemGroup>
 </Project>
