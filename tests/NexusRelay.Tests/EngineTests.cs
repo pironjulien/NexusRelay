@@ -172,15 +172,15 @@ public sealed class EngineTests : IDisposable
 
         string pipe = "cc-msg-" + Guid.NewGuid().ToString("N"), token = Guid.NewGuid().ToString("N");
         int pid = Environment.ProcessId;
-        File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = "1", ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1 }.ToJsonString());
-        File.WriteAllText(Path.Join(sessions, $"{pid}.{new string('a', 64)}.key"), new JsonObject { ["peerToken"] = token, ["procStartFt"] = "1" }.ToJsonString());
+        File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = Native.ProcStart(), ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1 }.ToJsonString());
+        File.WriteAllText(Path.Join(sessions, $"{pid}.{new string('a', 64)}.key"), new JsonObject { ["peerToken"] = token, ["procStartFt"] = Native.ProcStart() }.ToJsonString());
         File.WriteAllText(Path.Join(sessions, "999999.json"), new JsonObject { ["pid"] = 999999, ["cwd"] = Path.Join(iso.Root, "elsewhere"), ["messagingSocketPath"] = @"\\.\pipe\cc-msg-" + new string('b', 32) }.ToJsonString());
         Assert.Equal("local_test", ClaudeInbox.Find()?.HostSessionId);
         var open = ClaudeInbox.Diagnose();
         Assert.Equal("open", open["state"]?.ToString());
         Assert.False(AppTransport.Truth(open["remote_control"]));   // no bridgeSessionId
         Assert.Null(open["hint"]);   // an open session needs nothing, Remote Control or not (22/12/2026)
-        File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = "1", ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1, ["bridgeSessionId"] = "session_test" }.ToJsonString());
+        File.WriteAllText(Path.Join(sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = Native.ProcStart(), ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1, ["bridgeSessionId"] = "session_test" }.ToJsonString());
         Assert.True(AppTransport.Truth(ClaudeInbox.Diagnose()["remote_control"]));
         Assert.Null(ClaudeInbox.Diagnose()["hint"]);
 

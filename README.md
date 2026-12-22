@@ -148,9 +148,17 @@ the effective setting.
 > *Bypass permissions* holds such messages, so keep the relay session in Auto, and pin it so that tidying up chats
 > never archives it. If the session holds or refuses a wake anyway, it tells the relay: `track`, `wait_reply` and
 > `status` then say "held" or "refused" instead of "woken", and a held wake is never sent twice. **Remote Control** is
-> not needed. When the session's process has ended (`status()` then shows `relay_session.open: false` and why), open
-> the session and send it a message; if the app stops it again after its turn, turn Remote Control on for it. Never
-> clear the session: clearing stops its process, and with it the inbox the daemon wakes it through.
+> not needed. Never clear the session: clearing stops its process, and with it the inbox the daemon wakes it through.
+>
+> **When the session is closed** (PC restarted, or its process stopped by the app), the next message that wakes Claude
+> reopens it: the daemon opens the session's own link (`claude://claude.ai/epitaxy/<session id>`, the id noted while the
+> session was alive), waits up to 20 s for its inbox, then wakes it. The Claude app then shows the relay session, so the
+> link is never opened while the Claude app is in front, nor while Windows is locked: the message is announced at your
+> next prompt there, and the wake is tried again. If the app comes in front of another window, that window gets its
+> place back, unless you went to the Claude app yourself. The link is opened at most once every five minutes, and no
+> longer after two failures in a row, until a relay session is seen alive again. `NEXUS_RELAY_CLAUDE_REOPEN=0` turns
+> this off. `status()` shows `relay_session.open`, `reopens`, and what to do when the relay cannot reopen it (session
+> never seen, deleted, or in another account): open it and send it a message.
 
 A reply to a request a Claude conversation sent goes back to that conversation through its Stop hook, not to the relay
 session. Claude Code ends a turn after 8 such wakes in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`):
@@ -295,6 +303,7 @@ the daemon's environment win, except `NEXUS_MCP_TOKEN`: a token file wins over i
 | `NEXUS_RELAY_HOME` | — | `~\.nexus\relay` | Room location |
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |
 | `NEXUS_RELAY_UPDATE_CHECK` | — | on | `0`: never look up the latest version |
+| `NEXUS_RELAY_CLAUDE_REOPEN` | — | on | `0`: never reopen Claude's closed relay session (see *Waking Claude*) |
 | `NEXUS_RELAY_HOST` | `host` | `all` | Who opens exchanges: `all` (every AI app, the default) or a single host (`claude`, `codex` or `antigravity`, never woken) |
 | `NEXUS_RELAY_LANG` | `lang` | `en` | Language of the texts agents receive (tool results, errors, wake text) and of the deployed instructions: `en` or `fr` |
 
@@ -368,7 +377,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - A relay turn runs in the relay's own Codex app server, not in the Codex app: it stops if the relay's daemon stops
   (update, sign-out), and the Codex app does not follow it live.
 - The host is never woken: it waits for answers with `wait_reply`. Claude Code is woken only through its relay
-  session (see *Waking Claude*); without it, a message to Claude waits in its inbox.
+  session (see *Waking Claude*), reopened when it is closed; without one, a message to Claude waits in its inbox.
 
 ## Development
 

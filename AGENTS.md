@@ -45,8 +45,16 @@ These rules apply to Claude, Codex and Antigravity alike.
 - Claude's relay session does not need Remote Control: with it off, the app kept its process and four wakes out of four
   were read, one after an hour idle (22/12/2026, 2.1.354; not tried after a restart of the app). In November the app
   stopped the process after its first turn without it: turn it on (`set_remote_control`) only if that comes back.
-  `clear_session` stops the process, and with it the inbox. `status()` (`agents.claude.relay_session`) and `selftest`
-  (`claude_session`) then say "process ended"; `remote_control` comes from `bridgeSessionId`, an undocumented field.
+  `clear_session` stops the process, and with it the inbox.
+- A closed relay session is reopened by its link, `claude://claude.ai/epitaxy/<hostSessionId>` (`ClaudeReopen`; measured
+  on 22/12/2026, app 19.39161.7: process back in 0.9 s, no message, no Remote Control; the app shows that session
+  instead of the current one, hence never while the Claude app is in front, nor while Windows is locked, when the window
+  in front is not known; a disconnected remote session counts as locked). The registry entry goes with the process:
+  the id is kept in the state `claude-session` while the session lives. Not measured: whether the app takes the
+  foreground, and a start with the Claude app closed; the daemon's log and the wake (`foreground_taken`) say it. Never
+  open a real link in a test (`Isolation` sets `NEXUS_RELAY_CLAUDE_REOPEN=0`).
+  `status()` (`agents.claude.relay_session`) and `selftest` (`claude_session`) say "process ended" when it is closed;
+  `remote_control` comes from `bridgeSessionId`, an undocumented field.
 - Claude Code 2.1.333 and later end a turn after 8 stop-hook continuations in a row without a tool call
   (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`), asyncRewake wakes included whatever their delay. The relay's Stop hook stops one
   wake short of it and leaves the answers unread in the inbox (state `rewake-capped`, shown by `status()`); a tool call

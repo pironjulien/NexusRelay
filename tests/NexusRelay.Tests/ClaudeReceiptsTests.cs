@@ -32,8 +32,8 @@ public sealed class ClaudeReceiptsTests : IDisposable
             Directory.CreateDirectory(Sessions); Directory.CreateDirectory(project);
             iso.Set("NEXUS_RELAY_CLAUDE_SESSIONS", Sessions); iso.Set("NEXUS_RELAY_CLAUDE_PROJECT", project);
             int pid = Environment.ProcessId;
-            File.WriteAllText(Path.Join(Sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = "1", ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1 }.ToJsonString());
-            File.WriteAllText(Path.Join(Sessions, ClaudeReceipts.KeyFileName(pid, pipe)), new JsonObject { ["peerToken"] = token, ["procStartFt"] = "1" }.ToJsonString());
+            File.WriteAllText(Path.Join(Sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = Native.ProcStart(), ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1 }.ToJsonString());
+            File.WriteAllText(Path.Join(Sessions, ClaudeReceipts.KeyFileName(pid, pipe)), new JsonObject { ["peerToken"] = token, ["procStartFt"] = Native.ProcStart() }.ToJsonString());
             loop = Task.Run(Serve);
         }
 

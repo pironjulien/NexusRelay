@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-22
+
+### Added
+- A message to Claude reopens its relay session when it is closed (PC restarted, or its process stopped by the Claude
+  app), then wakes it; until now it waited for the user. Never while the Claude app is in front or Windows is locked, at
+  most once every five minutes, and no longer after two failures in a row; if the app comes in front of another window,
+  that window gets its place back, unless the user went to the Claude app. `NEXUS_RELAY_CLAUDE_REOPEN=0`
+  turns it off; `status()` shows `relay_session.reopens`.
+
+### Fixed
+- A registry entry left by a Claude session that a power cut ended no longer passes for an open session when Windows has
+  given its process number to another program.
+
 ## [1.22.3] - 2026-12-22
 
 ### Fixed
@@ -1413,7 +1426,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.0...HEAD
+[1.23.0]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...v1.23.0
 [1.22.3]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...v1.22.3
 [1.22.2]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...v1.22.2
 [1.22.1]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...v1.22.1

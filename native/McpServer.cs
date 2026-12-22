@@ -606,7 +606,14 @@ public sealed partial class McpServer
                 "Claude is not woken (reply to a Claude conversation): its Stop hook brings it back",
                 "Claude n'est pas sonné (réponse à une conversation Claude) : son crochet Stop la lui rapporte");
         }
-        if (message.To == "claude" && ClaudeInbox.Diagnose()["open"]?.GetValue<bool>() != true)
+        var claude = message.To == "claude" ? ClaudeInbox.Diagnose() : null;
+        if (claude is not null && AppTransport.Truth(claude["reopens"]))
+        {
+            return RelayPaths.Tr(
+                "claude: its relay session is closed; the relay reopens it in the Claude app, then wakes it. While the user is in the Claude app, or Windows is locked, nothing is reopened: the message is announced at their next prompt and the wake is tried again every five minutes; track(id) confirms the pickup",
+                "claude : sa session relais est fermée ; le relais la rouvre dans l'appli Claude, puis le réveille. Tant que l'utilisateur est dans l'appli Claude ou que Windows est verrouillé, rien n'est rouvert : le message est annoncé à son prochain message et le réveil est retenté toutes les cinq minutes ; track(id) confirme la prise en charge");
+        }
+        if (claude is not null && !AppTransport.Truth(claude["open"]))
         {
             return RelayPaths.Tr(
                 "claude: no relay session is open in the Claude app (folder .nexus\\relay\\NexusRelay), so nothing wakes it now; the message waits in its inbox, is announced at the user's next prompt in any Claude conversation, and the wake is tried again every five minutes until the message expires",

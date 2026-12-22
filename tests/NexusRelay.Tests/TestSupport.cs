@@ -65,6 +65,7 @@ public sealed class Isolation : IDisposable
         Set("NEXUS_RELAY_CODEX_ENGINE", "none");
         Set("NEXUS_RELAY_KEYPAD_QUOTA", Path.Join(Root, "keypad-quota.json"));
         Set("NEXUS_RELAY_UPDATE_CHECK", "0");
+        Set("NEXUS_RELAY_CLAUDE_REOPEN", "0"); // No test opens a real claude:// link (ClaudeReopenTests has its own desktop).
         Set("NEXUS_RELAY_ABSENT_AGENTS", "none"); // The apps of the PC that runs the tests change nothing (CI has none).
     }
 
@@ -153,6 +154,13 @@ public static class Native
         var ran = Run(["--mcp", "--agent", agent, "--protocol-fixture"], payload);
         Assert.True(ran.Code == 0, ran.Err);
         return ran.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => JsonNode.Parse(l)!.AsObject()).ToList();
+    }
+
+    /// <summary>This process's start time as Claude Code writes it in a session's registry entry and key (a FILETIME).</summary>
+    public static string ProcStart()
+    {
+        using var self = Process.GetCurrentProcess();
+        return self.StartTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static int nextId = 1;

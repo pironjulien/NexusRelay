@@ -43,13 +43,24 @@ public static class ClaudeInbox
             try { entry = JsonNode.Parse(File.ReadAllText(file)) as JsonObject; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; } // Boundary: a registry entry being rewritten is skipped this round.
             if (entry?["cwd"]?.ToString() is not string cwd || RelayBox.PlainPath(cwd) != project) continue;
-            if (!int.TryParse(entry["pid"]?.ToString(), out int pid) || !RelayBox.PidAlive(pid)) continue;
+            if (!Alive(entry, out int pid)) continue;
             if (entry["messagingSocketPath"]?.ToString() is not string socket || PipeName(socket) is not string pipe) continue;
             if (Token(dir, pid, entry["procStart"]?.ToString()) is not string token) continue;
             double at = double.TryParse(entry["updatedAt"]?.ToString(), out double updated) ? updated : 0;
             candidates.Add((at, new(pid, pipe, token, entry["hostSessionId"]?.ToString())));
         }
         return candidates.OrderByDescending(c => c.At).Select(c => c.Session).FirstOrDefault();
+    }
+
+    /// <summary>The entry's process still runs: the pid is alive and started when the entry says (procStart, a FILETIME).
+    /// After a power cut the entry stays and Windows gives its pid to another program.</summary>
+    private static bool Alive(JsonObject entry, out int pid)
+    {
+        if (!int.TryParse(entry["pid"]?.ToString(), out pid) || !RelayBox.PidAlive(pid)) return false;
+        if (!long.TryParse(entry["procStart"]?.ToString(), out long started)) return true;
+        try { using var process = System.Diagnostics.Process.GetProcessById(pid); return process.StartTime.ToFileTimeUtc() == started; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; } // Boundary: it has just ended.
+        catch (System.ComponentModel.Win32Exception) { return true; } // Boundary: start time not readable, the pid alone decides.
     }
 
     /// <summary>
@@ -81,7 +92,7 @@ public static class ClaudeInbox
             return result;
         }
         result["open"] = false;
-        var alive = entries.Where(e => int.TryParse(e["pid"]?.ToString(), out int pid) && RelayBox.PidAlive(pid)).ToList();
+        var alive = entries.Where(e => Alive(e, out _)).ToList();
         if (alive.Count > 0)
         {
             var entry = alive[0];
@@ -94,7 +105,11 @@ public static class ClaudeInbox
         }
         result["state"] = entries.Count > 0 ? "process ended" : "absent";
         if (entries.Count > 0) result["last_seen"] = entries.Max(e => double.TryParse(e["updatedAt"]?.ToString(), out double at) ? at : 0) is double ms && ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) : null;
-        result["hint"] = (entries.Count > 0 ? "The relay session exists but its process has ended (the app closed or stopped it): messages wait in Claude's inbox. " : "") + reopen;
+        bool reopens = ClaudeReopen.Possible(new RelayBox());
+        result["reopens"] = reopens;
+        result["hint"] = reopens
+            ? "The relay session's process has ended: the relay reopens the session in the Claude app at the next message that wakes Claude, never while the Claude app is in front or Windows is locked."
+            : (entries.Count > 0 ? "The relay session exists but its process has ended (the app closed or stopped it): messages wait in Claude's inbox. " : "") + reopen;
         return result;
     }
 
@@ -163,9 +178,23 @@ public static class ClaudeInbox
     }
 
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
-    public static JsonObject Wake(List<RelayMessage> messages, ClaudeReceipts? receipts = null)
+    /// <summary>Wakes the relay session; <paramref name="reopen"/> brings it back first when its process has ended.</summary>
+    public static JsonObject Wake(List<RelayMessage> messages, ClaudeReceipts? receipts = null, ClaudeReopen? reopen = null)
     {
         var session = Find();
+        // A session that runs without an inbox or a key is not closed: its link would change nothing.
+        var opening = session is null && reopen is not null && Diagnose()["state"]?.ToString() is "process ended" or "absent" ? reopen.Open() : null;
+        session ??= opening?.Session;
+        var result = session is null && opening is not null ? AppTransport.Result("deferred", opening.Reason) : Wake(session, messages, receipts);
+        if (opening?.Front is ClaudeReopen.Front front)
+        {
+            result["reopened"] = opening.Session is not null; result["foreground_taken"] = front != ClaudeReopen.Front.Kept;
+            if (front != ClaudeReopen.Front.Kept) result["foreground_given_back"] = front == ClaudeReopen.Front.GivenBack;
+        }
+        return result;
+    }
+    private static JsonObject Wake(Session? session, List<RelayMessage> messages, ClaudeReceipts? receipts)
+    {
         if (session is null)
             return AppTransport.Result("deferred", RelayPaths.Tr(
                 "Claude's relay session is not open (Claude app, folder .nexus\\relay\\NexusRelay); the message waits in inbox",
