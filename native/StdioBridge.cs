@@ -47,12 +47,15 @@ public sealed class StdioBridge
     private readonly Stream output;
     private readonly TextWriter error;
     private readonly Uri url;
-    private readonly string? token;
+    private readonly Func<string?>? shared;
+    private volatile string? token;
     private volatile string? session;
 
-    public StdioBridge(HttpClient http, Stream output, TextWriter error, Uri url, string? token)
+    /// <param name="shared">Reads the token of the shared file, tried once when the daemon refuses <paramref name="token"/>:
+    /// read at that moment, an installation may have written it after this bridge started.</param>
+    public StdioBridge(HttpClient http, Stream output, TextWriter error, Uri url, string? token, Func<string?>? shared = null)
     {
-        this.http = http; this.output = output; this.error = error; this.url = url; this.token = token;
+        this.http = http; this.output = output; this.error = error; this.url = url; this.token = token; this.shared = shared;
     }
 
     /// <summary>Entry point of <c>--bridge &lt;url&gt;</c> on the process's own stdin, stdout and stderr.</summary>
@@ -70,16 +73,21 @@ public sealed class StdioBridge
         using var output = Console.OpenStandardOutput();
         var error = new StreamWriter(Console.OpenStandardError(), Utf8) { AutoFlush = true };
         await using (error.ConfigureAwait(false))
-            return await new StdioBridge(http, output, error, url, Token()).RunAsync(input).ConfigureAwait(false);
+            return await new StdioBridge(http, output, error, url, Token(), SharedToken).RunAsync(input).ConfigureAwait(false);
     }
 
     /// <summary>The local token: <c>NEXUS_MCP_TOKEN</c>, else the trimmed <c>~\.nexus\mcp-token.txt</c>, else none.</summary>
     public static string? Token()
     {
         string? token = Environment.GetEnvironmentVariable("NEXUS_MCP_TOKEN");
-        if (!string.IsNullOrWhiteSpace(token)) return token;
+        return string.IsNullOrWhiteSpace(token) ? SharedToken() : token;
+    }
+
+    private static string? SharedToken()
+    {
         string file = Path.Combine(RelayPaths.UserHome(), ".nexus", "mcp-token.txt");
-        return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
+        try { return File.Exists(file) ? File.ReadAllText(file).Trim() : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; /* The daemon's refusal then says it. */ }
     }
 
     /// <summary>Relays every line of <paramref name="input"/> until it ends, then closes the HTTP session.</summary>
@@ -114,9 +122,11 @@ public sealed class StdioBridge
         return 0;
     }
 
-    private void Authorize(HttpRequestMessage request)
+    private void Authorize(HttpRequestMessage request) => Authorize(request, token);
+
+    private void Authorize(HttpRequestMessage request, string? bearer)
     {
-        if (!string.IsNullOrEmpty(token)) request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        if (!string.IsNullOrEmpty(bearer)) request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
         if (session is not null) request.Headers.TryAddWithoutValidation("Mcp-Session-Id", session);
     }
 
@@ -124,11 +134,17 @@ public sealed class StdioBridge
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(message, Utf8, "application/json") };
-            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-            Authorize(request);
-            Modern(request, message);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            string? sent = token;
+            var first = await SendAsync(message, sent).ConfigureAwait(false);
+            // An app opened before an installation keeps the NEXUS_MCP_TOKEN of that time. A refused token means the
+            // daemon did nothing with the message: it is sent once more with the token of the shared file.
+            if (first.StatusCode == System.Net.HttpStatusCode.Unauthorized && shared?.Invoke() is { Length: > 0 } fresh && fresh != sent)
+            {
+                first.Dispose();
+                first = await SendAsync(message, fresh).ConfigureAwait(false);
+                if (first.StatusCode != System.Net.HttpStatusCode.Unauthorized) token = fresh;
+            }
+            using var response = first;
             if (response.Headers.TryGetValues("Mcp-Session-Id", out var ids)) foreach (string id in ids) session = id;
             if (!response.IsSuccessStatusCode)
             {
@@ -163,6 +179,15 @@ public sealed class StdioBridge
             while (root.InnerException is not null) root = root.InnerException;
             Fail(message, $"{Product} is not reachable on this PC ({root.Message}). Install or start it: ask the agent to follow the {Product} skill.");
         }
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string message, string? bearer)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(message, Utf8, "application/json") };
+        request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+        Authorize(request, bearer);
+        Modern(request, message);
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
     }
 
     /// <summary>MCP 2026-07-28 repeats the version, the method and the tool's name in the HTTP headers.</summary>

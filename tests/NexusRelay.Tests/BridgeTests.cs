@@ -114,6 +114,62 @@ public sealed class BridgeTests : IDisposable
         Assert.Equal("from-env", StdioBridge.Token());
     }
 
+    /// <summary>The token file is the truth, as in NexusAndroid: the supervisor hands the daemon the environment of the
+    /// logon, where NEXUS_MCP_TOKEN can still hold the value an installation has just replaced. Claude, restarted, sends
+    /// the new one and was refused until the next logon. The bridge of an Antigravity opened before does the opposite.</summary>
+    [Fact]
+    public void A_stale_NEXUS_MCP_TOKEN_never_wins_over_the_token_file()
+    {
+        string shared = Path.Join(iso.Home, ".nexus", "mcp-token.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(shared)!);
+        File.WriteAllText(shared, Daemon.Token + "\n");
+        string stale = new('s', 64);
+        using var daemon = new Daemon(env: new Dictionary<string, string?> { ["NEXUS_MCP_TOKEN"] = stale, ["NEXUS_MCP_TOKEN_FILE"] = shared });
+
+        using var current = daemon.Post("claude", Native.Rpc("ping"));
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+        using var refused = daemon.Post("claude", Native.Rpc("ping"), stale);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+
+        var bridged = Native.Run([StdioBridge.Flag, $"http://127.0.0.1:{daemon.Port}/mcp?agent=antigravity"],
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n", env: new Dictionary<string, string?> { ["NEXUS_MCP_TOKEN"] = stale });
+        Assert.NotNull(JsonNode.Parse(bridged.Out.Trim())!["result"]);
+    }
+
+    [Fact]
+    public void A_token_file_that_holds_no_token_leaves_the_environment_token()
+    {
+        iso.Set("NEXUS_MCP_TOKEN", " from-env ");
+        iso.Set("NEXUS_MCP_TOKEN_FILE", Path.Join(iso.Root, "missing.txt"));
+        Assert.Equal("from-env", McpServer.ConfiguredToken());
+        string file = Path.Join(iso.Root, "token.txt");
+        iso.Set("NEXUS_MCP_TOKEN_FILE", file);
+        foreach (string text in new[] { " \n", "too-short" })
+        {
+            File.WriteAllText(file, text);
+            Assert.Equal("from-env", McpServer.ConfiguredToken());
+        }
+    }
+
+    [Fact]
+    public void A_token_file_changed_after_the_bridge_started_is_read_at_the_refusal()
+    {
+        string file = "old";
+        var fake = new Fake((request, _) =>
+        {
+            file = "new";  // an installation writes it while the bridge runs
+            return request.Headers.Authorization?.Parameter == "new" ? Json("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}") : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        });
+        using var http = new HttpClient(fake);
+        using var output = new MemoryStream();
+        using var error = new StringWriter();
+        new StdioBridge(http, output, error, Url, "old", () => file).RunAsync(new StringReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")).GetAwaiter().GetResult();
+
+        Assert.Equal(["Bearer old", "Bearer new"], fake.Seen.Select(s => s.Auth));
+        Assert.Contains("\"result\"", Encoding.UTF8.GetString(output.ToArray()), StringComparison.Ordinal);
+        Assert.Equal("", error.ToString());
+    }
+
     [Fact]
     public void Native_bridge_process_relays_stdio_to_the_daemon()
     {

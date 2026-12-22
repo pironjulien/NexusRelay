@@ -1822,18 +1822,21 @@ public sealed partial class McpServer
         return 0;
     }
 
+    private const int MinTokenLength = 32;
+
+    /// <summary>The daemon's token: the file named by NEXUS_MCP_TOKEN_FILE (always set by the installer), else
+    /// NEXUS_MCP_TOKEN. The file wins: the variable the daemon inherits dates from the logon of its supervisor, and can
+    /// still hold a value the installer has replaced since. A file too short for a token does not count.</summary>
     public static string? ConfiguredToken()
     {
-        var token = (Environment.GetEnvironmentVariable("NEXUS_MCP_TOKEN") ?? "").Trim();
-        if (string.IsNullOrEmpty(token))
+        var tokenFile = Environment.GetEnvironmentVariable("NEXUS_MCP_TOKEN_FILE");
+        if (!string.IsNullOrWhiteSpace(tokenFile) && File.Exists(tokenFile))
         {
-            var tokenFile = Environment.GetEnvironmentVariable("NEXUS_MCP_TOKEN_FILE");
-            if (!string.IsNullOrWhiteSpace(tokenFile) && File.Exists(tokenFile))
-            {
-                try { token = File.ReadAllText(tokenFile, Encoding.UTF8).Trim(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Unreadable token file: keep the environment token. */ }
-            }
+            try { if (File.ReadAllText(tokenFile, Encoding.UTF8).Trim() is { Length: >= MinTokenLength } shared) return shared; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Unreadable token file: the environment token. */ }
         }
-        return string.IsNullOrEmpty(token) ? null : token;
+        var token = (Environment.GetEnvironmentVariable("NEXUS_MCP_TOKEN") ?? "").Trim();
+        return token.Length == 0 ? null : token;
     }
 
     private static bool CheckAuth(Dictionary<string, string> headers, string? expectedToken)
@@ -1861,7 +1864,7 @@ public sealed partial class McpServer
     {
         var expectedToken = ConfiguredToken();
         RestartPending = false;
-        if (expectedToken is null || expectedToken.Length < 32) throw new RelayError("NEXUS_MCP_TOKEN or NEXUS_MCP_TOKEN_FILE must provide at least 32 characters");
+        if (expectedToken is null || expectedToken.Length < MinTokenLength) throw new RelayError("NEXUS_MCP_TOKEN or NEXUS_MCP_TOKEN_FILE must provide at least 32 characters");
         using var runtime = runtimeOverride ?? new RelayRuntime();
         Runtime = runtime;
         runtime.Start();

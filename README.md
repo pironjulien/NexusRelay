@@ -284,13 +284,13 @@ with `selftest(to="codex")` and `selftest(to="antigravity")`.
 Read from `~\.nexus\nexus-relay\settings.json` (this PC), then from `settings.local.json` at the root of the
 installed folder (shared by the PCs of a synced install), key by key; values may use environment variables
 (`%LOCALAPPDATA%`, `%USERPROFILE%`...), and a list keeps the first existing `token_file`. Variables already set in
-the daemon's environment win.
+the daemon's environment win, except `NEXUS_MCP_TOKEN`: a token file wins over it.
 
 <details><summary><b>All settings</b></summary>
 
 | Variable (daemon) | `settings.json` key | Default | Purpose |
 |---|---|---|---|
-| `NEXUS_MCP_TOKEN` / `NEXUS_MCP_TOKEN_FILE` | `token_file` | — (required) | Bearer token of the local daemon |
+| `NEXUS_MCP_TOKEN` / `NEXUS_MCP_TOKEN_FILE` | `token_file` | — (required) | Bearer token of the local daemon; the file wins over the variable |
 | `NEXUS_RELAY_VAULTS` | `vaults` | none | Folders whose files are never attached to a message |
 | `NEXUS_RELAY_HOME` | — | `~\.nexus\relay` | Room location |
 | `NEXUS_JOURNAL_HOME` | — | `~\.nexus\journal` | Action log |

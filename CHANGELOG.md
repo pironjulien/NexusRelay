@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.3] - 2026-12-22
+
+### Fixed
+- `Token refused` (HTTP 401) for Claude or Codex after an installation that replaced an older `NEXUS_MCP_TOKEN`: the
+  daemon kept the value of the last sign-in, inherited from its supervisor, over the token file. The file now wins; an
+  app opened before the installation still has to be restarted. The Antigravity bridge does not: refused with the
+  variable's token, it reads `%USERPROFILE%\.nexus\mcp-token.txt` and tries once more.
+
 ## [1.22.2] - 2026-12-22
 
 ### Changed
@@ -1405,7 +1413,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...HEAD
+[1.22.3]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...v1.22.3
 [1.22.2]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...v1.22.2
 [1.22.1]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...v1.22.0
