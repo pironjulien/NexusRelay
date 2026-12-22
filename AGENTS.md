@@ -48,11 +48,21 @@ These rules apply to Claude, Codex and Antigravity alike.
   `clear_session` stops the process, and with it the inbox.
 - A closed relay session is reopened by its link, `claude://claude.ai/epitaxy/<hostSessionId>` (`ClaudeReopen`; measured
   on 22/12/2026, app 19.39161.7: process back in 0.9 s, no message, no Remote Control; the app shows that session
-  instead of the current one, hence never while the Claude app is in front, nor while Windows is locked, when the window
-  in front is not known; a disconnected remote session counts as locked). The registry entry goes with the process:
-  the id is kept in the state `claude-session` while the session lives. Not measured: whether the app takes the
-  foreground, and a start with the Claude app closed; the daemon's log and the wake (`foreground_taken`) say it. Never
-  open a real link in a test (`Isolation` sets `NEXUS_RELAY_CLAUDE_REOPEN=0`).
+  instead of the current one, hence never while the Claude app is in front). The registry entry goes with the process:
+  the id is kept in the state `claude-session` while the session lives. Measured the same day with this code:
+  - unlocked, another window in front: the app takes the foreground 0.4 s after the link, the window gets it back 62 ms
+    later; 3.4 s in all, watch included (the 2 s wait for a pause in typing was added since);
+  - locked (a disconnected remote session is): the app shows the session but its process does not start within 20 s,
+    hence never opened there; a lock during the wait counts no failure;
+  - a remote session whose own window is minimized: unlocked, `GetForegroundWindow` stays 0 and the process is back in
+    0.9 s. So the link is opened with no window in front, once 0 has lasted 1.5 s (it also reads 0 for an instant
+    between two windows) and unless the first window on screen is the Claude app or an elevation prompt is up (0 too:
+    `consent.exe` runs in the session).
+
+  Not measured: the link with the Claude app closed, which Windows should then start; the Claude app on another virtual
+  desktop (its window in front should switch desktops, the return to the user's window should switch back); the daemon's log and the wake
+  (`foreground_taken`) say what happened. Never open a real link in a test (`Isolation` sets
+  `NEXUS_RELAY_CLAUDE_REOPEN=0`).
   `status()` (`agents.claude.relay_session`) and `selftest` (`claude_session`) say "process ended" when it is closed;
   `remote_control` comes from `bridgeSessionId`, an undocumented field.
 - Claude Code 2.1.333 and later end a turn after 8 stop-hook continuations in a row without a tool call

@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A message to Claude reopens its relay session when it is closed (PC restarted, or its process stopped by the Claude
-  app), then wakes it; until now it waited for the user. Never while the Claude app is in front or Windows is locked, at
-  most once every five minutes, and no longer after two failures in a row; if the app comes in front of another window,
-  that window gets its place back, unless the user went to the Claude app. `NEXUS_RELAY_CLAUDE_REOPEN=0`
-  turns it off; `status()` shows `relay_session.reopens`.
+  app), then wakes it; until now it waited for the user. The link used may start the Claude app if it was quit. Never
+  while the Claude app is in front, Windows is locked or asking to approve an elevation, a full-screen app or a
+  presentation is running, or the user is typing; at most once every five minutes, and no longer after two failures in a row; if the app comes in front of
+  another window, that window gets its place back, unless the user went to the Claude app.
+  `NEXUS_RELAY_CLAUDE_REOPEN=0` turns it off; `status()` shows `relay_session.reopens`.
 
 ### Fixed
 - A registry entry left by a Claude session that a power cut ended no longer passes for an open session when Windows has

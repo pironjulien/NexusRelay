@@ -152,10 +152,11 @@ the effective setting.
 >
 > **When the session is closed** (PC restarted, or its process stopped by the app), the next message that wakes Claude
 > reopens it: the daemon opens the session's own link (`claude://claude.ai/epitaxy/<session id>`, the id noted while the
-> session was alive), waits up to 20 s for its inbox, then wakes it. The Claude app then shows the relay session, so the
-> link is never opened while the Claude app is in front, nor while Windows is locked: the message is announced at your
-> next prompt there, and the wake is tried again. If the app comes in front of another window, that window gets its
-> place back, unless you went to the Claude app yourself. The link is opened at most once every five minutes, and no
+> session was alive), waits up to 20 s for its inbox, then wakes it. The link may start the Claude app if you had quit
+> it. The app then shows the relay session, so the link is never opened while the Claude app is in front, while Windows
+> is locked or asks you to approve an elevation, over a full-screen app or a presentation, nor until you pause typing and
+> clicking for 2 s: the message is announced at your next prompt in Claude, and the wake is tried again. If the app comes
+> in front of another window, that window gets its place back, unless you went to the Claude app yourself. The link is opened at most once every five minutes, and no
 > longer after two failures in a row, until a relay session is seen alive again. `NEXUS_RELAY_CLAUDE_REOPEN=0` turns
 > this off. `status()` shows `relay_session.open`, `reopens`, and what to do when the relay cannot reopen it (session
 > never seen, deleted, or in another account): open it and send it a message.
@@ -352,7 +353,9 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 
 - **What is read**: the messages agents post, the files they explicitly attach, Codex's local
   session logs and database (to know when a relay chat's turn is over, and its quota) and Antigravity's settings page
-  (quota). No app window is read.
+  (quota). No app window is read. While Claude's closed session is being reopened (30 s at most), the relay looks at
+  whether five keys and buttons are pressed (left Alt, both Windows keys, left and right mouse buttons), to tell your
+  switching windows from the app coming in front by itself: nothing of it is noted or sent.
 - **Where it goes**: it talks only to 127.0.0.1 (its daemon, Antigravity's sidecar API) and to the Codex app
   server it starts (standard input and output), plus at
   most one anonymous request a day to

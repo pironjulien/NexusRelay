@@ -205,13 +205,13 @@ public sealed class RelayRuntime : IDisposable
         var broken = new List<Exception>();
         void Do(Action step) { try { step(); } catch (Exception e) when (e is not OutOfMemoryException) { broken.Add(e); } } // Boundary: rethrown below, once every step has run.
         Do(() => RelayExpiry.Sweep(box));
-        Do(() => ClaudeReopen.Remember(box));
+        Optional("claude session", () => ClaudeReopen.Remember(box));
         if (!InstalledApps.Absent().Contains("codex"))
         {
             Optional("codex chats", WatchCodex);
             Optional("codex tidy-up", () => box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box))));
         }
-        else warnings.Clear();
+        else { warnings.TryRemove("codex chats", out _); warnings.TryRemove("codex tidy-up", out _); }
         Do(() => { if (awake() - purgedAt >= 3600 || purgedAt == 0) { purgedAt = awake(); box.PurgeWorkFiles(); } });
         Do(() => AppAutomation.InterruptSilentTurns());
         Do(() => NativeUpdater.RefreshDue());

@@ -138,7 +138,7 @@ public static partial class AppLifecycle
     // compatible); the managed visitor travels in a GCHandle and an exception it raises is rethrown after the walk.
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool EnumWindows(delegate* unmanaged[Stdcall]<nint, nint, int> callback, nint parameter);
     private sealed class WindowWalk(Action<nint> visit) { public readonly Action<nint> Visit = visit; public Exception? Error; }
-    private static unsafe void ForEachWindow(Action<nint> visit)
+    internal static unsafe void ForEachWindow(Action<nint> visit)
     {
         var walk = new WindowWalk(visit);
         var handle = GCHandle.Alloc(walk);

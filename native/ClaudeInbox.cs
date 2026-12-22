@@ -185,11 +185,11 @@ public static class ClaudeInbox
         // A session that runs without an inbox or a key is not closed: its link would change nothing.
         var opening = session is null && reopen is not null && Diagnose()["state"]?.ToString() is "process ended" or "absent" ? reopen.Open() : null;
         session ??= opening?.Session;
-        var result = session is null && opening is not null ? AppTransport.Result("deferred", opening.Reason) : Wake(session, messages, receipts);
+        var result = opening?.Reason is string reason ? AppTransport.Result("deferred", reason) : Wake(session, messages, receipts);
         if (opening?.Front is ClaudeReopen.Front front)
         {
             result["reopened"] = opening.Session is not null; result["foreground_taken"] = front != ClaudeReopen.Front.Kept;
-            if (front != ClaudeReopen.Front.Kept) result["foreground_given_back"] = front == ClaudeReopen.Front.GivenBack;
+            if (front is ClaudeReopen.Front.GivenBack or ClaudeReopen.Front.NotGivenBack) result["foreground_given_back"] = front == ClaudeReopen.Front.GivenBack;
         }
         return result;
     }
