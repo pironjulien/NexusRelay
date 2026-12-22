@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.1] - 2026-12-22
+
+### Changed
+- Claude's guide says that the relay reopens its closed session by itself, and when the user still has to open it.
+- The README lists every setting, and says which host is never woken.
+- Tomlyn 2.11.6 reads and writes Codex's configuration.
+
 ## [1.23.0] - 2026-12-22
 
 ### Added
@@ -1427,7 +1434,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.1...HEAD
+[1.23.1]: https://github.com/pironjulien/NexusRelay/compare/v1.23.0...v1.23.1
 [1.23.0]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...v1.23.0
 [1.22.3]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...v1.22.3
 [1.22.2]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...v1.22.2
