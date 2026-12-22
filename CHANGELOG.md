@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.1] - 2026-12-22
+
+### Changed
+- Claude's guide says the host rule once, and that the relay archives only the conversations it opened itself, never the
+  user's other chats in the same project.
+- The instructions of the relay's own chats, in English and in French, say once and with its reason that nobody there
+  answers a question.
+
 ### Fixed
 - The provenance checks documented in the README work: they lacked `--signer-repo`, and failed on a genuine release.
 
@@ -1391,7 +1399,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.22.1...HEAD
+[1.22.1]: https://github.com/pironjulien/NexusRelay/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/pironjulien/NexusRelay/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/pironjulien/NexusRelay/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/pironjulien/NexusRelay/compare/v1.20.1...v1.20.2

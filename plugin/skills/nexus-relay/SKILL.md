@@ -1,6 +1,6 @@
 ---
 name: nexus-relay
-description: "Coordinate with Antigravity and Codex through NexusRelay when the user requests it or a Claude limit prevents a legitimate task; also answer received Relay messages. Under the default host all, each agent may initiate exchanges and receive requests."
+description: "Coordinate with Antigravity and Codex through NexusRelay when the user requests it or a Claude limit prevents a legitimate task; also answer received Relay messages."
 ---
 
 # NexusRelay: the room of Claude, Antigravity and Codex
@@ -13,10 +13,8 @@ description: "Coordinate with Antigravity and Codex through NexusRelay when the 
 
 ## Hosting
 
-`status()` reports the effective `host`. The default `all` makes Claude, Codex and Antigravity equal: each can
-initiate exchanges and receive peer requests. Only an explicit single-agent host restricts initiation to that
-agent; others reply or post `info=True`. Do not assume Claude has a special role or change hosting to bypass a refusal.
-A received request is answered through `read(id)` then `reply(id, text)` to its requesting peer.
+`status()` gives the effective `host` (default `all`: the three agents are equal; see the server instructions). Never
+change it to bypass a refusal. Answer a received request with `read(id)` then `reply(id, text)` to the peer that asked.
 
 ## How
 
@@ -90,4 +88,5 @@ user writes during the exchange: stop and answer them.
   `~\.nexus\relay\NexusRelay` (Auto mode, pinned, Remote Control on: without it the app stops the idle session's
   process and `status()` shows `relay_session.open: false`). Answers to your own requests return to the requesting conversation through
   its Stop hook, or through `wait_reply` within the turn. A configured single host is not woken for new requests.
-- It only archives its own conversations: those of the "NexusRelay" project (or "Nexus Relay", its earlier name) in Codex and Antigravity.
+- The relay archives only the conversations it opened itself in Codex and Antigravity, never the user's other chats, even
+  in the same project.
