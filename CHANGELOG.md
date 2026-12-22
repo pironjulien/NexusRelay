@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The provenance checks documented in the README work: they lacked `--signer-repo`, and failed on a genuine release.
+
 ## [1.22.0] - 2026-12-22
 
 ### Removed

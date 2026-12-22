@@ -78,7 +78,7 @@ Invoke-WebRequest "$r/get.ps1" -OutFile get.ps1
 Invoke-WebRequest "$r/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
 Select-String -Path SHA256SUMS.txt -Pattern 'get\.ps1'   # expected SHA-256
 (Get-FileHash get.ps1 -Algorithm SHA256).Hash            # must be the same
-gh attestation verify get.ps1 --repo pironjulien/NexusRelay   # optional: build provenance
+gh attestation verify get.ps1 --repo pironjulien/NexusRelay --signer-repo pironjulien/NexusSystem   # optional: build provenance
 powershell -NoProfile -ExecutionPolicy Bypass -File .\get.ps1
 ```
 
@@ -94,7 +94,7 @@ Run it again to update; the daemon also updates itself (see [Updates](#updates))
 Every release file has a Sigstore build provenance attestation (made by GitHub Actions, no key to manage):
 
 ```powershell
-gh attestation verify NexusRelay-win-x64.zip --repo pironjulien/NexusRelay
+gh attestation verify NexusRelay-win-x64.zip --repo pironjulien/NexusRelay --signer-repo pironjulien/NexusSystem
 ```
 
 </details>
