@@ -4,7 +4,7 @@
 
 These rules apply to Claude, Codex and Antigravity alike.
 
-- Reach a peer through the relay only (`send`/`reply`). Never its CLI (`codex exec`…) or app-server yourself, not even
+- Reach a peer through the relay (`send`/`reply`). Never its CLI (`codex exec`…) or app-server yourself, not even
   in the background, and never a "message to paste" for the user: both put the user's accounts at risk or make the user
   the relay. The relay's own engine is the one exception: it wakes Codex through Codex's official app server (the
   engine of the installed Codex app), in its own threads (16/12/2026, the user's decision: no debugging port on any app).
@@ -14,16 +14,19 @@ These rules apply to Claude, Codex and Antigravity alike.
 - A silent peer is restarted before giving up: `status()` / `track(id)`, then check its process and window; start the
   app if it is closed; if it is frozen (no redraw, input refused), close it cleanly (never kill the whole process tree)
   and start it again, then resend through the relay. Trigger: a first failed wake, or a ring not taken within 5 min.
-  Hand back only after that attempt, saying what was tried.
+  If the relay still fails after that, the only fallback is to act in the peer's app in the background (never its CLI or
+  app-server, never the user's focus, nothing that puts an account at risk); otherwise hand back, saying what was tried.
 - An agreement between agents fixes a plan, never the user's go-ahead. A trial that drives the user's apps (sending,
   picking a model, even a "mini-run") waits for the user's explicit approval and never starts during a pause the user
   decided. Close a debate with "plan only, nothing runs without the user's go-ahead".
-- Cross review only when the user asks for one (or in the cases of the nexus-relay skill), never after every change.
-  Both peers, independent opinions. Never trust a report ("100 % done"): read the diff, rerun the tests, prove each
-  defect with a test that fails on the old code. Never ask a model to grade the other agents (it caused an
-  oscillation loop).
-- The three agents may edit each other's configuration (CLAUDE.md, GEMINI.md, AGENTS.md, scripts) when useful, and
-  say so; flag a risky behaviour without turning it into a restrictive rule.
+- Cross review through the relay only when the user asks for one (or in the cases of the nexus-relay skill), never after
+  every change. The independent review RELEASING.md requires for a guardrail change is done by a fresh agent, unless the
+  user asks for the peers. Both peers, independent opinions. Never trust a report ("100 % done"): read the diff, rerun
+  the tests, prove each defect with a test that fails on the old code. Never ask a model to grade the other agents (it
+  caused an oscillation loop).
+- The three agents may edit each other's own configuration (scripts, hooks, repository instructions) when useful, and
+  say so. The common profile and its deployed copies (each agent's global CLAUDE.md, AGENTS.md, GEMINI.md) change only on
+  the user's explicit request. Flag a risky behaviour without turning it into a restrictive rule.
 
 ## Pitfalls
 
@@ -70,7 +73,6 @@ These rules apply to Claude, Codex and Antigravity alike.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.
-- A bare YAML value containing `: ` in a SKILL.md front matter makes Antigravity reject the skill every 10 s; quote it.
 - Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts
   again with it. `status()` and `selftest` give the reason (`sidecar.reason`, `stopped_at`).
 - Delivering peers' messages to Antigravity through its official sidecar and `agentapi` stays (the user's decision,
@@ -80,11 +82,9 @@ These rules apply to Claude, Codex and Antigravity alike.
 - Microsoft Defender (30/11/2026, 1.18.1 and 1.18.2 quarantined as `Trojan:Win32/Bearfoos.A!ml`): the verdict is tied
   to the exact file (one byte changed and the same engine runs), it comes minutes after the first runs (1.18.1 ran
   for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded a 23 KB data table
-  (Codex interface labels, removed in 1.20.0) as a resource: data of that kind stays a file beside the engine. Check a release in two steps
-  before pinning or installing it: download its zip with `gh release download` (no "Internet" mark), run
-  `NexusRelay.exe --version`, then `--install --prepare-only` and `--promote-only` with `USERPROFILE` and
-  `LOCALAPPDATA` set to a temporary folder (the engine copies itself and runs its copies; no task, no daemon), and
-  run those copies again 8 minutes later. Always without a window, never a file marked "Internet".
+  (Codex interface labels, removed in 1.20.0) as a resource: data of that kind stays a file beside the engine. No
+  waiting step before pinning or installing (the user's decision, RELEASING.md section 5): a quarantine is fixed in the
+  executable, in a new patch version, never with an exclusion.
 - The edit hooks of Codex and Antigravity must never be able to block editing. Codex takes a failed hook command as a
   refusal. Antigravity logs a hook that exits in error and ignores it (fail open; antigravity.google/docs/hooks says
   nothing of it, checked 13/12/2026): its only refusal is `"decision": "deny"` in the hook's JSON output, which is what
