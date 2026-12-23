@@ -492,6 +492,23 @@ public sealed class ProtocolTests : IDisposable
     }
 
     [Fact]
+    public void A_marker_whose_process_number_was_given_to_another_program_does_not_stop_an_update()
+    {
+        // 23/12/2026: after a restart of the PC, the closed sidecar's number was RuntimeBroker's, and 1.23.2 was refused.
+        Directory.CreateDirectory(iso.Relay);
+        string marker = Path.Join(iso.Relay, "sidecar-restart.pid");
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        void Mark(int pid, DateTime at) { File.WriteAllText(marker, pid.ToString(System.Globalization.CultureInfo.InvariantCulture)); File.SetLastWriteTimeUtc(marker, at); }
+        Mark(self.Id, self.StartTime.ToUniversalTime().AddMinutes(-1));
+        Assert.Null(RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
+        // A process of Windows, which cannot be read: only a marker older than the PC's last start proves its owner gone.
+        Mark(4, DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64).AddHours(-1));
+        Assert.Null(RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
+        Mark(4, DateTime.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
+    }
+
+    [Fact]
     public void Targeted_installer_restart_preserves_another_instance_on_another_port()
     {
         // The installer asks only the process named by the ownership marker, running the installed engine and owning

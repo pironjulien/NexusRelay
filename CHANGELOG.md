@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.3] - 2026-12-23
+
+### Fixed
+- An update no longer fails after a restart of the PC ("PID marker predates this process") when the process number of a
+  closed Antigravity sidecar, or of an ended daemon, has been given to another program.
+
 ## [1.23.2] - 2026-12-23
 
 ### Fixed
@@ -1443,7 +1449,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.2...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.3...HEAD
+[1.23.3]: https://github.com/pironjulien/NexusRelay/compare/v1.23.2...v1.23.3
 [1.23.2]: https://github.com/pironjulien/NexusRelay/compare/v1.23.1...v1.23.2
 [1.23.1]: https://github.com/pironjulien/NexusRelay/compare/v1.23.0...v1.23.1
 [1.23.0]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...v1.23.0
