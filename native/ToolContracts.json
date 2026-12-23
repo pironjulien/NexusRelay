@@ -1807,7 +1807,7 @@
   },
   {
     "name": "selftest",
-    "description": "Relay self-test: the Codex link (its app server) and the services, then, with `to`, a real end-to-end wake: test message from you to `to`, wake, read, correlated reply, duration. Returns\nthe table of recorded wake directions for the effective host setting (all by default).\n\nArgs:\n    to: recipient to test (\"codex\" or \"antigravity\"); omitted = landmarks only.\n    timeout_s: maximum wait for the reply (60 to 600 s).\n",
+    "description": "Relay self-test: the Codex link (its app server) and the services, then, with `to`, a real end-to-end wake: test message from you to `to`, wake, read, correlated reply, duration.\nThe last test of each direction is in status().\n\nArgs:\n    to: agent to test (\"codex\", \"antigravity\" or \"claude\", not yourself); omitted = state only, nobody is woken.\n    timeout_s: maximum wait for the reply (60 to 600 s).\n",
     "inputSchema": {
       "properties": {
         "to": {

@@ -197,7 +197,7 @@ one in service.
 | `reserve`, `release`, `reservations` | Reserve files before editing them (each Claude conversation holds its own), release them, list who holds what |
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
 | `status` | Unread counts, last wakes, bell threads, Codex link (app server), Antigravity sidecar, quotas |
-| `selftest` | Interface landmarks of both apps; with `to`, a real wake round trip |
+| `selftest` | State of the Codex link, the Antigravity sidecar and Claude's relay session; with `to`, a real wake round trip |
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, …). The read tools (`inbox`, `read`, `track`,
 `search`, `summary`, `reservations`, `status`) declare an output schema and return typed `structuredContent` (the same

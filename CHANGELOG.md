@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.2] - 2026-12-23
+
+### Fixed
+- `status()` shows the last `selftest` of each agent, Claude included, when every agent may open an exchange (`host`
+  `all`, the default): it always said "not tested", and said so in French whatever the language.
+- The message a `selftest` sends no longer claims an authorization in someone's name, which a woken agent could find
+  suspicious.
+- The README and the tool's description say what `selftest` really returns: the Codex link, the Antigravity sidecar and Claude's relay session.
+
 ## [1.23.1] - 2026-12-22
 
 ### Changed
@@ -1434,7 +1443,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.2...HEAD
+[1.23.2]: https://github.com/pironjulien/NexusRelay/compare/v1.23.1...v1.23.2
 [1.23.1]: https://github.com/pironjulien/NexusRelay/compare/v1.23.0...v1.23.1
 [1.23.0]: https://github.com/pironjulien/NexusRelay/compare/v1.22.3...v1.23.0
 [1.22.3]: https://github.com/pironjulien/NexusRelay/compare/v1.22.2...v1.22.3

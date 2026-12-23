@@ -1519,11 +1519,13 @@ public sealed partial class McpServer
         Mark("antigravity");
         var host = RelayPaths.RelayHost();
         var selftestArr = new JsonArray();
-        foreach (var to in Lists.Peers.Where(a => a != host && !absent.Contains(a)))
+        // ToolSelftest records each test under the agent that ran it: "all" is no agent, the last test of any of them is shown.
+        string[] testers = host == RelayPaths.DefaultHost ? RelayPaths.Agents : [host];
+        foreach (var to in RelayPaths.Agents.Where(a => a != host && !absent.Contains(a)))
         {
-            var st = box.State($"selftest-{host}-{to}")?.DeepClone()
-                ?? new JsonObject { ["source"] = host, ["to"] = to, ["result"] = "non testé" };
-            selftestArr.Add(st);
+            var st = testers.Select(from => box.State($"selftest-{from}-{to}")).OfType<JsonObject>().MaxBy(s => s["at"]?.ToString(), StringComparer.Ordinal)
+                ?? new JsonObject { ["source"] = host, ["to"] = to, ["result"] = RelayPaths.Tr("not tested", "non testé") };
+            selftestArr.Add((JsonNode?)st);
         }
 
         var incidents = Incidents(box);
@@ -1598,7 +1600,7 @@ public sealed partial class McpServer
         if (target is not ("codex" or "antigravity" or "claude") || target == me) throw new RelayError("This agent has no autonomous wake mechanism");
         if (Runtime is null) throw new RelayError("End-to-end wake tests require the shared HTTP daemon");
         var sent = ToolSend(new JsonObject { ["to"] = target, ["topic"] = "selftest", ["review"] = false,
-            ["text"] = "NexusRelay technical wake test authorized by Julien. Read this message and reply with the single text: NexusRelay wake confirmed. No files or other actions." }, me, box);
+            ["text"] = "NexusRelay technical wake test. Read this message and reply with the single text: NexusRelay wake confirmed. No files or other actions." }, me, box);
         string id = sent["id"]!.GetValue<string>();
         var record = new JsonObject { ["source"] = me, ["to"] = target, ["id"] = id, ["at"] = RelayBox.NowIso(), ["result"] = "started; use track or wait_reply for confirmation" };
         box.SetState($"selftest-{me}-{target}", record);

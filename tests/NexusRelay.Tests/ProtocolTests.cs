@@ -79,6 +79,30 @@ public sealed class ProtocolTests : IDisposable
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
+    /// <summary>With the default host (all), status() shows the last selftest of each direction, whoever ran it; the
+    /// message of a selftest names nobody and claims no authorization.</summary>
+    [Fact]
+    public void Status_shows_the_last_selftest_of_each_agent_with_the_default_host()
+    {
+        iso.Set("NEXUS_RELAY_LANG", "en");
+        using var daemon = new Daemon(env: new Dictionary<string, string?> { ["NEXUS_RELAY_HOST"] = "all" });
+        var box = iso.Box();
+        box.SetState("selftest-antigravity-codex", new() { ["source"] = "antigravity", ["to"] = "codex", ["at"] = "2026-01-01T00:00:00Z", ["result"] = "older" });
+        box.SetState("selftest-codex-claude", new() { ["source"] = "codex", ["to"] = "claude", ["at"] = "2026-01-02T00:00:00Z", ["result"] = "confirmed by recipient reply" });
+
+        string id = Native.Data(daemon.Rpc(Native.Call("selftest", new() { ["to"] = "codex", ["timeout_s"] = 1 }))!.AsObject())["test"]!["id"]!.ToString();
+        string text = box.Get(id)!.Text;
+        Assert.StartsWith("NexusRelay technical wake test.", text);
+        Assert.DoesNotContain("authorized", text);
+
+        var shown = Native.Data(daemon.Rpc(Native.Call("status"))!.AsObject())["selftest"]!.AsArray().ToDictionary(s => s!["to"]!.ToString(), s => s!);
+        Assert.Equal(["antigravity", "claude", "codex"], shown.Keys.Order());
+        Assert.Equal("claude", shown["codex"]["source"]?.ToString());
+        Assert.Equal(id, shown["codex"]["id"]?.ToString());
+        Assert.Equal("codex", shown["claude"]["source"]?.ToString());
+        Assert.Equal("not tested", shown["antigravity"]["result"]?.ToString());
+    }
+
     /// <summary>MCP Tasks: a client that declares the extension gets wait_reply as a task, polls tasks/get until the
     /// peer's answer is the result, and can cancel another wait; a client without it, or another agent, cannot.</summary>
     [Fact]
