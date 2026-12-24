@@ -21,12 +21,19 @@ public static partial class Journal
 {
     private static readonly object Gate = new();
 
-    [GeneratedRegex(@"[«""“'’(\[:{]")]
+    // What may quote a path or a value starts here. An apostrophe inside a word is no quote: French causes were cut to "L".
+    [GeneratedRegex(@"[«""“(\[:{]|(?<!\p{L})['’]|['’](?!\p{L})")]
     private static partial Regex Cut();
 
     // Known causes, from the most precise to the most general (wake and turn-watch reasons), French or English.
     private static readonly (Regex Pattern, string Label)[] Causes =
     [
+        // Refused calls first, matched from the start of the message: their reason stands after the colon where the cut
+        // stops, and the file or argument name that follows it must not pick another label.
+        (new(@"^(attachment refused|pièce jointe refusée)\s*: (file with several names|fichier à plusieurs noms)", RegexOptions.IgnoreCase), "lien dur"),
+        (new(@"^(attachment refused|pièce jointe refusée)\s*: (network share|partage réseau)", RegexOptions.IgnoreCase), "partage réseau"),
+        (new(@"^(attachment refused|pièce jointe refusée)\s*: (secrets vault|coffre de secrets)", RegexOptions.IgnoreCase), "coffre de secrets"),
+        (new(@"^(send|reply|read|wait_reply|cancel|close)\s*: (unknown argument|argument inconnu|\w+ (must be|doit être|is required|est obligatoire))\b", RegexOptions.IgnoreCase), "argument invalide"),
         (new(@"held by the claude|retenu par la session", RegexOptions.IgnoreCase), "retenu"),
         (new(@"refused by the claude|refusé par la session", RegexOptions.IgnoreCase), "refusé"),
         (new(@"flagged|filtre|content policy|cybersecurity", RegexOptions.IgnoreCase), "filtre"),

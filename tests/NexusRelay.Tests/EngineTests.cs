@@ -511,6 +511,37 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public void A_passing_error_of_the_Codex_database_is_retried_then_said_as_such()
+    {
+        // 13 to 20/12/2026: "Codex app database schema cannot be read: SQLite 1546 disk I/O error", four times on two PCs,
+        // and no new attempt.
+        string db = Path.Join(iso.CodexHome, "state_5.sqlite");
+        Sqlite.Run(db, "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER); INSERT INTO threads VALUES('chat','x','y',0);");
+        // An I/O error (the file's header locked against reading), gone at the second attempt.
+        int pauses = 0;
+        using (var file = new FileStream(db, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            file.Lock(0, 100);
+            Assert.Single(AppSessions.CodexChats(out _, () => { if (pauses++ == 0) file.Unlock(0, 100); }), c => c.Id == "chat");
+        }
+        Assert.Equal(1, pauses);
+        // A database that stays busy: three more attempts, then an error that does not blame the schema.
+        pauses = 0;
+        using (Sqlite.Writing(db))
+        {
+            var refused = Assert.Throws<RelayError>(() => AppSessions.CodexChats(out _, () => pauses++));
+            Assert.StartsWith("Codex app database cannot be read right now: SQLite 5 ", refused.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("schema", refused.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(3, pauses);
+        // A changed schema is no passing error: said at once.
+        pauses = 0;
+        Sqlite.Run(db, "ALTER TABLE threads DROP COLUMN cwd;");
+        Assert.Contains("threads lacks cwd", Assert.Throws<RelayError>(() => AppSessions.CodexChats(out _, () => pauses++)).Message, StringComparison.Ordinal);
+        Assert.Equal(0, pauses);
+    }
+
+    [Fact]
     public void A_Codex_database_the_relay_cannot_read_never_makes_it_unhealthy()
     {
         // 21/12/2026: a column renamed by Codex answered 503 for good; the supervisor then restarted the relay in a loop,

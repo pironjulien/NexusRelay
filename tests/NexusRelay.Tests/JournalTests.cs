@@ -205,6 +205,19 @@ public sealed class JournalTests : IDisposable
     [InlineData("Quota épuisé à 100 % used", "quota")]
     [InlineData("Request timed out after 30 s", "délai dépassé")]
     [InlineData("Erreur inattendue : « texte du pair »", "Erreur inattendue")]
+    // An apostrophe inside a word is no quote; a quoted value is still cut.
+    [InlineData("L'accès au fichier est refusé : C:\\prive.txt", "L'accès au fichier est refusé")]
+    [InlineData("Valeur 'texte du pair' refusée", "Valeur")]
+    // Refused calls (journal of 22/12/2026: "attachment refused", "send"): the reason, never the file's name, which picks no label.
+    [InlineData("attachment refused: file with several names (hard link) (quota.txt)", "lien dur")]
+    [InlineData("pièce jointe refusée : fichier à plusieurs noms (lien dur) (prive.txt)", "lien dur")]
+    [InlineData("attachment refused: network share (secrets vault.txt)", "partage réseau")]
+    [InlineData("pièce jointe refusée : partage réseau (prive.txt)", "partage réseau")]
+    [InlineData("attachment refused: secrets vault (timeout.txt)", "coffre de secrets")]
+    [InlineData("pièce jointe refusée : coffre de secrets (prive.txt)", "coffre de secrets")]
+    [InlineData("send: to is required", "argument invalide")]
+    [InlineData("send : due_min doit être integer, pas String", "argument invalide")]
+    [InlineData("wait_reply: unknown argument user (known: id, timeout_s)", "argument invalide")]
     public void Causes_are_short_and_never_carry_screen_or_message_text(string reason, string expected)
         => Assert.Equal(expected, Journal.Cause(reason));
 }

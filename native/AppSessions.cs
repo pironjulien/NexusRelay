@@ -24,25 +24,43 @@ public static partial class AppSessions
     /// parts that tell a subagent or headless chat (the spawn-edge table, `source`, the JSON functions): the chats are still
     /// read without them and <paramref name="gaps"/> names each one, so a writer (the tidy-up) can refuse to act on a
     /// schema it does not know. Without the started-chat columns (an older schema) every chat counts as started.
+    /// A passing SQLite error (I/O, busy, locked) is retried on a new connection, three times 100 ms apart, then said as
+    /// such: SQLite 1546 (disk I/O error) was reported as an unreadable schema (13 to 20/12/2026).
+    /// <paramref name="pause"/> replaces the wait between two attempts in tests.
     /// </summary>
-    public static List<AppChat> CodexChats(out List<string> gaps)
+    public static List<AppChat> CodexChats(out List<string> gaps, Action? pause = null)
     {
-        gaps = [];
         string db = System.IO.Path.Join(CodexHome, "state_5.sqlite");
-        if (!File.Exists(db)) return [];
+        for (int attempt = 0; ; attempt++)
+        {
+            gaps = [];
+            if (!File.Exists(db)) return [];
+            try { return ReadCodexChats(db, gaps); }
+            catch (PassingSqliteError e) { if (attempt == 3) throw new RelayError($"Codex app database cannot be read right now: {e.Message}"); }
+            if (pause is null) Thread.Sleep(100); else pause();
+        }
+    }
+    private sealed class PassingSqliteError(string message) : Exception(message);
+    /// <summary>The error of a failed SQLite call: a passing one (5 BUSY, 6 LOCKED, 10 IOERR, extended codes included) or a refusal saying what failed.</summary>
+    private static Exception Failed(nint handle, int code, string what)
+        => (code & 0xFF) is 5 or 6 or 10 ? new PassingSqliteError(Failure(handle)) : new RelayError($"{what}: {Failure(handle)}");
+    private static List<AppChat> ReadCodexChats(string db, List<string> gaps)
+    {
         // Windows ships SQLite. Always read-only, including WAL-backed app databases.
         nint handle = 0, statement = 0;
         try
         {
-            if (SqliteOpen(db, out handle, 1, 0) != 0) throw new RelayError($"Codex app database cannot be opened read-only: {Failure(handle)}");
-            _ = SqliteBusy(handle, 2000);
+            int code = SqliteOpen(db, out handle, 1, 0);
+            if (code != 0) throw Failed(handle, code, "Codex app database cannot be opened read-only");
+            _ = SqliteBusy(handle, 500); // Four attempts: 2 s in all on a busy database.
             List<string> Names(string sql)
             {
-                if (SqlitePrepare(handle, sql, -1, out statement, 0) != 0) throw new RelayError($"Codex app database schema cannot be read: {Failure(handle)}");
-                var names = new List<string>(); int step;
+                int step = SqlitePrepare(handle, sql, -1, out statement, 0);
+                if (step != 0) throw Failed(handle, step, "Codex app database schema cannot be read");
+                var names = new List<string>();
                 while ((step = SqliteStep(statement)) == 100) names.Add(Text(statement, 0));
                 _ = SqliteFinalize(statement); statement = 0;
-                if (step != 101) throw new RelayError($"Codex app database schema cannot be read: {Failure(handle)}");
+                if (step != 101) throw Failed(handle, step, "Codex app database schema cannot be read");
                 return names;
             }
             var columns = new HashSet<string>(Names("SELECT name FROM pragma_table_info('threads')"), StringComparer.Ordinal);
@@ -67,12 +85,12 @@ public static partial class AppSessions
             string subagent = source && json ? "CASE WHEN json_valid(t.source) THEN json_type(t.source,'$.subagent') IS NOT NULL ELSE 0 END" : "0";
             string headless = source ? "t.source='exec'" : "0";
             string sql = $"SELECT t.id,t.rollout_path,t.cwd,t.archived,{spawned} OR {subagent},{headless},{started} FROM threads t";
-            if (SqlitePrepare(handle, sql, -1, out statement, 0) != 0) throw new RelayError($"Codex app database query refused: {Failure(handle)}");
+            code = SqlitePrepare(handle, sql, -1, out statement, 0);
+            if (code != 0) throw Failed(handle, code, "Codex app database query refused");
             var result = new List<AppChat>();
-            int code;
             while ((code = SqliteStep(statement)) == 100)
                 result.Add(new(Text(statement, 0), Text(statement, 1), Text(statement, 2), SqliteInt(statement, 3) != 0, SqliteInt(statement, 4) != 0, SqliteInt(statement, 5) != 0, SqliteInt(statement, 6) != 0));
-            if (code != 101) throw new RelayError($"Codex app database read did not finish: {Failure(handle)}");
+            if (code != 101) throw Failed(handle, code, "Codex app database read did not finish");
             return result;
         }
         finally

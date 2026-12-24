@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A passing error of Codex's database (I/O, busy, locked) is retried three times, about 100 ms apart; if it lasts, the
+  message says the database "cannot be read right now" instead of blaming its schema.
+- The journal keeps why a call was refused (hard link, network share, secrets vault, invalid argument) instead of
+  "attachment refused" or the tool's name, and no longer cuts a French cause at an apostrophe inside a word.
+
 ## [1.23.3] - 2026-12-23
 
 ### Fixed

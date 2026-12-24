@@ -33,6 +33,13 @@ internal static partial class Sqlite
         Assert.Equal(0, Exec(db, "BEGIN; SELECT count(*) FROM sqlite_master;", 0, 0, out _));
         return new Reader(db);
     }
+    /// <summary>A writer keeping every reader out (SQLITE_BUSY) until disposed.</summary>
+    public static IDisposable Writing(string path)
+    {
+        Assert.Equal(0, Open(path, out nint db, 0x02, 0));
+        Assert.Equal(0, Exec(db, "BEGIN EXCLUSIVE;", 0, 0, out _));
+        return new Reader(db);
+    }
     private sealed class Reader(nint db) : IDisposable
     {
         public void Dispose() { _ = Exec(db, "COMMIT;", 0, 0, out _); _ = Close(db); }
