@@ -34,7 +34,7 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
 - Both peers at once: `send(to=["codex", "antigravity"], …)` returns `ids`; `wait_reply(id=ids)` waits for all the
   answers ("success" once all arrived, otherwise "partial" with each one's result).
 - Reviews: `send(…, repo=<folder>, round=N)`. HEAD and the attached and cited files are noted when sent: an answer
-  carries `stale` when they changed before it (review of an outdated state), and `quality: "citation introuvable"`
+  carries `stale` when they changed before it (review of an outdated state), and `quality: "citation not found"`
   with `bad_citations` when a cited file:line does not exist. `summary(topic, round=N)` shows the points of round N
   that are new and those already raised in an earlier round.
 - `cancel(id)` withdraws a request the peer has not taken yet (no more wakes; refused once read, in progress or

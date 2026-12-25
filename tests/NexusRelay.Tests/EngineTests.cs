@@ -42,6 +42,104 @@ public sealed class EngineTests : IDisposable
         Assert.True(File.Exists(Path.Join(new RelayBox().Root, "salon", "nexusrelay.md")));
     }
 
+    /// <summary>In English, no value stored in French comes out of a tool or of its errors; the stored form stays.</summary>
+    [Fact]
+    public void English_shows_no_stored_French_value()
+    {
+        iso.Set("NEXUS_RELAY_LANG", "en");
+        string[] french = ["terminé", "refusé", "échoué", "accord", "en cours", "répondu", "annulé", "relecture", "incomplète", "introuvable", "réveil", "sonnette", "modification"];
+        JsonObject English(string name, JsonObject args, string agent)
+        {
+            var result = Tool(name, args, agent);
+            string text = RelayText(result);
+            Assert.All(french, word => Assert.DoesNotContain(word, text, StringComparison.OrdinalIgnoreCase));
+            return result;
+        }
+        string Send(string text, bool review = false) => English("send", new() { ["to"] = "codex", ["text"] = text, ["topic"] = "english", ["review"] = review }, "claude")["id"]!.ToString();
+        JsonObject Answer(string id, string state, string vote = "agree", string text = "Answer") => English("reply", new() { ["id"] = id, ["text"] = text, ["state"] = state, ["vote"] = vote }, "codex");
+
+        var box = new RelayBox();
+        foreach (var (state, stored) in new[] { ("done", "terminé"), ("refused", "refusé"), ("failed", "échoué") })
+        {
+            string id = Send($"Request {state}");
+            Assert.Equal("in progress", English("progress", new() { ["id"] = id, ["note"] = "Reading" }, "codex")["state"]?.ToString());
+            Assert.StartsWith("in progress (", English("track", new() { ["id"] = id }, "claude")["state"]!.ToString());
+            string reply = Answer(id, state, state == "done" ? "agree" : "disagree")["id"]!.ToString();
+            Assert.Equal(stored, box.Get(reply)!.ExtraObj["state"]?.ToString());
+
+            var track = English("track", new() { ["id"] = id }, "claude");
+            Assert.Equal(state == "done" ? "answered" : $"answered: {state}", track["state"]?.ToString());
+            Assert.Equal(["in progress", "answered"], track["events"]!.AsArray().Select(e => e!["kind"]!.ToString()));
+            var listed = English("inbox", new(), "claude")["unread"]!.AsArray().Single(m => m!["id"]?.ToString() == reply)!;
+            Assert.Equal(state, listed["state"]?.ToString());
+            var read = English("read", new() { ["id"] = reply }, "claude")["message"]!;
+            Assert.Equal((state, state == "done" ? "agree" : "disagree"), (read["state"]!.ToString(), read["vote"]!.ToString()));
+
+            Assert.Equal($"request already closed by your reply: {state}", English("progress", new() { ["id"] = id, ["note"] = "Again" }, "codex")["error"]?.ToString());
+            Assert.Equal($"already answered ({state}): too late", English("cancel", new() { ["id"] = id }, "claude")["error"]?.ToString());
+            Assert.Equal($"outcome already set by your first reply: {state}", Answer(id, state == "failed" ? "refused" : "failed")["error"]?.ToString());
+        }
+
+        string review = Send("Review this change", review: true);
+        Assert.StartsWith("review sent back", Answer(review, "done")["error"]?.ToString());
+        Assert.Equal("incomplete", Answer(review, "done")["quality"]?.ToString());
+        Assert.Equal(["review sent back", "answered"], English("track", new() { ["id"] = review }, "claude")["events"]!.AsArray().Select(e => e!["kind"]!.ToString()));
+
+        string withdrawn = Send("Withdrawn");
+        English("cancel", new() { ["id"] = withdrawn }, "claude");
+        Assert.Equal("cancelled", English("track", new() { ["id"] = withdrawn }, "claude")["events"]![0]!["kind"]?.ToString());
+
+        // Kept in rooms older than the native engine.
+        box.Event(withdrawn, "nouvelle sonnette", new() { ["attempt"] = 2 });
+        Assert.Equal("new ring", English("track", new() { ["id"] = withdrawn }, "claude")["events"]!.AsArray().Last()!["kind"]?.ToString());
+
+        const string Automatic = "edit in progress (automatic reservation)";
+        var lease = Reservations.Reserve(box, "claude", [Path.Join(iso.Root, "edited.txt")], Reservations.AutoReason, exclusive: false, automatic: true, tool: "edit");
+        Assert.Equal(Automatic, English("reservations", new(), "claude")["active"]!.AsArray().Single()!["reason"]?.ToString());
+        Assert.Contains($" {Automatic} ", English("reservations", new(), "codex")["active"]!.AsArray().Single()!["reason"]!.ToString());
+        Assert.Equal(Automatic, English("status", new(), "claude")["reservations"]!.AsArray().Single()!["reason"]?.ToString());
+        Assert.True(Reservations.IsAutomatic(Reservations.Active(box).Single(r => r["id"]?.ToString() == lease["id"]!.ToString())));
+
+        var summary = English("summary", new() { ["topic"] = "english" }, "claude");
+        Assert.Equal(["done", "refused", "failed", "done"], summary["answered"]!.AsArray().Where(a => a!["to"]?.ToString() == "codex").Select(a => a!["outcome"]!.ToString()));
+    }
+
+    /// <summary>What the workers are doing (`en_cours` of status) is said in the user's language.</summary>
+    [Theory]
+    [InlineData("en", "tidy-up and turn diagnosis", "waking codex")]
+    [InlineData("fr", "rangement et diagnostic des tours", "réveil de codex")]
+    public void Worker_activities_follow_the_language(string lang, string tidying, string waking)
+    {
+        iso.Set("NEXUS_RELAY_LANG", lang);
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = new RelayBox();
+        box.Post("claude", "codex", "Question", "activities");
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var tidied = new ManualResetEventSlim();
+        using var woken = new ManualResetEventSlim();
+        void Look(ManualResetEventSlim done)
+        {
+            foreach (var activity in RelayActivity.Snapshot()) seen.Enqueue(activity!["quoi"]!.ToString());
+            done.Set();
+        }
+        using (var runtime = new RelayRuntime(box, waker: (_, _, _) => { Look(woken); return AppTransport.Result("deferred", "isolated test adapter"); }, tidy: () => Look(tidied)))
+        {
+            runtime.Start();
+            Assert.True(tidied.Wait(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+            Assert.True(woken.Wait(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+        }
+        Assert.Contains(tidying, seen);
+        Assert.Contains(waking, seen);
+    }
+
+    /// <summary>Every text of a result, accents unescaped.</summary>
+    private static string RelayText(JsonNode? node) => node switch
+    {
+        JsonObject o => string.Join("\n", o.Select(kv => RelayText(kv.Value))),
+        JsonArray a => string.Join("\n", a.Select(RelayText)),
+        _ => node?.ToString() ?? "",
+    };
+
     [Fact]
     public async Task Concurrent_claims_have_exactly_one_winner()
     {

@@ -269,7 +269,7 @@ public static partial class HostRewake
             var body = answer.Text.Length > MaxShown ? answer.Text[..MaxShown] + RelayPaths.Tr($"… (read({answer.Id}) for the rest)", $"… (read({answer.Id}) pour la suite)") : answer.Text;
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $"\n— {answer.Sender} → {ask.Id} (topic {ask.Topic}, reply {answer.Id}");
             foreach (var key in Lists.AnswerMarks)
-                if (answer.ExtraObj[key]?.GetValue<string>() is string value) text.Append(System.Globalization.CultureInfo.InvariantCulture, $", {key}: {value}");
+                if (answer.ExtraObj[key]?.GetValue<string>() is string value) text.Append(System.Globalization.CultureInfo.InvariantCulture, $", {key}: {McpServer.Shown(value)}");
             text.AppendLine(")");
             if (answer.ExtraObj["bad_citations"] is JsonArray bad && bad.Count > 0)
                 text.AppendLine(RelayPaths.Tr("citations not found: ", "citations introuvables : ") + string.Join("; ", bad.Select(b => b?.ToString())));

@@ -322,6 +322,16 @@ public sealed class ReviewTests : IDisposable
     }
 
     [Fact]
+    public void Stop_hook_shows_the_outcome_in_English()
+    {
+        string id = Tool("send", new() { ["to"] = "codex", ["text"] = "Question", ["topic"] = "reveil-test" }, "claude")["id"]!.ToString();
+        Tool("reply", new() { ["id"] = id, ["text"] = "Not mine", ["state"] = "refused" }, "codex");
+        var woken = Native.Run(["--await-replies", "claude"], Transcript(id), env: new Dictionary<string, string?> { ["NEXUS_RELAY_LANG"] = "en" });
+        Assert.Equal(2, woken.Code);
+        Assert.Contains(", state: refused)", woken.Err);
+    }
+
+    [Fact]
     public void Host_rewake_under_host_all_wakes_claude_on_answers()
     {
         var box = iso.Box();

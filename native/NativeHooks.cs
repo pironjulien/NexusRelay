@@ -54,7 +54,7 @@ public static class NativeHooks
             if (!release)
             {
                 var conflicts = Reservations.Blocking(agent, files, box, session);
-                foreach (var conflict in conflicts) Console.Error.WriteLine($"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})");
+                foreach (var conflict in conflicts) Console.Error.WriteLine($"{RelayPaths.Tr($"NexusRelay: {conflict["file"]} reserved by {conflict["agent"]}", $"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]}")} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})");
                 return conflicts.Count > 0 ? 1 : 0;
             }
             Reservations.ReleaseCommitted(agent, files, session, box);

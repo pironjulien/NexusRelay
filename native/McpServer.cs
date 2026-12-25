@@ -43,6 +43,34 @@ public sealed partial class McpServer
         ["désaccord"] = "désaccord",
     };
 
+    /// <summary>English form of the values the room stores in French: outcomes, votes, qualities and event kinds.</summary>
+    private static readonly Dictionary<string, string> EnglishValues = new(StringComparer.Ordinal)
+    {
+        ["terminé"] = "done",
+        ["refusé"] = "refused",
+        ["échoué"] = "failed",
+        ["accord"] = "agree",
+        ["désaccord"] = "disagree",
+        ["incomplète"] = "incomplete",
+        [ReviewChecks.CitationMissing] = "citation not found",
+        ["en cours"] = "in progress",
+        ["répondu"] = "answered",
+        [CancelledKind] = "cancelled",
+        [RelayExpiry.Kind] = "expired",
+        ["relecture renvoyée"] = "review sent back",
+        ["réveil"] = "wake",
+        ["nouvelle sonnette"] = "new ring", // written by the versions before the native engine; events are kept
+        ["livré"] = "delivered",
+        ["livraison confirmée"] = "delivery confirmed",
+        ["livraison incertaine"] = "uncertain delivery",
+        ["livraison non reçue"] = "delivery not received",
+        ["livraison ratée"] = "delivery failed",
+        ["arrêt sur erreur"] = "stopped on error",
+    };
+
+    /// <summary>A stored value in the user's language, for display only: storage and comparisons keep the stored form.</summary>
+    public static string Shown(string stored) => RelayPaths.Tr(EnglishValues.GetValueOrDefault(stored, stored), stored);
+
     private static readonly HashSet<string> TypedTools = new(StringComparer.Ordinal)
     {
         "inbox", "read", "track", "reservations", "search", "summary", "status"
@@ -156,12 +184,12 @@ public sealed partial class McpServer
         if (!string.IsNullOrEmpty(message.ReplyTo))
             obj["reply_to"] = message.ReplyTo;
         if (!string.IsNullOrEmpty(message.Vote))
-            obj["vote"] = message.Vote;
+            obj["vote"] = Shown(message.Vote);
         foreach (var k in new[] { "state", "due", "quality" })
         {
             var val = message.ExtraObj[k]?.GetValue<string>();
             if (!string.IsNullOrEmpty(val))
-                obj[k] = val;
+                obj[k] = Shown(val);
         }
         if (message.Info)
             obj["info"] = true;
@@ -450,7 +478,7 @@ public sealed partial class McpServer
         {
             return outcome == "terminé"
                 ? RelayPaths.Tr("answered", "répondu")
-                : RelayPaths.Tr($"answered: {outcome}", $"répondu : {outcome}");
+                : RelayPaths.Tr($"answered: {Shown(outcome)}", $"répondu : {outcome}");
         }
         var state = PendingState(box, message);
         var due = message.ExtraObj["due"]?.GetValue<string>();
@@ -535,6 +563,7 @@ public sealed partial class McpServer
         {
             var shown = (JsonObject)e.DeepClone();
             if (shown["note"] is JsonValue noted && noted.TryGetValue<string>(out var words)) shown["note"] = PeerText.Frame(words);
+            if (shown["kind"] is JsonValue kind && kind.TryGetValue<string>(out var stored)) shown["kind"] = Shown(stored);
             eventsArr.Add((JsonNode?)shown);
         }
         var repliesArr = new JsonArray();
@@ -930,7 +959,7 @@ public sealed partial class McpServer
             if (fixedOutcome is not null && state != "terminé" && state != fixedOutcome)
             {
                 throw new RelayError(RelayPaths.Tr(
-                    $"outcome already set by your first reply: {fixedOutcome}",
+                    $"outcome already set by your first reply: {Shown(fixedOutcome)}",
                     $"issue déjà fixée par ta première réponse : {fixedOutcome}"));
             }
 
@@ -988,7 +1017,7 @@ public sealed partial class McpServer
                 ["wake"] = WakeNote(message),
             };
             if (extra["quality"]?.GetValue<string>() is string q)
-                res["quality"] = q;
+                res["quality"] = Shown(q);
             if (extra["bad_citations"] is JsonNode bad)
                 res["bad_citations"] = bad.DeepClone();
             AddAttached(res, message);
@@ -1023,7 +1052,7 @@ public sealed partial class McpServer
             if (done is not null)
             {
                 throw new RelayError(RelayPaths.Tr(
-                    $"request already closed by your reply: {done}",
+                    $"request already closed by your reply: {Shown(done)}",
                     $"demande déjà close par ta réponse : {done}"));
             }
             box.MarkRead(original);
@@ -1036,7 +1065,7 @@ public sealed partial class McpServer
             return new JsonObject
             {
                 ["id"] = original.Id,
-                ["state"] = "en cours",
+                ["state"] = Shown("en cours"),
             };
         }
     }
@@ -1054,7 +1083,7 @@ public sealed partial class McpServer
             EnsureNotCancelled(box, message);
 
             if (OutcomeOf(box, message) is string outcome)
-                throw new RelayError(RelayPaths.Tr($"already answered ({outcome}): too late", $"déjà répondue ({outcome}) : trop tard"));
+                throw new RelayError(RelayPaths.Tr($"already answered ({Shown(outcome)}): too late", $"déjà répondue ({outcome}) : trop tard"));
             if (WorkingEvent(box, message) is JsonObject working)
             {
                 var wnote = PeerText.Frame(working["note"]?.GetValue<string>() ?? "");
@@ -1305,7 +1334,8 @@ public sealed partial class McpServer
             var item = new JsonObject();
             foreach (var k in keys.Where(k => r[k] is not null))
                 item[k] = r[k]!.DeepClone();
-            if (item["reason"]?.GetValue<string>() is string reason) item["reason"] = PeerText.OfHolder(reason, r["agent"]?.GetValue<string>(), me);
+            if (item["reason"]?.GetValue<string>() is string reason)
+                item["reason"] = PeerText.OfHolder(reason == Reservations.AutoReason ? RelayPaths.Tr("edit in progress (automatic reservation)", reason) : reason, r["agent"]?.GetValue<string>(), me);
             arr.Add((JsonNode?)item);
         }
         return arr;
@@ -1390,10 +1420,10 @@ public sealed partial class McpServer
                 ["id"] = ask.Id,
                 ["to"] = ask.To,
                 ["created"] = ask.Created,
-                ["outcome"] = answer.ExtraObj["state"]?.GetValue<string>() ?? "terminé",
+                ["outcome"] = Shown(answer.ExtraObj["state"]?.GetValue<string>() ?? "terminé"),
             };
             if (!string.IsNullOrEmpty(answer.Vote))
-                aObj["vote"] = answer.Vote;
+                aObj["vote"] = Shown(answer.Vote);
             aObj["text"] = Framed(ask);
             aObj["reply"] = Framed(answer);
             answeredArr.Add((JsonNode?)aObj);
@@ -1458,7 +1488,7 @@ public sealed partial class McpServer
             }
             var item = new JsonObject { ["id"] = answer.Id, ["reply_to"] = answer.ReplyTo, ["from"] = answer.Sender, ["new"] = newPoints, ["repeated"] = oldPoints };
             if (answer.ExtraObj["quality"]?.GetValue<string>() is string quality)
-                item["quality"] = quality;
+                item["quality"] = Shown(quality);
             replies.Add((JsonNode?)item);
         }
         return new JsonObject

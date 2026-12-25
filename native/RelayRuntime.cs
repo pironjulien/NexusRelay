@@ -165,7 +165,9 @@ public sealed class RelayRuntime : IDisposable
         while (!stop.IsCancellationRequested)
         {
             Beat(name);
-            using var activity = RelayActivity.Enter(name == "rangement" ? "rangement et diagnostic des tours" : $"réveil de {name}");
+            using var activity = RelayActivity.Enter(name == "rangement"
+                ? RelayPaths.Tr("tidy-up and turn diagnosis", "rangement et diagnostic des tours")
+                : RelayPaths.Tr($"waking {name}", $"réveil de {name}"));
             if (activity is null) return;
             try
             {
