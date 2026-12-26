@@ -21,7 +21,7 @@ These rules apply to Claude, Codex and Antigravity alike.
   decided. Close a debate with "plan only, nothing runs without the user's go-ahead".
 - Cross review through the relay only when the user asks for one (or in the cases of the nexus-relay skill), never after
   every change. The independent review RELEASING.md requires for a guardrail change is done by a fresh agent, unless the
-  user asks for the peers. Both peers, independent opinions. Never trust a report ("100 % done"): read the diff, rerun
+  user asks for the peers. Name only the requested recipients, including for reviews. Never trust a report ("100 % done"): read the diff, rerun
   the tests, prove each defect with a test that fails on the old code. Never ask a model to grade the other agents (it
   caused an oscillation loop).
 - The three agents may edit each other's own configuration (scripts, hooks, repository instructions) when useful, and

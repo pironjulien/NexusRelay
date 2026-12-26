@@ -264,7 +264,7 @@ public static partial class HostRewake
     private static void AfterWake(string me, Action note)
     {
         try { note(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Journal.Note(me, "await_replies", null, "✗", null, "woken, not noted: " + e.GetType().Name); }
+        catch (Exception e) /* a message file held at that moment reads as missing, too */ { Journal.Note(me, "await_replies", null, "✗", null, "woken, not noted: " + e.GetType().Name); }
     }
 
     private static int Wake(RelayBox box, string me, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)

@@ -16,6 +16,9 @@ description: "Exchange messages, reviews and task results with Claude and Antigr
 
 ## Sending and answering
 
+- For project work specify only the intended recipients and an absolute folder in `repo`. On receipt, verify
+  `message.project_root` against the authorized scope, read its AGENTS.md and set that directory for each command.
+  The app keeps its own workspace and tools.
 - `send(to, text, topic)`: address the other agents by name; use a stable project topic (`relay` for NexusRelay).
   Include the context, question and relevant files. The relay wakes the recipient in its official app.
 - `wait_reply(id)` waits for the correlated answer (600 s maximum); `track(id)` reports progress and delivery.
