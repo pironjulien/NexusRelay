@@ -32,9 +32,35 @@ public sealed class ReviewTests : IDisposable
         Assert.True(git.ExitCode == 0, git.StandardError.ReadToEnd());
     }
 
+    [Theory]
+    [InlineData("codex", "antigravity", true)]
+    [InlineData("antigravity", "codex", false)]
+    [InlineData("claude", "antigravity", false)]
+    public void A_review_only_reaches_named_recipients(string sender, string target, bool explicitReview)
+    {
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var args = new JsonObject { ["to"] = target, ["topic"] = "project", ["text"] = "Relis src/a.cs:2.", ["repo"] = Path.Join(repo, "src") };
+        if (explicitReview) args["review"] = true;
+        var sent = Tool("send", args, sender);
+        Assert.Equal("success", sent["status"]?.ToString());
+        var only = Assert.Single(iso.Box().All());
+        Assert.Equal(target, only.To);
+        Assert.True(only.ExtraObj["review"]!.GetValue<bool>());
+        var read = Tool("read", new() { ["id"] = only.Id }, target);
+        Assert.Equal(repo, read["message"]!["project_root"]!.ToString(), ignoreCase: true);
+    }
+
+    [Fact]
+    public void A_missing_explicit_folder_does_not_assign_its_parent()
+    {
+        var result = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Inspect", ["repo"] = Path.Join(repo, "missing") }, "claude");
+        Assert.Equal("error", result["status"]?.ToString());
+        Assert.Empty(iso.Box().All());
+    }
+
     private (string Codex, string Agy) Review(string text, JsonObject? more = null)
     {
-        var args = new JsonObject { ["to"] = "codex", ["text"] = text, ["topic"] = "revue-test", ["review"] = true, ["repo"] = repo };
+        var args = new JsonObject { ["to"] = new JsonArray("codex", "antigravity"), ["text"] = text, ["topic"] = "revue-test", ["review"] = true, ["repo"] = repo };
         foreach (var (k, v) in more ?? new JsonObject()) args[k] = v?.DeepClone();
         var sent = Tool("send", args, "claude");
         Assert.Equal("success", sent["status"]?.ToString());
@@ -412,7 +438,8 @@ public sealed class ReviewTests : IDisposable
     public void The_repository_named_in_the_text_anchors_relative_citations()
     {
         var sent = Tool("send", new() { ["to"] = "codex", ["text"] = $"Relis le dépôt {repo}, surtout src/a.cs:2.", ["topic"] = "revue-test", ["review"] = true }, "claude");
-        var snapshot = iso.Box().Get(sent["ids"]![0]!.ToString())!.ExtraObj["snapshot"]!;
+        var snapshot = iso.Box().Get(sent["id"]!.ToString())!.ExtraObj["snapshot"]!;
+        Assert.Null(Tool("read", new() { ["id"] = sent["id"]!.ToString() }, "codex")["message"]!["project_root"]);
         Assert.Equal(Path.GetFullPath(repo), snapshot["repo"]!.ToString(), ignoreCase: true);
         Assert.Single(snapshot["files"]!.AsObject());
     }

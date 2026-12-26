@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.5] - 2026-12-26
+
+### Fixed
+- Reviews go only to the recipients you choose. To ask two agents, name both in `to`.
+- Requests with an explicit project folder now show the recipient its root in `read`. A missing or relative
+  folder is refused before delivery. The receiving app keeps its own workspace.
+
 ## [1.23.4] - 2026-12-25
 
 ### Fixed
@@ -1460,7 +1467,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...HEAD
+[1.23.5]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...v1.23.5
 [1.23.4]: https://github.com/pironjulien/NexusRelay/compare/v1.23.3...v1.23.4
 [1.23.3]: https://github.com/pironjulien/NexusRelay/compare/v1.23.2...v1.23.3
 [1.23.2]: https://github.com/pironjulien/NexusRelay/compare/v1.23.1...v1.23.2

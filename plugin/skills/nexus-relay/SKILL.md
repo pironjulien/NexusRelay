@@ -33,6 +33,9 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
   still undelivered past its `due_min`, or after 12 hours, expires: never delivered late, `track` says "expired".
 - Both peers at once: `send(to=["codex", "antigravity"], …)` returns `ids`; `wait_reply(id=ids)` waits for all the
   answers ("success" once all arrived, otherwise "partial" with each one's result).
+- For project work specify only the intended recipients and an absolute folder in `repo`. On receipt, verify
+  `message.project_root` against the authorized scope, read its AGENTS.md and set that directory for each command.
+  The app keeps its own workspace and tools.
 - Reviews: `send(…, repo=<folder>, round=N)`. HEAD and the attached and cited files are noted when sent: an answer
   carries `stale` when they changed before it (review of an outdated state), and `quality: "citation not found"`
   with `bad_citations` when a cited file:line does not exist. `summary(topic, round=N)` shows the points of round N

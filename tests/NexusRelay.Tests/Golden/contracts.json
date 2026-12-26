@@ -307,6 +307,9 @@
        "text": {
         "type": "string"
        },
+       "project_root": {
+        "type": "string"
+       },
        "reply_to": {
         "type": "string"
        },

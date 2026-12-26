@@ -760,16 +760,8 @@ public sealed partial class McpServer
             throw new RelayError(RelayPaths.Tr("round: 1 to 999", "round : de 1 à 999"));
 
         var extra = new JsonObject();
-        var widened = new List<string>();
         if (!info && (reviewArg ?? AsksReview(text)))
-        {
             extra["review"] = true;
-            foreach (var agent in RelayPaths.Agents.Where(a => a != me && !absentAgents.Contains(a) && !targets.Contains(a, StringComparer.Ordinal)))
-            {
-                widened.Add(agent);
-                targets.Add(agent);
-            }
-        }
 
         if (dueMin.HasValue)
         {
@@ -782,8 +774,15 @@ public sealed partial class McpServer
             round ??= extra["review"] is not null ? ReviewChecks.RoundIn(text) : null;
             if (round is int n)
                 extra["round"] = n;
-            if (ReviewChecks.Snapshot(args["repo"]?.GetValue<string>(), files, text) is JsonObject snapshot)
+            var repo = args["repo"]?.GetValue<string>();
+            if (repo is not null && (!Path.IsPathFullyQualified(repo) || !Directory.Exists(repo)))
+                throw new RelayError(RelayPaths.Tr("repo: expected an existing absolute folder", "repo : dossier absolu existant attendu"));
+            if (ReviewChecks.Snapshot(repo, files, text) is JsonObject snapshot)
+            {
                 extra["snapshot"] = snapshot;
+                if (repo is not null)
+                    extra["project_root"] = snapshot["repo"]?.DeepClone();
+            }
         }
 
         var name = box.ProjectTopic(topic);
@@ -817,25 +816,8 @@ public sealed partial class McpServer
             sent.Add(item);
         }
 
-        string? widenedText = widened.Count > 0
-            ? RelayPaths.Tr(
-                $"review: also sent to {string.Join(", ", widened)} (a review always goes to both peers; wait_reply(id=ids) waits for both)",
-                $"relecture : envoyée aussi à {string.Join(", ", widened)} (une relecture passe toujours par les deux pairs ; wait_reply(id=ids) attend les deux)")
-            : null;
-
         if (isSingleString)
-        {
-            var first = (JsonObject)sent[0].DeepClone();
-            if (widenedText is not null)
-            {
-                var idsArr = new JsonArray();
-                foreach (var s in sent)
-                    idsArr.Add((JsonNode?)s["id"]?.GetValue<string>());
-                first["ids"] = idsArr;
-                first["widened"] = widenedText;
-            }
-            return first;
-        }
+            return (JsonObject)sent[0].DeepClone();
 
         var allIds = new JsonArray();
         var msgArr = new JsonArray();
@@ -850,8 +832,6 @@ public sealed partial class McpServer
             ["topic"] = name,
             ["messages"] = msgArr,
         };
-        if (widenedText is not null)
-            res["widened"] = widenedText;
         res["note"] = RelayPaths.Tr(
             "one message per recipient; wait_reply(id=ids) waits for all the answers",
             "un message par destinataire ; wait_reply(id=ids) attend toutes les réponses");
@@ -922,6 +902,9 @@ public sealed partial class McpServer
         }
         var nonce = RelayBox.RandomHex(4);
         var rendered = RenderMessage(message, nonce, full: true);
+        // An inferred citation path is never a workspace assignment.
+        if (message.To == me && message.ExtraObj["project_root"] is JsonValue root)
+            rendered["project_root"] = root.DeepClone();
         if (cancelled is not null)
             rendered["cancelled"] = cancelled["at"]?.GetValue<string>();
         if (RelayExpiry.Event(box, message) is JsonObject expired)

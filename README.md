@@ -207,8 +207,13 @@ JSON stays in the text block); an error comes back with `isError`.
 
 - Windows 10 or 11 (x64 or ARM64), no administrator rights, nothing else to install (the release is self-contained).
 - Two of Claude Code, the Codex desktop app and Antigravity (any pair; each may initiate exchanges by default).
-  The relay finds by itself which ones this PC has: nothing is sent to an app that is not installed, a review is not
-  widened to it, and installing it is enough to bring it in.
+  The relay sends only to the named recipients, including for reviews. A missing app stops the whole request
+  before delivery. To ask both peers, name both in `to`.
+
+Pass an existing absolute folder in `send(repo=...)` for project work. The recipient gets the Git root (or the
+folder outside Git) as `message.project_root` on `read`. Verify the authorized scope, read the project's
+`AGENTS.md` and set the working directory for each command. A topic groups messages. It does not change the app's
+workspace, expose its project plugins or select a model. A path mentioned in the text alone never assigns a root.
 
 ## Manual install from source
 
