@@ -488,13 +488,14 @@ public sealed class RelayRuntime : IDisposable
         {
             var messages = ids.Select(box.Get).OfType<RelayMessage>().ToList();
             // Nothing is owed after an answer: the topic keeps its chat, and an unread one is woken again, three times at most.
-            foreach (var answer in messages.Where(m => m.IsAnswer && !box.IsRead(m)))
+            var answers = messages.Where(m => m.IsAnswer && !box.IsRead(m)).ToList();
+            foreach (var answer in answers)
             {
                 var ring = box.RingState(answer.Id) ?? new(); ring["failure"] = reason; box.SetRingState(answer.Id, ring);
                 Journal.Note(answer.Sender, "tour", "codex", "✗", null, reason, answer.Id, "app-server");
             }
             foreach (var message in messages.Where(m => !m.Info && m.ReplyTo is null && !box.Replies(m.Id).Any(r => r.Sender == "codex") && !box.HasEvent(m.Id, McpServer.CancelledKind) && McpServer.HaltedReason(box, m) is null))
-                HaltCodex(message, thread, reason, "app-server", dropChat: true);
+                HaltCodex(message, thread, reason, "app-server", dropChat: answers.Count == 0);
         }
     }
     private void HaltCodex(RelayMessage message, string? id, string reason, string via, bool dropChat)
@@ -502,9 +503,14 @@ public sealed class RelayRuntime : IDisposable
         box.Event(message.Id, "arrêt sur erreur", new() { ["conversation"] = id, ["reason"] = reason, ["via"] = via });
         Journal.Note(message.Sender, "tour", "codex", "✗", null, reason, message.Id, via);
         var ring = box.RingState(message.Id) ?? new(); ring["agent"] = "codex"; ring["incident"] = reason; ring["incident_at"] = RelayBox.NowIso(); ring["halt"] = true; box.SetRingState(message.Id, ring);
-        if (dropChat && box.TopicState(message.Topic, "codex")?["conversation"]?.ToString() == id)
-            box.SetTopicState(message.Topic, "codex", new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
+        if (dropChat) DropCodexChat(message.Topic, id, reason);
     }
+    private void DropCodexChat(string topic, string? id, string reason)
+    {
+        if (box.TopicState(topic, "codex")?["conversation"]?.ToString() == id)
+            box.SetTopicState(topic, "codex", new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
+    }
+    private bool Silent(AppTurn turn) => !turn.Finished && turn.Last is double last && Reservations.Now() - Math.Max(last, resumedAt) >= AppAutomation.SilentTurnSeconds;
     private void WatchCodex()
     {
         var chats = AppSessions.CodexChats();
@@ -523,9 +529,18 @@ public sealed class RelayRuntime : IDisposable
             double since = (wake["tried_at"]?.GetValue<double>() ?? AppSessions.Epoch(wake["at"]?.ToString()) ?? 0) - 2;
             string journal = AppSessions.CodexJournal(chat.Path) ?? chat.Path;
             var turn = AppSessions.CodexTurn(journal, since); double now = Reservations.Now();
-            string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : !turn.Finished && turn.Last is double last && now - Math.Max(last, resumedAt) >= 1200 ? "Turn silent for twenty minutes" : null;
+            string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : Silent(turn) ? "Turn silent for twenty minutes" : null;
             if (reason is null || box.Events(message.Id).Count != events.Count || box.Replies(message.Id).Any(r => r.Sender == "codex") || AppSessions.CodexTurn(journal, since) != turn) continue;
             HaltCodex(message, id, reason, "journal Codex", dropChat: wake["conversation"]?.ToString() == id && latest.GetValueOrDefault(id!) <= since + 3);
+        }
+        // A turn cut without an end in its journal (PC shut down, engine stopped) never ends: whatever it was started for,
+        // its chat no longer holds back what waits for its topic.
+        foreach (string topic in box.Unread("codex").Where(CanWake).Select(m => m.Topic).Distinct())
+        {
+            string? id = box.TopicState(topic, "codex")?["conversation"]?.ToString();
+            var chat = chats.FirstOrDefault(c => c.Id == id);
+            if (chat is null || !CodexSpace.Owns(chat, box) || AppAutomation.CodexTurnRunning(chat.Id)) continue;
+            if (Silent(AppSessions.CodexTurn(AppSessions.CodexJournal(chat.Path) ?? chat.Path))) DropCodexChat(topic, id, "Turn silent for twenty minutes");
         }
     }
     public JsonObject Health()

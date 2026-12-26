@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The wake that brings an answer says that it is not to be replied to.
 - Codex reading an answer no longer makes the topic forget its Codex chat, and a Codex turn that fails while bringing one
   is tried again, three turns at most, then shown with Codex's reason.
+- A Codex turn cut without an end (PC shut down, engine stopped) no longer blocks its topic, whatever its age: after
+  twenty minutes of silence, a waiting message opens a new chat.
 - An answer that arrives during a `wait_reply` that then ends without it (client closed, call cancelled) wakes its agent.
   Antigravity no longer also gets by a wake the answer its `wait_reply` is about to return.
 - An answer still wakes its agent, and is no longer reported as an error to send again, when the note that follows it
@@ -20,8 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait_reply` gives the earlier unread ones in `earlier_replies`.
 - A Codex chat that still has a message to receive, or a request of its own without an answer, is no longer archived; it is
   kept for that three days at most.
-- When Antigravity refuses a message in a conversation, an answer waits for that conversation, tried again at most every
-  five minutes, instead of opening a new one that asked nothing. A request still opens a new one.
+- When Antigravity refuses a message in a conversation, an answer waits for that conversation, with retries spaced
+  out progressively up to five minutes apart, instead of opening a new one that asked nothing. A request still opens a
+  new one.
+- An Antigravity conversation that only received answers is archived like the others once its topic is over.
 - A message is written to the disk before it gets its name: a power cut could leave it empty.
 
 ## [1.23.6] - 2026-12-26

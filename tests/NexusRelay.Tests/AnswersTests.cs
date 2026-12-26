@@ -243,7 +243,36 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal(other, box.TopicState("refused", "agy")?["conversation"]?.ToString());
     }
 
-    /// <summary>A stand-in for Antigravity's agentapi, which records its calls and may refuse to send.</summary>
+    [Fact]
+    public void An_answer_waiting_for_its_next_try_holds_back_no_request_of_its_topic()
+    {
+        var box = iso.Box();
+        var ask = box.Post("antigravity", "codex", "Question", "api-down");
+        var answer = box.Post("codex", "antigravity", "Réponse", "api-down", replyTo: ask.Id);
+        var api = new Api(iso, refuses: true); var sidecar = new NativeSidecar(box, api.Client);
+        api.Refuses(true, "all");
+        Assert.Equal("failed", sidecar.Step().Single()["status"]?.ToString());   // no conversation yet, and none can be created
+        api.Refuses(false);
+        Assert.Empty(sidecar.Step());
+        var request = box.Post("claude", "antigravity", "Demande", "api-down");
+        Assert.Equal("delivered", sidecar.Step().Single()["status"]?.ToString());
+        Assert.True(box.HasEvent(request.Id, "livré") && !box.HasEvent(answer.Id, "livré"));
+    }
+
+    [Fact]
+    public void A_topic_where_antigravity_only_read_answers_is_finished()
+    {
+        var box = iso.Box();
+        string ask = Tool("send", new() { ["to"] = "claude", ["text"] = "Question", ["topic"] = "only-answers" }, "antigravity")["id"]!.ToString();
+        string answer = Tool("reply", new() { ["id"] = ask, ["text"] = "Réponse" }, "claude")["id"]!.ToString();
+        Assert.False(box.TopicFinishedFor("antigravity", "only-answers"));   // not read yet
+        Tool("read", new() { ["id"] = answer }, "antigravity");
+        Assert.True(box.TopicFinishedFor("antigravity", "only-answers"));
+        box.MarkRead(box.Post("claude", "antigravity", "Demande", "only-answers"));
+        Assert.False(box.TopicFinishedFor("antigravity", "only-answers"));   // a request is still owed a reply
+    }
+
+    /// <summary>A stand-in for Antigravity's agentapi, which records its calls and may refuse one, or all.</summary>
     private sealed class Api
     {
         private readonly string calls, refusal;
@@ -254,13 +283,13 @@ public sealed partial class AnswersTests : IDisposable
             string script = Path.Join(iso.Root, "fake_agentapi.ps1");
             File.WriteAllText(script, $$"""
                 [IO.File]::AppendAllText('{{calls}}', (ConvertTo-Json -Compress -InputObject @($args)) + "`n", [Text.UTF8Encoding]::new($false))
-                if ($args[0] -eq 'send-message' -and (Test-Path -LiteralPath '{{refusal}}')) { [Console]::Error.Write('conversation refused'); exit 1 }
+                if ((Test-Path -LiteralPath '{{refusal}}') -and (Get-Content -Raw -LiteralPath '{{refusal}}') -in $args[0], 'all') { [Console]::Error.Write('conversation refused'); exit 1 }
                 'CREATED'
                 """.Replace("CREATED", new JsonObject { ["response"] = new JsonObject { ["newConversation"] = new JsonObject { ["conversationId"] = creates } } }.ToJsonString(), StringComparison.Ordinal), new UTF8Encoding(true));
             Refuses(refuses);
             Client = new(["pwsh", "-NoProfile", "-NonInteractive", "-File", script]);
         }
-        public void Refuses(bool yes) { if (yes) File.WriteAllText(refusal, ""); else File.Delete(refusal); }
+        public void Refuses(bool yes, string call = "send-message") { if (yes) File.WriteAllText(refusal, call); else File.Delete(refusal); }
         public List<List<string>> Calls() => File.Exists(calls) ? [.. File.ReadAllLines(calls).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!.AsArray().Select(n => n!.ToString()).ToList())] : [];
     }
 

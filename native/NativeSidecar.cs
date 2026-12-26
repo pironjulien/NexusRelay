@@ -129,6 +129,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             if (RelayRuntime.BeingWaitedFor(box, m) || box.IsRead(m)) return false; // A wait_reply takes it, or has just taken it.
             // A stale request is expired, never delivered late into a new conversation.
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
+            if (m.IsAnswer && TooSoon(m)) return false; // Its longer wait holds back no request of its topic.
             return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
         }).GroupBy(m => (m.Topic, RefusedBy: RefusedBy(box, m)));
         var results = new List<JsonObject>();

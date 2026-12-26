@@ -876,11 +876,11 @@ public sealed partial class RelayBox
         if (Unread(agentNorm).Any(m => m.Topic == top))
             return false;
         var messages = TopicMessages(top);
-        var asks = messages.Where(m => m.To == agentNorm && !m.Info).ToList();
-        if (asks.Count == 0)
+        var received = messages.Where(m => m.To == agentNorm && !m.Info).ToList();
+        if (received.Count == 0)
             return false;
         var answered = messages.Where(m => m.Sender == agentNorm && m.ReplyTo is not null).Select(m => m.ReplyTo!).ToHashSet(StringComparer.Ordinal);
-        return asks.All(ask => answered.Contains(ask.Id));
+        return received.All(m => m.IsAnswer || answered.Contains(m.Id)); // An answer is only read.
     }
 
     public JsonObject? State(string name)

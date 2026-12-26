@@ -216,6 +216,57 @@ public sealed class CodexAppServerTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_turn_that_brought_a_request_and_an_answer_keeps_the_chat_for_the_answer()
+    {
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        using var runtime = new RelayRuntime(box);
+        var ask = box.Post("codex", "claude", "Question", "app-server-both");
+        var answer = box.Post("claude", "codex", "Réponse", "app-server-both", replyTo: ask.Id);
+        var request = box.Post("claude", "codex", "Demande", "app-server-both");
+        Assert.True(runtime.Ring(answer)); Assert.True(runtime.Ring(request));
+        Thread.Sleep(2100);
+        Assert.Equal("started", runtime.Step("codex")?["status"]?.ToString());
+        fake.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = "thread-1", ["turn"] = new JsonObject { ["id"] = "turn-1", ["status"] = "failed" } } });
+        Assert.True(AppTransport.Wait(() => { runtime.Step("codex"); return McpServer.HaltedReason(box, request) is not null; }, 10));
+        Assert.Null(McpServer.HaltedReason(box, answer));
+        Assert.Equal("thread-1", box.TopicState("app-server-both", "codex")?["conversation"]?.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_turn_cut_while_bringing_an_answer_does_not_block_its_topic(bool read)
+    {
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        const string topic = "app-server-cut";
+        string workspace = CodexSpace.Configured()["path"]!.ToString(), journal = Path.Join(iso.Root, "cut.jsonl");
+        Directory.CreateDirectory(iso.CodexHome);
+        void Turn(double ago) => File.WriteAllText(journal, "{\"timestamp\":\"" + Reservations.Iso(Reservations.Now() - ago) + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n");
+        Turn(60);
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('chat-cut',{Sqlite.Q(journal)},{Sqlite.Q(workspace)},0);");
+        box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["chat-cut"] = new JsonObject { ["verified"] = true, ["topic"] = topic, ["workspace"] = workspace } } });
+        box.SetTopicState(topic, "codex", new() { ["conversation"] = "chat-cut" });
+        var ask = box.Post("codex", "claude", "Question", topic);
+        var answer = box.Post("claude", "codex", "Réponse", topic, replyTo: ask.Id);
+        box.Event(answer.Id, "réveil", new() { ["status"] = "started", ["conversation"] = "chat-cut", ["tried_at"] = Reservations.Now() - 61 });
+        if (read) box.MarkRead(answer);
+        var request = box.Post("claude", "codex", "Demande", topic);
+        using var runtime = new RelayRuntime(box);
+        runtime.Housekeep();
+        Assert.Equal("chat-cut", box.TopicState(topic, "codex")?["conversation"]?.ToString());   // it may still be working
+        Turn(1500);
+        runtime.Housekeep();
+        Assert.Null(McpServer.HaltedReason(box, answer));
+        Assert.True(runtime.Ring(request));
+        Thread.Sleep(2100);
+        Assert.Equal("started", runtime.Step("codex")?["status"]?.ToString());
+        Assert.Equal("thread-1", box.TopicState(topic, "codex")?["conversation"]?.ToString());
+    }
+
+    [Fact]
     public void A_turn_that_stops_talking_is_interrupted_and_frees_its_topic()
     {
         var box = iso.Box();
