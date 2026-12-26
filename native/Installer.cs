@@ -122,6 +122,12 @@ public sealed class Installer
         source = options.Source;
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException(Tr($"Source folder not found: {source}", $"Dossier source introuvable : {source}"));
 
+        // The user's settings hold the vaults and the token's path: a file that cannot be read is never replaced by a new
+        // one without them.
+        string settingsPath = Path.Join(state, "settings.json");
+        if (!options.PrepareOnly && !options.PromoteOnly && InstallFiles.Unreadable(settingsPath))
+            throw new InvalidDataException(Tr($"{settingsPath} is not valid JSON: correct it (or delete it to start again without settings), then run the installation again. Nothing was changed.", $"{settingsPath} n'est pas du JSON valide : le corriger (ou le supprimer pour repartir sans réglages), puis relancer l'installation. Rien n'a été modifié."));
+
         // Identity of the running daemon and sidecar, checked before anything changes: a process that is not the
         // installed engine is never asked to restart (nor stopped).
         string specPath = Path.Join(home, ".nexus", "daemons", "specs", "nexus-relay.json");
@@ -160,7 +166,6 @@ public sealed class Installer
             return 0;
         }
 
-        string settingsPath = Path.Join(state, "settings.json");
         Directory.CreateDirectory(Path.Join(mailbox, "codex-projet"));  // folder of the relay's Codex project
         Directory.CreateDirectory(Path.Join(mailbox, "NexusRelay"));    // folder of Claude's relay session (its name is the project's)
 
@@ -710,6 +715,11 @@ public sealed class Installer
         }
         // Sidecar enabled in config.json; nothing else touched.
         string configPath = Path.Join(agyRoot, "config.json");
+        if (InstallFiles.Unreadable(configPath))
+        {
+            Warn(Tr($"Antigravity: {configPath} is not valid JSON and is left as it is; the nexus-relay plugin and its sidecar are not enabled there until it is corrected and the installation run again.", $"Antigravity : {configPath} n'est pas du JSON valide et reste tel quel ; le plugin nexus-relay et son sidecar n'y sont pas activés tant qu'il n'est pas corrigé et l'installation relancée."));
+            return $"plugin installed in {plugin}";
+        }
         var config = InstallFiles.ReadObject(configPath) ?? [];
         var activation = AntigravityActivation.Apply(config, projectId);
         if (activation.Disabled) Say(Tr("Antigravity: the choice to disable the plugin or the sidecar is kept.", "Antigravity : choix de désactivation du plugin ou du sidecar conservé."));

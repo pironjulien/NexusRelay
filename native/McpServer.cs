@@ -1948,6 +1948,10 @@ public sealed partial class McpServer
                 {
                     break;
                 }
+                catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+                {
+                    continue; // A client left before it was accepted: its connection only, never the end of the daemon.
+                }
                 _ = Task.Run(() => HandleHttpClientAsync(client, expectedToken), CancellationToken.None);
             }
         }

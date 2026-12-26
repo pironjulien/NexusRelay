@@ -130,15 +130,31 @@ public sealed partial class RelayBox
         }
         var tmp = Path.Join(dir, $".{Path.GetFileName(path)}.{RandomHex(4)}.tmp");
         File.WriteAllText(tmp, data.ToJsonString(JsonOptions), Utf8NoBom);
+        MoveIntoPlace(tmp, path, overwrite: false);
+    }
+
+    /// <summary>Renames a finished temporary file to its place. A reader (the relay's own included), an antivirus or an
+    /// indexer holds either file for a moment: about half a second of retries, then one kind of exception whatever Windows
+    /// answered, and never a temporary file left behind.</summary>
+    private static void MoveIntoPlace(string tmp, string path, bool overwrite)
+    {
         try
         {
-            File.Move(tmp, path, overwrite: false);
+            for (int attempt = 0; ; attempt++)
+            {
+                try { File.Move(tmp, path, overwrite); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    string name = Path.GetFileName(path);
+                    if (!overwrite && File.Exists(path)) throw new RelayError(RelayPaths.Tr($"{name} already exists", $"{name} existe déjà"));
+                    if (attempt >= 11) throw new IOException($"{name} is held by another program: {e.Message}", e);
+                    Thread.Sleep(Math.Min(5 << attempt, 80));
+                }
+            }
         }
-        catch (IOException)
+        finally
         {
-            try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal of the temporary file. */ }
-            var name = Path.GetFileName(path);
-            throw new RelayError(RelayPaths.Tr($"{name} already exists", $"{name} existe déjà"));
+            try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal; normally already renamed. */ }
         }
     }
 
@@ -152,40 +168,30 @@ public sealed partial class RelayBox
             stream.Write(Utf8NoBom.GetBytes(data.ToJsonString(JsonOptions)));
             stream.Flush(flushToDisk: true);
         }
-        // A reader (the relay's own included), an antivirus or an indexer holds the target for a moment: about half a second
-        // of retries, then one kind of exception whatever Windows answered, and never a temporary file left behind.
-        try
-        {
-            for (int attempt = 0; ; attempt++)
-            {
-                try { File.Move(tmp, path, overwrite: true); return; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    if (attempt >= 11) throw new IOException($"{Path.GetFileName(path)} is held by another program: {e.Message}", e);
-                    Thread.Sleep(Math.Min(5 << attempt, 80));
-                }
-            }
-        }
-        finally
-        {
-            try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal; normally already renamed. */ }
-        }
+        MoveIntoPlace(tmp, path, overwrite: true);
     }
 
+    /// <summary>The file's JSON object; null when there is no such file or it cannot be read. A file held for a moment by
+    /// another program (antivirus, backup) is tried again for about 0.3 s: read as absent, a reservation stopped refusing
+    /// edits, and a state read before being completed was written back without what it held.</summary>
     public static JsonObject? ReadJson(string path)
     {
         if (!File.Exists(path))
             return null;
-        for (int attempt = 0; attempt < 3; attempt++)
+        for (int attempt = 0; ; attempt++)
         {
             try
             {
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 return JsonNode.Parse(fs) as JsonObject;
             }
-            catch (IOException) when (attempt < 2)
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
             {
-                Thread.Sleep(2);
+                return null; // Removed meanwhile.
+            }
+            catch (Exception e) when (attempt < 8 && e is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(Math.Min(2 << attempt, 60));
             }
             catch
             {
@@ -193,7 +199,6 @@ public sealed partial class RelayBox
                 return null;
             }
         }
-        return null;
     }
 
     #region Win32 P/Invoke (PidAlive, GetFinalPathNameByHandleW, HardLink check)
@@ -719,14 +724,8 @@ public sealed partial class RelayBox
             Directory.CreateDirectory(dir);
             var tmp = Path.Join(dir, $".{Path.GetFileName(mark)}.{RandomHex(4)}.tmp");
             File.WriteAllText(tmp, NowIso(), Utf8NoBom);
-            try
-            {
-                File.Move(tmp, mark, overwrite: true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                try { File.Delete(tmp); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Best-effort removal of the temporary file. */ }
-            }
+            try { MoveIntoPlace(tmp, mark, overwrite: true); }
+            catch (IOException) { /* Still held after the retries: the message stays unread. */ }
         }
     }
 

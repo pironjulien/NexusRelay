@@ -91,7 +91,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
     {
         string asks = AppAutomation.WakeText(messages.Where(m => !m.Info).Select(m => m.Id));
         string infos = string.Join(", ", messages.Where(m => m.Info).Select(m => $"read(id=\"{m.Id}\")"));
-        return asks + (infos.Length == 0 ? "" : $" Pour info (sans réponse) : {infos}.") + " Serveur nexus-relay.";
+        return asks + (infos.Length == 0 ? "" : RelayPaths.Tr($" For information (no reply): {infos}.", $" Pour info (sans réponse) : {infos}.")) + RelayPaths.Tr(" Server: nexus-relay.", " Serveur nexus-relay.");
     }
     public static int Attempt(RelayBox box, RelayMessage message) => Math.Max(1, box.RingState(message.Id)?["attempt"]?.GetValue<int>() ?? 0);
     public List<JsonObject> Step()

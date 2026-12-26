@@ -895,6 +895,38 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Equal("= not toml [", File.ReadAllText(Path.Join(iso.CodexHome, "config.toml")));   // left as it is
     }
 
+    [Fact]
+    public void Settings_that_cannot_be_read_are_never_replaced()
+    {
+        Sandbox();
+        using var run = new Run();
+        Install(Package("one", "1"), run);
+        string settings = Path.Join(State, "settings.json"), spec = File.ReadAllText(SpecPath);
+        const string typed = """{"vaults": ["C:\\secrets"], "host": "codex",}""";   // the comma too many of a file edited by hand
+        File.WriteAllText(settings, typed);
+        var refused = Assert.Throws<InvalidDataException>(() => new Installer(new Installer.Options { Source = Package("two", "2"), Mirror = true, Port = Port }, run.Host()).Run());
+        Assert.Contains(settings, refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(typed, File.ReadAllText(settings));
+        Assert.Equal(spec, File.ReadAllText(SpecPath));   // the vaults of the daemon in service stay
+
+        File.WriteAllText(settings, new string('\0', 64));   // what a power cut leaves: nothing to lose, never a dead end
+        Install(Package("two", "2"), run);
+        Assert.Equal("native", JsonNode.Parse(File.ReadAllText(settings))!["runtime"]!.ToString());
+    }
+
+    [Fact]
+    public void An_Antigravity_configuration_that_cannot_be_read_is_left_as_it_is()
+    {
+        Sandbox();
+        string config = Path.Join(iso.Home, ".gemini", "config", "config.json");
+        const string typed = """{"plugins": {"mine": {"enabled": true}}, /* mine */ "sidecars": {}}""";
+        File.WriteAllText(config, typed);
+        using var run = new Run();
+        Install(Package("one"), run);
+        Assert.Equal(typed, File.ReadAllText(config));
+        Assert.Contains("WARNING: Antigravity", run.Out.ToString(), StringComparison.Ordinal);
+    }
+
     // 30/11/2026: Defender had quarantined the engine of the stable copy; the next update failed and the installer
     // announced "the previous installation was put back" over a bin folder without any engine.
     [Fact]

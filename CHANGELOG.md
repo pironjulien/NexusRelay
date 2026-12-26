@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A client that broke its connection before the daemon had accepted it ended the whole daemon, and with it every wait in
+  progress. Only that connection is dropped now.
+- A file another program holds for a moment (antivirus, backup) is no longer taken for a missing one: a reservation
+  stopped refusing edits meanwhile, a state such as the list of the relay's Codex chats was written again without what it
+  held, a message was refused as "already exists", and Claude's Stop hook gave up its wait, so the answer woke nobody.
+- The relay's own supervisor tries an engine that does not start again, waiting longer each time up to a minute: it used
+  to end, and the relay stayed stopped until the next sign-in. It also starts the daemon again as soon as it has ended,
+  without waiting for a program the daemon had started and that is still running.
+- An installation or update never replaces a file it cannot read: with an invalid `settings.json` it stops before changing
+  anything (the vaults and the token's path used to be dropped without a word), and an invalid `config.json` of Antigravity
+  is left as it is, with a warning.
+- In English, Antigravity's quota and the end of the wake text it receives are no longer in French, and the journal files
+  that quota under `quota`.
+
 ## [1.23.4] - 2026-12-25
 
 ### Fixed

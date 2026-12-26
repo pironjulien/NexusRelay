@@ -191,7 +191,8 @@ public static class DaemonSupervisor
             var logPath = Path.Join(StateDir(), "daemon.log");
             RotateLogIfNeeded(logPath);
 
-            int exitCode;
+            int exitCode = 0;
+            bool followed = false;
             try
             {
                 var psi = new ProcessStartInfo(exe)
@@ -207,38 +208,57 @@ public static class DaemonSupervisor
                 foreach (var kv in env)
                     psi.Environment[kv.Key] = kv.Value;
 
+                // Before the start: a log that cannot be opened must not leave a daemon running that nobody follows.
+                using var logStream = OpenLog(logPath);
+                using var logWriter = TextWriter.Synchronized(new StreamWriter(logStream, new UTF8Encoding(false)) { AutoFlush = true });
                 using var proc = Process.Start(psi) ?? throw new RelayError("failed to start daemon process");
                 proc.StandardInput.Close();
                 Settle(taken, launched: true);
 
-                using var logStream = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                using var logWriter = TextWriter.Synchronized(new StreamWriter(logStream, new UTF8Encoding(false)) { AutoFlush = true });
                 // Every line dated, and each start and exit with its code: without them a crash loop could not be told
                 // from one old error (the log had neither before 1.18.11).
                 logWriter.WriteLine($"{Stamp()} supervisor: daemon started, pid {proc.Id}, {exe}");
-                proc.OutputDataReceived += (_, e) => { if (e.Data is not null) logWriter.WriteLine($"{Stamp()} {e.Data}"); };
-                proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) logWriter.WriteLine($"{Stamp()} {e.Data}"); };
+                // Never disposed: a line may still come from a program that outlives the daemon.
+                var ended = new CountdownEvent(2);
+                void Line(string text)
+                {
+                    try { logWriter.WriteLine($"{Stamp()} {text}"); }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException) { /* The log never stops the supervisor. */ }
+                }
+                proc.OutputDataReceived += (_, e) => { if (e.Data is null) ended.Signal(); else Line(e.Data); };
+                proc.ErrorDataReceived += (_, e) => { if (e.Data is null) ended.Signal(); else Line(e.Data); };
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
-                proc.WaitForExit();
+                // The exit alone counts. A program the daemon started inherits its output: waiting for that output to close,
+                // as WaitForExit() does, left the relay stopped for as long as such a program ran.
+                while (!proc.WaitForExit(int.MaxValue)) { /* A daemon runs for weeks: waited for again. */ }
+                ended.Wait(TimeSpan.FromSeconds(2));
                 exitCode = proc.ExitCode;
                 logWriter.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Stamp()} supervisor: daemon exited with code {exitCode} after {clock() - started:0.#} s"));
+                followed = true;
             }
             catch (Exception ex)
             {
+                // Boundary: an engine that does not start now (held by an antivirus, being replaced) is tried again. The
+                // supervisor used to end there, and the relay stayed stopped until the next sign-in.
                 Settle(taken, launched: false);
                 Log(logPath, $"supervisor: daemon not started or not followed: {ex.GetType().Name}: {ex.Message}");
-                throw;
             }
 
             double up = clock() - started;
-            pause = exitCode == 0 && up >= MinUpSeconds ? 0.0 : Math.Min(MaxPauseSeconds, Math.Max(2.0, pause * 2.0));
+            pause = followed && exitCode == 0 && up >= MinUpSeconds ? 0.0 : Math.Min(MaxPauseSeconds, Math.Max(2.0, pause * 2.0));
             sleep(pause > 0 ? pause : 0.5);
         }
     }
 
     /// <summary>Local time of a daemon.log line, the format of the workstation supervisor's own daemon logs.</summary>
     public static string Stamp() => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static Stream OpenLog(string logPath)
+    {
+        try { return new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Stream.Null; } // The daemon matters more than its log.
+    }
 
     private static void Log(string logPath, string line)
     {

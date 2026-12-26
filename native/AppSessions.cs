@@ -321,7 +321,7 @@ public static partial class AppSessions
         string? selected = usage["selected_family"]?.ToString();
         foreach (var cap in (usage["limits"] as JsonArray ?? []).OfType<JsonObject>())
             if ((selected is null ? (cap["family"]?.ToString() ?? "").Contains("Gemini", StringComparison.OrdinalIgnoreCase) : cap["family"]?.ToString() == selected) && cap["remaining_pct"] is JsonValue value && value.TryGetValue<double>(out double pct) && pct <= remainingPct)
-                return $"Antigravity : {pct:0} % restants ({cap["family"]})";
+                return RelayPaths.Tr($"Antigravity quota: {pct:0}% left ({cap["family"]})", $"Quota Antigravity : {pct:0} % restants ({cap["family"]})");
         return null;
     }
     public static JsonObject? AntigravityUsage(RelayBox box) => SharedQuota.Antigravity() ?? box.State("antigravity-usage");

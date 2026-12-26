@@ -34,6 +34,12 @@ public static class InstallFiles
         catch (JsonException) { return null; }
     }
 
+    /// <summary>A file that holds something other than a JSON object (a typing mistake, a comment): read as absent, it would
+    /// be written again without what the user had put in it. An empty file, or one a power cut left full of zeros, has
+    /// nothing to lose.</summary>
+    public static bool Unreadable(string path)
+        => File.Exists(path) && File.ReadAllText(path, Encoding.UTF8).Trim().Trim('\0').Length > 0 && ReadObject(path) is null;
+
     /// <summary>Writes through a temporary file then one rename, so a reader never sees half a file.</summary>
     public static void WriteAtomic(string path, string text)
     {

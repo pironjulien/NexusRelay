@@ -72,7 +72,8 @@ public static partial class HostRewake
                 return fields;
             }
             RelayBox.WriteState(lease, Lease(new JsonObject { ["pid"] = Environment.ProcessId }));
-            bool Superseded() => RelayBox.ReadJson(lease)?["turn"]?.ToString() != turn;
+            // A lease another program holds is not a newer turn's: the wait goes on, or its answers would wake nobody.
+            bool Superseded() => RelayBox.ReadJson(lease) is { } current ? current["turn"]?.ToString() != turn : !File.Exists(lease);
 
             // The transcript is written asynchronously: the last sends of the turn may land a moment after Stop.
             // Kept: Claude Code 2.1.331 and later make Claude Desktop write the last reply before Stop hooks run (the
