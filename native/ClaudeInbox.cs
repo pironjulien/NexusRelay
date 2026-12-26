@@ -63,7 +63,7 @@ public static class ClaudeInbox
 
     /// <summary>The entry's process still runs: the pid is alive and started when the entry says (procStart, a FILETIME).
     /// After a power cut the entry stays and Windows gives its pid to another program.</summary>
-    private static bool Alive(JsonObject entry, out int pid)
+    internal static bool Alive(JsonObject entry, out int pid)
     {
         if (!int.TryParse(entry["pid"]?.ToString(), out pid) || !RelayBox.PidAlive(pid)) return false;
         if (!long.TryParse(entry["procStart"]?.ToString(), out long started)) return true;

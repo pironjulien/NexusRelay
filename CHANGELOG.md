@@ -24,7 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     conversations this is **off** until tried in the real app: `"antigravity_return": true` in `settings.json` turns it on.
     Meanwhile their answers stay unread until `wait_reply` or that conversation's next relay call.
   - Claude: the Stop hook now waits 12 hours instead of 55 minutes (not tried that long), also for what a sub-agent asked,
-    and the notice names only the answers of the current conversation.
+    and the notice names only the answers of the current conversation. If Claude is closed meanwhile, the hook stops and the
+    answer stays unread for its return: the closing was tested with a stand-in, not with the Claude app.
+  - A Codex or Claude sub-agent is not handed its conversation's answers by just any relay call: it reads (`read`)
+    or waits for (`wait_reply`) one by its id. Antigravity does not say when a sub-agent calls.
 - Answers to one conversation are grouped (10 minutes at most), with 8 automatic returns an hour; the next ones wait.
   `track` and `status` say where each answer stands, and `send` says when the answer cannot come back by itself.
 - `read` gives the start of the request with its answer, and says when the answer is over 12 hours old.

@@ -99,7 +99,10 @@ These rules apply to Claude, Codex and Antigravity alike.
 - Who gets an answer (`Asker.cs`, `AnswerReturn.cs`): `extra.asked_by`, the asking conversation's id, copied from the request
   to its replies. Known asker: that conversation or nobody, never a room; unknown: the topic's room. Codex sends
   `sessionId` with each MCP call (a sub-agent's is its root conversation, a fork's its own: measured on 0.180.0-alpha.5.1);
-  Claude's comes from the PreToolUse note, so the plugin's matcher covers every relay tool; Antigravity's
+  Claude's comes from the PreToolUse note, so the plugin's matcher covers every relay tool; a sub-agent (Codex: `threadId`
+  other than `sessionId`; Claude: `agent_id` in the hook's input) is handed no answer it did not name. Claude Code gives its
+  hooks its pid (`CLAUDE_PID`, undocumented, like the rest checked by `ClaudeFormatTests` on 2.1.358): the 12-hour Stop hook
+  ends with it, since writing to a closed Claude raises no error. Antigravity's
   `root_conversation_id` was never seen from the app: read `conversation_ids` in `status()` before trusting it.
   On a user's Codex conversation the relay calls `thread/queue/add`, `update`, `list` and `delete` only, never `thread/resume`,
   `turn/start` nor `thread/queue/start`: Codex does not remove duplicates, hence one claim per attempt, and an uncertain add

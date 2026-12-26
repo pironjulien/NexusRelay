@@ -164,6 +164,20 @@ public sealed class AnswerReturnTests : IDisposable
         Assert.True(box.IsRead(answer));
     }
 
+    [Theory]
+    [InlineData("reserve")]
+    [InlineData("reservations")]
+    [InlineData("inbox")]
+    public void A_codex_sub_agent_does_not_swallow_the_answer_of_its_conversation(string tool)
+    {
+        Codex("t-a"); var answer = Reply(Ask("codex", "t-a")); Assert.Equal("handed", Round()!["status"]?.ToString());
+        JsonObject args = tool == "reserve" ? new() { ["paths"] = new JsonArray(Path.Join(folder, "a.cs")), ["reason"] = "work" } : new();
+        var given = Tool(tool, args, "codex", new() { ["threadId"] = "t-child", ["sessionId"] = "t-a" });
+        Assert.Equal("success", given["status"]!.ToString()); Assert.Null(given["late_replies"]); Assert.False(box.IsRead(answer));
+        Round(); Assert.Single(queue["t-a"]);
+        Assert.Equal(answer.Id, Tool("reservations", new(), "codex", From("codex", "t-a"))["late_replies"]!.AsArray().Single()!["id"]!.ToString());
+    }
+
     [Fact]
     public void An_unknown_asker_keeps_the_room_and_is_told_so()
     {
@@ -526,6 +540,45 @@ public sealed class AnswerReturnTests : IDisposable
         // Nobody took it within a minute: the conversation gets it.
         var left = Ask("claude", "conv-a", "codex"); Aged(Reply(left, "Left over"), 61);
         var woken = Native.Run(["--await-replies", "claude"], Stop("conv-a", transcript)); Assert.Equal(2, woken.Code); Assert.Contains("Left over", woken.Err);
+    }
+
+    [Fact]
+    public void A_claude_sub_agent_does_not_swallow_what_another_one_asked()
+    {
+        JsonObject SubAgent(string name)   // noted by the hook itself, with the input Claude Code gives it in a sub-agent
+        {
+            string call = $"toolu_{++calls}";
+            Assert.Equal(0, Native.Run(["--edit-guard", "claude"], new JsonObject { ["session_id"] = "conv-a", ["agent_id"] = name, ["hook_event_name"] = "PreToolUse", ["tool_name"] = "mcp__nexus-relay__send", ["tool_use_id"] = call }.ToJsonString()).Code);
+            return new() { [ToolCaller.MetaKey] = call };
+        }
+        var ask = box.Get(Tool("send", new() { ["to"] = "codex", ["text"] = "Question", ["topic"] = "projet" }, "claude", SubAgent("one"))["id"]!.ToString())!;
+        Assert.Equal("conv-a", ask.AskedBy); var answer = Reply(ask, "For the conversation"); Aged(answer, 61);
+        foreach (string tool in new[] { "reservations", "inbox" }) Assert.Null(Tool(tool, new(), "claude", SubAgent("two"))["late_replies"]);
+        Assert.False(box.IsRead(answer));
+        var woken = Native.Run(["--await-replies", "claude"], Stop("conv-a", Transcript("parent"))); Assert.Equal(2, woken.Code); Assert.Contains("For the conversation", woken.Err);
+        Assert.Null(Tool("reservations", new(), "claude", From("claude", "conv-a"))["late_replies"]);   // once
+    }
+
+    [Fact]
+    public void An_answer_that_comes_once_claude_is_closed_stays_unread_until_it_is_back()
+    {
+        // The hook outlives the Claude that started it; its output then reaches nobody.
+        using var claude = System.Diagnostics.Process.Start(Native.Start("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep 300"]))!;
+        var env = new Dictionary<string, string?> { ["CLAUDE_PID"] = claude.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        try
+        {
+            var ask = Ask("claude", "conv-a", "codex"); string stop = Stop("conv-a", Transcript("a", ask));
+            var hook = Task.Run(() => Native.Run(["--await-replies", "claude"], stop, env: env));
+            Assert.False(hook.Wait(4000, TestContext.Current.CancellationToken));   // Claude is open: it waits
+            claude.Kill(true); claude.WaitForExit();
+            Assert.True(hook.Wait(20_000, TestContext.Current.CancellationToken), "the hook still waits for a closed Claude"); Assert.Equal((0, ""), (hook.Result.Code, hook.Result.Err));
+            var answer = Reply(ask, "Too late for that hook");
+            Assert.Equal(0, Native.Run(["--await-replies", "claude"], stop, env: env).Code); Assert.False(box.IsRead(answer));
+            Assert.Contains("1 unread message(s)", Native.Run(["--notice"], new JsonObject { ["session_id"] = "conv-a", ["hook_event_name"] = "UserPromptSubmit" }.ToJsonString()).Out);
+            env["CLAUDE_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var woken = Native.Run(["--await-replies", "claude"], stop, env: env); Assert.Equal(2, woken.Code); Assert.Contains("Too late for that hook", woken.Err); Assert.True(box.IsRead(answer));
+        }
+        finally { if (!claude.HasExited) claude.Kill(true); }
     }
 
     [Fact]

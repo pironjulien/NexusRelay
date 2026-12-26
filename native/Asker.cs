@@ -20,16 +20,27 @@ public static partial class Asker
     /// <summary>The calling conversation's ids, the one an answer returns to first; empty when its app says none.</summary>
     public static string[] Of(RelayBox box, string agent, JsonNode? meta)
     {
-        string? Text(string key) => (meta as JsonObject)?[key] is JsonValue v && v.TryGetValue(out string? id) && IdShape().IsMatch(id) ? id : null;
         string?[] ids = agent switch
         {
             "claude" => [ToolCaller.SessionOf(box, meta)],
-            "codex" => [Text("sessionId"), Text("threadId")],
-            "antigravity" => [Text(ProjectFolder.AntigravityConversation) is string root && RelayPaths.IsConversationId(root) ? root : null],
+            "codex" => [Text(meta, "sessionId"), Text(meta, "threadId")],
+            "antigravity" => [Text(meta, ProjectFolder.AntigravityConversation) is string root && RelayPaths.IsConversationId(root) ? root : null],
             _ => [],
         };
         return [.. ids.OfType<string>().Distinct(StringComparer.Ordinal)];
     }
+
+    private static string? Text(JsonNode? meta, string key) => (meta as JsonObject)?[key] is JsonValue v && v.TryGetValue(out string? id) && IdShape().IsMatch(id) ? id : null;
+
+    /// <summary>A sub-agent calls: it carries its conversation's id, and reads or waits for an answer by its id, but is handed none
+    /// it did not name: the answer would end in its context, marked read, and the conversation would never get it. Antigravity
+    /// says nothing of it.</summary>
+    public static bool IsSubAgent(RelayBox box, string agent, JsonNode? meta) => agent switch
+    {
+        "claude" => ToolCaller.IsSubAgent(box, meta),
+        "codex" => Text(meta, "threadId") is string thread && Text(meta, "sessionId") is string root && thread != root,
+        _ => false,
+    };
 
     /// <summary>Keeps for status() whether the app says which conversation calls: written only when that changes.</summary>
     public static void Remember(RelayBox box, string agent, bool arrives)

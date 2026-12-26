@@ -29,7 +29,8 @@ public sealed class ClaudeFormatTests : IDisposable
 
     /// <summary>A whole call with the installed Claude Code: a local stand-in for the Messages API asks for reserve(), the
     /// real PreToolUse hook and the relay's own daemon handle it. The reservation must name the conversation, which holds
-    /// only while Claude Code sends the call's id to MCP servers ("claudecode/toolUseId", undocumented).</summary>
+    /// only while Claude Code sends the call's id to MCP servers ("claudecode/toolUseId", undocumented). A sub-agent then calls
+    /// too: its hook must say so (agent_id), and every hook must know its Claude Code process (CLAUDE_PID, undocumented).</summary>
     [Fact]
     public async Task Claude_Code_tells_the_relay_which_call_it_makes_so_a_reservation_names_its_conversation()
     {
@@ -37,7 +38,7 @@ public sealed class ClaudeFormatTests : IDisposable
         if (exe is null) Assert.Skip("No Claude Code installed on this machine");
         string config = Path.Join(iso.Root, "claude-config"), home = Path.Join(iso.Root, "claude-home"), work = Path.Join(iso.Root, "claude-work");
         foreach (string dir in new[] { config, home, work }) Directory.CreateDirectory(dir);
-        const string tool = "mcp__nexus-relay__reserve";
+        const string tool = "mcp__nexus-relay__reserve", look = "mcp__nexus-relay__reservations", child = "FIXTURE-CHILD";
         var token = TestContext.Current.CancellationToken;
         int port = Native.FreePort();
         using var api = new System.Net.HttpListener();
@@ -51,9 +52,15 @@ public sealed class ClaudeFormatTests : IDisposable
                 try { context = await api.GetContextAsync(); } catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { return; }
                 using var reader = new StreamReader(context.Request.InputStream);
                 string body = await reader.ReadToEndAsync(token);
-                bool ask = body.Contains(tool, StringComparison.Ordinal) && !body.Contains("\"tool_result\"", StringComparison.Ordinal);
-                var block = ask ? new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_fixture01", ["name"] = tool, ["input"] = new JsonObject() } : new JsonObject { ["type"] = "text", ["text"] = "" };
-                var delta = ask ? new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = new JsonObject { ["paths"] = new JsonArray(work), ["reason"] = "fixture" }.ToJsonString() } : new JsonObject { ["type"] = "text_delta", ["text"] = "ok" };
+                bool Has(string text) => body.Contains(text, StringComparison.Ordinal);
+                // The conversation reserves, then starts a sub-agent, which looks at the reservations.
+                (string Id, string Name, JsonObject Input)? call = !Has(tool) ? null
+                    : Has(child) && !Has("toolu_fixture02") ? Has("toolu_fixture03") ? null : ("toolu_fixture03", look, new())
+                    : !Has("toolu_fixture01") ? ("toolu_fixture01", tool, new() { ["paths"] = new JsonArray(work), ["reason"] = "fixture" })
+                    : !Has("toolu_fixture02") ? ("toolu_fixture02", "Agent", new() { ["description"] = "fixture", ["prompt"] = child, ["subagent_type"] = "general-purpose" }) : null;
+                bool ask = call is not null;
+                var block = ask ? new JsonObject { ["type"] = "tool_use", ["id"] = call!.Value.Id, ["name"] = call.Value.Name, ["input"] = new JsonObject() } : new JsonObject { ["type"] = "text", ["text"] = "" };
+                var delta = ask ? new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = call!.Value.Input.ToJsonString() } : new JsonObject { ["type"] = "text_delta", ["text"] = "ok" };
                 var events = new[]
                 {
                     new JsonObject { ["type"] = "message_start", ["message"] = new JsonObject { ["id"] = "msg_fixture", ["type"] = "message", ["role"] = "assistant", ["model"] = "claude-fixture", ["content"] = new JsonArray(), ["stop_reason"] = null, ["stop_sequence"] = null, ["usage"] = new JsonObject { ["input_tokens"] = 1, ["output_tokens"] = 1 } } },
@@ -73,8 +80,8 @@ public sealed class ClaudeFormatTests : IDisposable
         File.WriteAllText(mcp, new JsonObject { ["mcpServers"] = new JsonObject { ["nexus-relay"] = new JsonObject { ["type"] = "http", ["url"] = $"http://127.0.0.1:{daemon.Port}/mcp?agent=claude", ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + Daemon.Token } } } }.ToJsonString());
         // The plugin's own matcher, on the engine under test.
         string matcher = JsonNode.Parse(File.ReadAllText(Path.Join(Paths.Repo(), "plugin", "hooks", "hooks.json")))!["hooks"]!["PreToolUse"]!.AsArray().Single()!["matcher"]!.ToString();
-        File.WriteAllText(settings, new JsonObject { ["hooks"] = new JsonObject { ["PreToolUse"] = new JsonArray(new JsonObject { ["matcher"] = matcher, ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = $"\"{Native.Exe.Replace('\\', '/')}\" --edit-guard claude" }) }) } }.ToJsonString());
-        var ran = await Task.Run(() => Native.RunFile(exe, ["-p", "Reserve the folder.", "--model", "claude-fixture", "--session-id", session, "--mcp-config", mcp, "--strict-mcp-config", "--settings", settings, "--allowedTools", tool], "", work, new Dictionary<string, string?>
+        File.WriteAllText(settings, new JsonObject { ["hooks"] = new JsonObject { ["PreToolUse"] = new JsonArray(new JsonObject { ["matcher"] = matcher, ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = $"\"{Native.Exe.Replace('\\', '/')}\" --edit-guard claude" }, new JsonObject { ["type"] = "command", ["command"] = "[ -f \"$CLAUDE_CONFIG_DIR/sessions/$CLAUDE_PID.json\" ] && echo known > \"$CLAUDE_CONFIG_DIR/pid.txt\"; true" }) }) } }.ToJsonString());
+        var ran = await Task.Run(() => Native.RunFile(exe, ["-p", "Reserve the folder.", "--model", "claude-fixture", "--session-id", session, "--mcp-config", mcp, "--strict-mcp-config", "--settings", settings, "--allowedTools", $"{tool},{look},Agent"], "", work, new Dictionary<string, string?>
         {
             ["CLAUDE_CONFIG_DIR"] = config, ["USERPROFILE"] = home, ["HOME"] = home, ["ANTHROPIC_API_KEY"] = "sk-ant-test-nexusrelay", ["ANTHROPIC_AUTH_TOKEN"] = null, ["CLAUDE_CODE_OAUTH_TOKEN"] = null,
             ["ANTHROPIC_BASE_URL"] = $"http://localhost:{port}", ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["ENABLE_TOOL_SEARCH"] = "false", ["CLAUDE_CODE_SESSION_ID"] = null, ["CLAUDECODE"] = null,
@@ -86,6 +93,9 @@ public sealed class ClaudeFormatTests : IDisposable
         Assert.Equal(session, held[0]["session"]?.ToString());
         // The same note says which folder the conversation was opened in (ProjectFolder).
         Assert.True(ProjectFolder.SameFolder(work, ToolCaller.FolderOf(iso.Box(), new JsonObject { [ToolCaller.MetaKey] = "toolu_fixture01" })));
+        bool Child(string call) => Asker.IsSubAgent(iso.Box(), "claude", new JsonObject { [ToolCaller.MetaKey] = call });
+        Assert.False(Child("toolu_fixture01")); Assert.True(Child("toolu_fixture03"), $"no sub-agent seen: {ran.Out} {ran.Err}");
+        Assert.True(File.Exists(Path.Join(config, "pid.txt")), "CLAUDE_PID no longer names the Claude Code process in its hooks");
     }
 
     [Fact]

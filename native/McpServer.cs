@@ -712,6 +712,7 @@ public sealed partial class McpServer
             me = ResolveAgent(explicitAgent);
             box = new RelayBox();
             var caller = Asker.Of(box, me, meta);
+            string[] taker = Asker.IsSubAgent(box, me, meta) ? [] : caller;   // whose answers are handed over without being named
             try
             {
                 Asker.Remember(box, me, caller.Length > 0);
@@ -720,9 +721,9 @@ public sealed partial class McpServer
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"caller of {toolName} not noted: {e.Message}"); } // Never fails the call.
             args = ToolArguments.Check(toolName, args);
             var shown = toolName == "inbox" ? null : toolName == "read" ? ParseStringList(args["id"]) : [];
-            if (toolName != "wait_reply") late = CollectLateReplies(me, box, caller, shown);
-            var result = ExecuteTool(toolName, args, me, box, meta, caller);
-            if (toolName == "wait_reply") late = CollectLateReplies(me, box, caller, shown);
+            if (toolName != "wait_reply") late = CollectLateReplies(me, box, taker, shown);
+            var result = ExecuteTool(toolName, args, me, box, meta, toolName == "inbox" ? taker : caller);
+            if (toolName == "wait_reply") late = CollectLateReplies(me, box, taker, shown);
             if (result["status"] is null)
                 result["status"] = "success";
             Journal.Tool(me, toolName, args, result, watch, box);
@@ -963,8 +964,8 @@ public sealed partial class McpServer
         {
             string ids = string.Join(", ", owed.TakeLast(10));
             res["hidden"] = string.Join(" ; ", new[] { res["hidden"]?.ToString(), RelayPaths.Tr(
-                $"{owed.Count} reply(ies) kept for the conversation that asked: {ids} (read(id) shows one, still unread)",
-                $"{owed.Count} réponse(s) gardée(s) pour la conversation qui a demandé : {ids} (read(id) en montre une, toujours non lue)") }.OfType<string>());
+                $"{owed.Count} reply(ies) kept for the conversation that asked: {ids} (read(id) shows one)",
+                $"{owed.Count} réponse(s) gardée(s) pour la conversation qui a demandé : {ids} (read(id) en montre une)") }.OfType<string>());
         }
         return res;
     }

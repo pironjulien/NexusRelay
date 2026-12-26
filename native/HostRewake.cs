@@ -31,6 +31,18 @@ public static partial class HostRewake
     /// <summary>The user's prompt resets the count: the notice hook (UserPromptSubmit) leaves this mark.</summary>
     public static string PromptMark(RelayBox box, string session) => Path.Join(box.Root, "rewake", session + ".prompt");
 
+    /// <summary>Whether the Claude Code process that started this hook has ended (CLAUDE_PID, which it gives its hooks:
+    /// undocumented, checked by ClaudeFormatTests). The hook outlives it and its output then reaches nobody, without an error.
+    /// Without the variable, never.</summary>
+    private static Func<bool> ClaudeClosed()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_PID"), out int pid)) return () => false;
+        var claude = new JsonObject { ["pid"] = pid };
+        try { using var process = System.Diagnostics.Process.GetProcessById(pid); claude["procStart"] = process.StartTime.ToFileTimeUtc(); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { /* Already ended, or its start is not readable: the pid alone decides. */ }
+        return () => !ClaudeInbox.Alive(claude, out _);
+    }
+
     [GeneratedRegex(@"\d{8}T\d{9}-[0-9a-f]{6}", RegexOptions.Compiled)]
     private static partial Regex IdRegex();
 
@@ -58,6 +70,7 @@ public static partial class HostRewake
             // Nothing posted recently: nothing to wait for. The transcript (up to 85 MB) was read eleven times at the end
             // of every turn, almost always for no request. The send tool writes its message before the turn ends.
             if (!box.PostedSince(me, Reservations.Now() - MaxAgeSeconds) && !box.Unread(me).Any(m => m.IsAnswer && m.OwedTo == session)) return 0;
+            var claudeClosed = ClaudeClosed();
             string turn = RelayBox.RandomHex(6);
             string lease = Path.Join(box.Root, "rewake", session + ".json");
             // Answers already brought to this conversation by an earlier wake, in case its transcript does not keep them.
@@ -104,7 +117,7 @@ public static partial class HostRewake
             double? firstAnswer = null;
             while (true)
             {
-                if (Superseded())
+                if (Superseded() || claudeClosed())
                     return 0;
                 var replies = pending.ToDictionary(m => m, Arrived);
                 var answered = pending.Where(m => replies[m].Count > 0).ToList();
@@ -122,8 +135,8 @@ public static partial class HostRewake
                     var known = Conversation(transcript).Seen;
                     known.UnionWith(delivered);
                     known.UnionWith(answers.Where(a => !Own(a.Ask) && box.IsRead(a.Answer)).Select(a => a.Answer.Id)); // Taken by the sub-agent.
-                    if (Superseded())
-                        return 0;   // a newer turn end took the wait over while the transcript was read
+                    if (Superseded() || claudeClosed())
+                        return 0;   // a newer turn end took the wait over while the transcript was read, or nobody is left to wake: the answers stay unread
                     if (ToolCallSince(transcript, offset) || PromptSince(box, session, wokenAt))
                         streak = 0;
                     if (streak >= WakesInARow() && WouldWake(answers, closed, timeout, known))

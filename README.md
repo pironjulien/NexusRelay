@@ -162,10 +162,10 @@ the effective setting.
 > never seen, deleted, or in another account): open it and send it a message.
 
 **Where an answer goes.** Back to the conversation that asked, or it stays unread and visible: never to another one.
-Claude: through its Stop hook, up to 12 hours after the turn. Codex: through Codex's own message queue, once the turn is
+Claude: through its Stop hook, up to 12 hours after the turn, as long as Claude stays open. Codex: through Codex's own message queue, once the turn is
 over; a closed conversation gets it when you open it. Antigravity: through the relay's sidecar, for your own conversations
 only once `antigravity_return` is on. `track(id)` and `status()` say where an answer waits; the conversation that asked
-also gets it at its next relay call. An app that does not say which conversation calls (`conversation_ids` in `status()`)
+also gets it at its next relay call (not a Codex or Claude sub-agent's, which must name it). An app that does not say which conversation calls (`conversation_ids` in `status()`)
 keeps the topic's room, and `send` says so. Tested against stand-ins and the installed Codex engine without an account,
 **not yet in the real Codex and Antigravity apps**.
 
