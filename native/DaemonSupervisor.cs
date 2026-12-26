@@ -193,6 +193,7 @@ public static class DaemonSupervisor
 
             int exitCode = 0;
             bool followed = false;
+            Process? proc = null;
             try
             {
                 var psi = new ProcessStartInfo(exe)
@@ -211,20 +212,20 @@ public static class DaemonSupervisor
                 // Before the start: a log that cannot be opened must not leave a daemon running that nobody follows.
                 using var logStream = OpenLog(logPath);
                 using var logWriter = TextWriter.Synchronized(new StreamWriter(logStream, new UTF8Encoding(false)) { AutoFlush = true });
-                using var proc = Process.Start(psi) ?? throw new RelayError("failed to start daemon process");
-                proc.StandardInput.Close();
-                Settle(taken, launched: true);
-
-                // Every line dated, and each start and exit with its code: without them a crash loop could not be told
-                // from one old error (the log had neither before 1.18.11).
-                logWriter.WriteLine($"{Stamp()} supervisor: daemon started, pid {proc.Id}, {exe}");
-                // Never disposed: a line may still come from a program that outlives the daemon.
-                var ended = new CountdownEvent(2);
                 void Line(string text)
                 {
                     try { logWriter.WriteLine($"{Stamp()} {text}"); }
-                    catch (Exception e) when (e is IOException or ObjectDisposedException) { /* The log never stops the supervisor. */ }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException) { /* The log never stops the supervisor. */ }
                 }
+                proc = Process.Start(psi) ?? throw new RelayError("failed to start daemon process");
+                Settle(taken, launched: true);
+                proc.StandardInput.Close();
+
+                // Every line dated, and each start and exit with its code: without them a crash loop could not be told
+                // from one old error (the log had neither before 1.18.11).
+                Line($"supervisor: daemon started, pid {proc.Id}, {exe}");
+                // Never disposed: a line may still come from a program that outlives the daemon.
+                var ended = new CountdownEvent(2);
                 proc.OutputDataReceived += (_, e) => { if (e.Data is null) ended.Signal(); else Line(e.Data); };
                 proc.ErrorDataReceived += (_, e) => { if (e.Data is null) ended.Signal(); else Line(e.Data); };
                 proc.BeginOutputReadLine();
@@ -234,16 +235,19 @@ public static class DaemonSupervisor
                 while (!proc.WaitForExit(int.MaxValue)) { /* A daemon runs for weeks: waited for again. */ }
                 ended.Wait(TimeSpan.FromSeconds(2));
                 exitCode = proc.ExitCode;
-                logWriter.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Stamp()} supervisor: daemon exited with code {exitCode} after {clock() - started:0.#} s"));
+                Line(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"supervisor: daemon exited with code {exitCode} after {clock() - started:0.#} s"));
                 followed = true;
             }
             catch (Exception ex)
             {
                 // Boundary: an engine that does not start now (held by an antivirus, being replaced) is tried again. The
                 // supervisor used to end there, and the relay stayed stopped until the next sign-in.
-                Settle(taken, launched: false);
+                if (proc is null) Settle(taken, launched: false);
                 Log(logPath, $"supervisor: daemon not started or not followed: {ex.GetType().Name}: {ex.Message}");
+                // Started all the same: waited for, never a second one beside it.
+                while (proc is not null && !proc.WaitForExit(int.MaxValue)) { /* A daemon runs for weeks: waited for again. */ }
             }
+            finally { proc?.Dispose(); }
 
             double up = clock() - started;
             pause = followed && exitCode == 0 && up >= MinUpSeconds ? 0.0 : Math.Min(MaxPauseSeconds, Math.Max(2.0, pause * 2.0));
@@ -256,7 +260,7 @@ public static class DaemonSupervisor
 
     private static Stream OpenLog(string logPath)
     {
-        try { return new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite); }
+        try { return new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, bufferSize: 0); } // No buffer: a refused line is dropped, not kept for the closing.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Stream.Null; } // The daemon matters more than its log.
     }
 

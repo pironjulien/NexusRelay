@@ -121,14 +121,20 @@ public static partial class HostRewake
                         Capped(box, me, session, streak, pending, answered, closed);
                         return 0;   // the answers stay unread: inbox() and the next prompt's notice bring them
                     }
-                    int code = Wake(box, pending, answered, closed, timeout, known);
+                    int code = Wake(box, me, pending, answered, closed, timeout, known);
                     if (code == 2 && !Superseded())
                     {
-                        delivered.UnionWith(answered.Select(m => AnswerOf(box, m)!.Id));
-                        streak++; offset = new FileInfo(transcript).Exists ? new FileInfo(transcript).Length : 0; wokenAt = Reservations.Now();
-                        RelayBox.WriteState(lease, Lease(new JsonObject()));
-                        if (box.State(CappedState) is JsonObject capped && capped["session"]?.ToString() == session && capped["resolved_at"] is null)
-                        { capped["resolved_at"] = RelayBox.NowIso(); box.SetState(CappedState, capped); }
+                        AfterWake(me, () =>
+                        {
+                            delivered.UnionWith(answered.Select(m => AnswerOf(box, m)!.Id));
+                            streak++; offset = new FileInfo(transcript).Exists ? new FileInfo(transcript).Length : 0; wokenAt = Reservations.Now();
+                            RelayBox.WriteState(lease, Lease(new JsonObject()));
+                        });
+                        AfterWake(me, () =>
+                        {
+                            if (box.State(CappedState) is JsonObject capped && capped["session"]?.ToString() == session && capped["resolved_at"] is null)
+                            { capped["resolved_at"] = RelayBox.NowIso(); box.SetState(CappedState, capped); }
+                        });
                     }
                     var rest = pending.Except(answered).Except(closed).ToList();
                     if (code == 2 || timeout || rest.Count == 0)
@@ -253,7 +259,15 @@ public static partial class HostRewake
     private static double ParseEpoch(string iso)
         => DateTimeOffset.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at.ToUnixTimeMilliseconds() / 1000.0 : 0;
 
-    private static int Wake(RelayBox box, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
+    /// <summary>What the relay notes once the answers are written for the conversation. A file held by another program or a
+    /// full disk is journaled, no more: a failure would end the hook with 0, and the answers would wake nobody.</summary>
+    private static void AfterWake(string me, Action note)
+    {
+        try { note(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Journal.Note(me, "await_replies", null, "✗", null, "woken, not noted: " + e.GetType().Name); }
+    }
+
+    private static int Wake(RelayBox box, string me, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
     {
         var unread = answered.Select(m => (Ask: m, Answer: AnswerOf(box, m)!)).Where(p => !p.Answer.Info && !seen.Contains(p.Answer.Id)).ToList();   // info: closes the request, wakes nobody
         var waiting = pending.Except(answered).Except(closed).ToList();
@@ -279,7 +293,6 @@ public static partial class HostRewake
             if (answer.ExtraObj["stale"] is JsonObject stale)
                 text.AppendLine($"{stale["note"]} {string.Join(", ", (stale["changed"] as JsonArray ?? []).Select(c => c?.ToString()))}".TrimEnd());
             text.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"⟦relay:{nonce} …⟧\n{body}\n⟦/relay:{nonce}⟧");
-            box.MarkRead(answer);
         }
         foreach (var ask in closed)
             text.AppendLine(RelayPaths.Tr($"{ask.Id} ({ask.To}): closed without an answer: {McpServer.StateOf(box, ask)}", $"{ask.Id} ({ask.To}) : clos sans réponse : {McpServer.StateOf(box, ask)}"));
@@ -288,15 +301,15 @@ public static partial class HostRewake
             text.AppendLine(RelayPaths.Tr(
                 $"Still without an answer: {string.Join(", ", waiting.Select(m => $"{m.Id} ({m.To})"))}; track(id) for its state.",
                 $"Toujours sans réponse : {string.Join(", ", waiting.Select(m => $"{m.Id} ({m.To})"))} ; track(id) pour son état."));
-            foreach (var ask in waiting)
-                McpServer.MarkAbandonedWait(box, ask.Id);
         }
-        // Presented once: a request closed without an answer, or still unanswered at the deadline, wakes nobody again.
-        var settled = closed.Concat(timeout ? waiting : []).ToList();
-        foreach (var ask in settled) box.Mark(RelayBox.GivenUp, ask.Id);
         if (unread.Count > 0)
             text.AppendLine(McpServer.PeerNote(nonce));
         Console.Error.Write(text.ToString());
+        // Only once written: an answer marked read that the conversation did not get would be lost.
+        foreach (var (_, answer) in unread) AfterWake(me, () => box.MarkRead(answer));
+        foreach (var ask in waiting) AfterWake(me, () => McpServer.MarkAbandonedWait(box, ask.Id));
+        // Presented once: a request closed without an answer, or still unanswered at the deadline, wakes nobody again.
+        foreach (var ask in closed.Concat(timeout ? waiting : [])) AfterWake(me, () => box.Mark(RelayBox.GivenUp, ask.Id));
         return 2;
     }
 }

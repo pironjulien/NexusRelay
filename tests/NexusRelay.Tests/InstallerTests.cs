@@ -921,10 +921,43 @@ public sealed partial class InstallerTests : IDisposable
         string config = Path.Join(iso.Home, ".gemini", "config", "config.json");
         const string typed = """{"plugins": {"mine": {"enabled": true}}, /* mine */ "sidecars": {}}""";
         File.WriteAllText(config, typed);
+        iso.Set("NEXUS_PACK", "1");
         using var run = new Run();
-        Install(Package("one"), run);
+        using var pack = new StringWriter();
+        var console = Console.Out;
+        Console.SetOut(pack);
+        try { Install(Package("one"), run, register: true); }
+        finally { Console.SetOut(console); }
         Assert.Equal(typed, File.ReadAllText(config));
         Assert.Contains("WARNING: Antigravity", run.Out.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Antigravity=kept", pack.ToString(), StringComparison.Ordinal);   // never "plugin": Antigravity is not woken
+    }
+
+    [Fact]
+    public void Shared_settings_that_cannot_be_read_stop_the_installation()
+    {
+        Sandbox();
+        using var run = new Run();
+        Install(Package("one", "1"), run);
+        string spec = File.ReadAllText(SpecPath), package = Package("two", "2"), shared = Path.Join(package, "settings.local.json");
+        File.WriteAllText(shared, """{"vaults": ["C:\\secrets"],}""");
+        var refused = Assert.Throws<InvalidDataException>(() => Install(package, run));
+        Assert.Contains(shared, refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(spec, File.ReadAllText(SpecPath));
+    }
+
+    [Fact]
+    public void Settings_read_strictly_never_pass_for_missing()
+    {
+        string path = Path.Join(iso.Root, "tenu.json"), missing = Path.Join(iso.Root, "manquant.json");
+        File.WriteAllText(path, """{"host": "codex"}""");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Empty(RelaySettings.Load([path]));   // the daemon's own reading: optional
+            Assert.Throws<IOException>(() => RelaySettings.Load([missing, path], strict: true));
+        }
+        File.WriteAllText(path, new string('\0', 64));
+        Assert.Empty(RelaySettings.Load([missing, path], strict: true));
     }
 
     // 30/11/2026: Defender had quarantined the engine of the stable copy; the next update failed and the installer

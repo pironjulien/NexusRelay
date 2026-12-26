@@ -125,8 +125,8 @@ public sealed class Installer
         // The user's settings hold the vaults and the token's path: a file that cannot be read is never replaced by a new
         // one without them.
         string settingsPath = Path.Join(state, "settings.json");
-        if (!options.PrepareOnly && !options.PromoteOnly && InstallFiles.Unreadable(settingsPath))
-            throw new InvalidDataException(Tr($"{settingsPath} is not valid JSON: correct it (or delete it to start again without settings), then run the installation again. Nothing was changed.", $"{settingsPath} n'est pas du JSON valide : le corriger (ou le supprimer pour repartir sans réglages), puis relancer l'installation. Rien n'a été modifié."));
+        if (!options.PrepareOnly && !options.PromoteOnly && new[] { settingsPath, Path.Join(source, "settings.local.json") }.FirstOrDefault(InstallFiles.Unreadable) is { } invalid)
+            throw new InvalidDataException(Tr($"{invalid} is not valid JSON: correct it (or delete it to start again without settings), then run the installation again. Nothing was changed.", $"{invalid} n'est pas du JSON valide : le corriger (ou le supprimer pour repartir sans réglages), puis relancer l'installation. Rien n'a été modifié."));
 
         // Identity of the running daemon and sidecar, checked before anything changes: a process that is not the
         // installed engine is never asked to restart (nor stopped).
@@ -170,7 +170,7 @@ public sealed class Installer
         Directory.CreateDirectory(Path.Join(mailbox, "NexusRelay"));    // folder of Claude's relay session (its name is the project's)
 
         // Effective settings (this PC's file, then the source's; variables expanded): the daemon's own reading.
-        var settings = RelaySettings.Load(RelaySettings.Files(source));
+        var settings = RelaySettings.Load(RelaySettings.Files(source), strict: true);
         bool french = (settings["lang"]?.ToString() ?? "").Trim().StartsWith("fr", StringComparison.OrdinalIgnoreCase);
         string Localized(string relative)
         {
@@ -717,8 +717,8 @@ public sealed class Installer
         string configPath = Path.Join(agyRoot, "config.json");
         if (InstallFiles.Unreadable(configPath))
         {
-            Warn(Tr($"Antigravity: {configPath} is not valid JSON and is left as it is; the nexus-relay plugin and its sidecar are not enabled there until it is corrected and the installation run again.", $"Antigravity : {configPath} n'est pas du JSON valide et reste tel quel ; le plugin nexus-relay et son sidecar n'y sont pas activés tant qu'il n'est pas corrigé et l'installation relancée."));
-            return $"plugin installed in {plugin}";
+            Warn(Tr($"Antigravity: {configPath} is not valid JSON and is left as it is; the installation could neither check nor enable the nexus-relay plugin and its sidecar there: correct it, then run the installation again.", $"Antigravity : {configPath} n'est pas du JSON valide et reste tel quel ; l'installation n'a pu ni vérifier ni activer le plugin nexus-relay et son sidecar : le corriger, puis relancer l'installation."));
+            return "kept (config.json is not valid JSON: plugin and sidecar not enabled by this installation)";
         }
         var config = InstallFiles.ReadObject(configPath) ?? [];
         var activation = AntigravityActivation.Apply(config, projectId);

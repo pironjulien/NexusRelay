@@ -52,14 +52,18 @@ public static partial class RelaySettings
         return result;
     }
 
-    public static JsonObject Load(IEnumerable<string> paths)
+    /// <summary>The effective settings. strict (the installer, which writes them into the daemon's configuration): a file
+    /// that is there but cannot be read is an error, never settings silently left out.</summary>
+    public static JsonObject Load(IEnumerable<string> paths, bool strict = false)
     {
         var found = new JsonObject();
         foreach (string path in paths)
         {
             JsonObject? data;
             try { data = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { continue; }
+            catch (Exception e) when (!strict && e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; }
+            catch (System.Text.Json.JsonException) when (!InstallFiles.Unreadable(path)) { continue; } // Empty or full of zeros: nothing to lose.
             if (data is null) continue;
             // A key present with a null value yields no values, exactly like an absent key.
             foreach (var (key, raw) in Keys.Where(k => !found.ContainsKey(k)).Select(k => (k, data.TryGetPropertyValue(k, out var node) ? node : null)).Where(p => p.Item2 is not null))

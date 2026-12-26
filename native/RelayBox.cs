@@ -174,7 +174,9 @@ public sealed partial class RelayBox
     /// <summary>The file's JSON object; null when there is no such file or it cannot be read. A file held for a moment by
     /// another program (antivirus, backup) is tried again for about 0.3 s: read as absent, a reservation stopped refusing
     /// edits, and a state read before being completed was written back without what it held.</summary>
-    public static JsonObject? ReadJson(string path)
+    public static JsonObject? ReadJson(string path) => ReadJson(path, heldIsAbsent: true);
+
+    private static JsonObject? ReadJson(string path, bool heldIsAbsent)
     {
         if (!File.Exists(path))
             return null;
@@ -193,7 +195,7 @@ public sealed partial class RelayBox
             {
                 Thread.Sleep(Math.Min(2 << attempt, 60));
             }
-            catch
+            catch (Exception e) when (heldIsAbsent || e is not (IOException or UnauthorizedAccessException))
             {
                 // Unreadable or corrupt JSON reads as absent: callers treat state files as optional.
                 return null;
@@ -877,6 +879,11 @@ public sealed partial class RelayBox
 
     public JsonObject? State(string name)
         => ReadJson(Path.Join(Root, "state", $"{name}.json"));
+
+    /// <summary>A state about to be completed and written back: throws when the file is there but still held after the
+    /// retries, where State answers null and what it held would be lost.</summary>
+    public JsonObject? StateToComplete(string name)
+        => ReadJson(Path.Join(Root, "state", $"{name}.json"), heldIsAbsent: false);
 
     public void SetState(string name, JsonObject data)
         => WriteState(Path.Join(Root, "state", $"{name}.json"), data);

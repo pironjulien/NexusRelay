@@ -99,7 +99,19 @@ public sealed class UnusualConditionsTests : IDisposable
     }
 
     [Fact]
-    public async Task The_Stop_hook_keeps_waiting_while_another_program_holds_its_lease()
+    public async Task A_state_that_stays_held_is_left_as_it_is_rather_than_replaced()
+    {
+        var box = iso.Box();
+        string workspace = Path.Join(iso.Root, "codex-projet");
+        CodexSpace.RememberStarted("premier", "11111111-1111-1111-1111-111111111111", workspace, box);
+        var release = Hold(Path.Join(box.Root, "state", "codex-owned.json"), 600);   // read again for 0.3 s; the write alone would pass
+        Assert.Throws<IOException>(() => CodexSpace.RememberStarted("second", "22222222-2222-2222-2222-222222222222", workspace, box));
+        await release;
+        Assert.Contains("11111111-1111-1111-1111-111111111111", box.State("codex-owned")!["threads"]!.AsObject().Select(t => t.Key));
+    }
+
+    /// <summary>A question of Claude's, and its Stop hook waiting for the answer.</summary>
+    private (RelayBox Box, RelayMessage Ask, Task<Ran> Hook, string Lease) WaitingHook()
     {
         var box = iso.Box();
         var ask = box.Post("claude", "codex", "Question", "retenu");
@@ -112,8 +124,42 @@ public sealed class UnusualConditionsTests : IDisposable
         var hook = Task.Run(() => Native.Run(["--await-replies", "claude"], new JsonObject { ["session_id"] = "tenue", ["transcript_path"] = transcript }.ToJsonString()));
         string lease = Path.Join(box.Root, "rewake", "tenue.json");
         Wait.Until(() => File.Exists(lease), 20, "the hook's lease");
+        return (box, ask, hook, lease);
+    }
+
+    [Fact]
+    public async Task The_Stop_hook_keeps_waiting_while_another_program_holds_its_lease()
+    {
+        var (box, ask, hook, lease) = WaitingHook();
         await Hold(lease, 5000);   // longer than two of its looks and their retries
         Assert.False(hook.IsCompleted, "the hook gave up");
+        box.Post("codex", "claude", "Réponse", "retenu", replyTo: ask.Id);
+        var ran = await hook;
+        Assert.True(ran.Code == 2, $"{ran.Code} {ran.Err}");
+        Assert.Contains("Réponse", ran.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answer_that_arrives_while_the_lease_is_held_still_wakes_the_conversation()
+    {
+        var (box, ask, hook, lease) = WaitingHook();
+        var release = Hold(lease, 8000);   // still held when the hook has shown the answer and writes its lease
+        var answer = box.Post("codex", "claude", "Réponse", "retenu", replyTo: ask.Id);
+        var ran = await hook;
+        Assert.False(release.IsCompleted, "the lease was free again: nothing was tested");
+        await release;
+        Assert.True(ran.Code == 2, $"{ran.Code} {ran.Err}");
+        Assert.Contains("Réponse", ran.Err, StringComparison.Ordinal);
+        Assert.True(box.IsRead(answer));
+    }
+
+    [Fact]
+    public async Task An_answer_that_cannot_be_marked_read_still_wakes_the_conversation()
+    {
+        var (box, ask, hook, _) = WaitingHook();
+        string marks = Path.Join(box.Root, "read", "claude");
+        Directory.CreateDirectory(Path.GetDirectoryName(marks)!);
+        File.WriteAllText(marks, "");   // a file where the folder of the marks goes: no mark can be written
         box.Post("codex", "claude", "Réponse", "retenu", replyTo: ask.Id);
         var ran = await hook;
         Assert.True(ran.Code == 2, $"{ran.Code} {ran.Err}");
@@ -152,6 +198,20 @@ public sealed class UnusualConditionsTests : IDisposable
         DaemonSupervisor.Run(spec, sleep: _ => { }, rounds: 1);
         Assert.True(watch.Elapsed.TotalSeconds < 12, $"followed for {watch.Elapsed.TotalSeconds:0} s after the daemon ended");
         Assert.Contains("daemon exited with code 0", File.ReadAllText(Path.Join(DaemonSupervisor.StateDir(), "daemon.log")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_supervisor_never_starts_a_second_daemon_while_the_first_runs()
+    {
+        // The log opens but refuses every write, as on a full disk.
+        string log = Path.Join(DaemonSupervisor.StateDir(), "daemon.log"), trace = Path.Join(iso.Root, "trace.txt");
+        Directory.CreateDirectory(DaemonSupervisor.StateDir());
+        File.WriteAllText(log, "");
+        using var full = new FileStream(log, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        full.Lock(0, long.MaxValue);
+        string spec = Spec("cmd.exe", "/d", "/c", $"echo start>>{trace}& echo said& ping -n 4 127.0.0.1 >nul& echo end>>{trace}& rem");
+        DaemonSupervisor.Run(spec, sleep: _ => { }, rounds: 2);
+        Assert.Equal(["start", "end", "start", "end"], File.ReadAllLines(trace));
     }
 
     [Fact]

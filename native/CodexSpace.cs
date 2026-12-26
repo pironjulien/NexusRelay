@@ -41,14 +41,14 @@ public static class CodexSpace
     public static void RememberStarted(string topic, string id, string workspace, RelayBox box)
     {
         if (Protected(id)) return;
-        var registry = box.State("codex-owned") ?? new JsonObject { ["threads"] = new JsonObject() };
+        var registry = box.StateToComplete("codex-owned") ?? new JsonObject { ["threads"] = new JsonObject() };
         registry["threads"] ??= new JsonObject();
         registry["threads"]![id] = new JsonObject { ["verified"] = true, ["topic"] = topic, ["workspace"] = workspace, ["verified_at"] = RelayBox.NowIso(), ["origin"] = "relay-app-server-thread" };
         box.SetState("codex-owned", registry);
     }
     public static JsonObject RegisterHistory(RelayBox box)
     {
-        var chats = AppSessions.CodexChats().ToDictionary(c => c.Id); var registry = box.State("codex-owned") ?? new JsonObject { ["threads"] = new JsonObject() }; var registered = new JsonArray();
+        var chats = AppSessions.CodexChats().ToDictionary(c => c.Id); var registry = box.StateToComplete("codex-owned") ?? new JsonObject { ["threads"] = new JsonObject() }; var registered = new JsonArray();
         string legacy = Path.Join(RelayPaths.RelayHome(), "codex-projet"), configured = Configured()["path"]!.ToString();
         foreach (var message in box.All().Where(m => m.To == "codex" && !m.Info))
         {

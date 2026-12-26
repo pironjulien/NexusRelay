@@ -9,15 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A client that broke its connection before the daemon had accepted it ended the whole daemon, and with it every wait in
   progress. Only that connection is dropped now.
-- A file another program holds for a moment (antivirus, backup) is no longer taken for a missing one: a reservation
-  stopped refusing edits meanwhile, a state such as the list of the relay's Codex chats was written again without what it
-  held, a message was refused as "already exists", and Claude's Stop hook gave up its wait, so the answer woke nobody.
+- A file another program holds for a moment (antivirus, backup) is read again for about a quarter of a second before being
+  taken for a missing one: a reservation stopped refusing edits meanwhile, and a message was refused as "already exists".
+  The list of the relay's Codex chats is no longer written again without what it held, however long the file is held.
+- Claude's Stop hook no longer gives up its wait when another program holds its own file, and an answer it brings is marked
+  read only once written for the conversation: a failure in the notes that follow no longer keeps it from waking Claude.
 - The relay's own supervisor tries an engine that does not start again, waiting longer each time up to a minute: it used
   to end, and the relay stayed stopped until the next sign-in. It also starts the daemon again as soon as it has ended,
-  without waiting for a program the daemon had started and that is still running.
-- An installation or update never replaces a file it cannot read: with an invalid `settings.json` it stops before changing
-  anything (the vaults and the token's path used to be dropped without a word), and an invalid `config.json` of Antigravity
-  is left as it is, with a warning.
+  without waiting for a program the daemon had started and that is still running. A log it cannot open or write (full
+  disk) no longer stops it.
+- An installation or update no longer replaces settings it cannot read: with an invalid `settings.json` or
+  `settings.local.json` it stops before changing anything, and settings held by another program when it reads them make it
+  fail and put the previous installation back (the vaults and the token's path used to be dropped without a word). An
+  invalid `config.json` of Antigravity is left as it is, with a warning, and the result says `kept`, not `plugin`.
 - In English, Antigravity's quota and the end of the wake text it receives are no longer in French, and the journal files
   that quota under `quota`.
 
