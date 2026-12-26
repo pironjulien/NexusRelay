@@ -34,8 +34,8 @@ public static class ProjectFolder
                 if (AskerId(agent, meta) is not string thread) return null;
                 string? cwd = box.State("codex-owned")?["threads"]?[thread]?["workspace"]?.ToString();
                 try { cwd ??= AppSessions.CodexChats().FirstOrDefault(c => c.Id == thread)?.Cwd; } catch (RelayError) { return null; }
-                // Codex gives a chat without a project a folder of its own, which it does not trust.
-                return Usable(cwd) is string folder && CodexRefusal(folder) is null ? folder : null;
+                // A chat without a project works in a folder Codex made for it (Documents\Codex\<date>\<name>, seen on 26.1218).
+                return Usable(cwd) is string folder && !Inside(folder, Path.Join(RelayPaths.UserHome(), "Documents", "Codex")) ? folder : null;
             case "antigravity":
                 var paths = (meta as JsonObject)?[AntigravityFolders];
                 return Usable(PathOf((paths is JsonArray list ? list.Count == 1 ? list[0] : null : paths)?.ToString()));
@@ -64,12 +64,13 @@ public static class ProjectFolder
     public static string? Usable(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || RealFolder(path) is not string real || real.StartsWith(@"\\", StringComparison.Ordinal)) return null;
-        bool Inside(string folder) => RelayBox.PlainPath(RealFolder(folder) ?? folder) is var f && RelayBox.PlainPath(real) is var p && (p == f || p.StartsWith(f + Path.DirectorySeparatorChar, StringComparison.Ordinal));
-        if (SameFolder(Path.GetPathRoot(real), real) || SameFolder(RealFolder(RelayPaths.UserHome()), real) || Inside(RelayPaths.RelayHome())) return null;
+        if (SameFolder(Path.GetPathRoot(real), real) || SameFolder(RealFolder(RelayPaths.UserHome()), real) || Inside(real, RelayPaths.RelayHome())) return null;
         // The daemon gets the vaults from its environment; a hook reads them in the settings.
         var vaults = RelayBox.Vaults().Concat((RelaySettings.Load(RelaySettings.Files(Environment.GetEnvironmentVariable("NEXUS_RELAY_SOURCE_ROOT")))["vaults"] as JsonArray ?? []).Select(v => v?.ToString()).OfType<string>());
-        return vaults.Any(Inside) ? null : real;
+        return vaults.Any(vault => Inside(real, vault)) ? null : real;
     }
+    private static bool Inside(string real, string folder)
+        => RelayBox.PlainPath(RealFolder(folder) ?? folder) is var f && RelayBox.PlainPath(real) is var p && (p == f || p.StartsWith(f + Path.DirectorySeparatorChar, StringComparison.Ordinal));
     private static string? PathOf(string? text)
         => text is not null && text.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) ? Uri.UnescapeDataString(text[8..]).Replace('/', '\\') : text;
 
@@ -80,7 +81,7 @@ public static class ProjectFolder
     public static string? Place(RelayBox box, RelayMessage message)
     {
         // An answer goes where its request came from, as before: the general room, unless a project conversation asked.
-        string? folder = (message.ReplyTo is null ? message.ExtraObj["folder"] : box.Get(message.ReplyTo)?.ExtraObj["asked_from"])?.ToString();
+        string? folder = message.ExtraObj[message.ReplyTo is null ? "folder" : "asked_from"]?.ToString();
         if (folder is null || Outside(box, message) is not null) return null;
         if (GeneralRoomIsThere(message.To, folder)) return null;
         if (Refusal(box, message.To, folder) is not string why) return folder;
@@ -100,6 +101,9 @@ public static class ProjectFolder
     /// <summary>The Codex workspace of the settings may be a real project: nothing more to do then.</summary>
     private static bool GeneralRoomIsThere(string agent, string folder) => agent == "codex" && SameFolder(folder, CodexSpace.Configured()["path"]!.ToString());
 
+    /// <summary>What a <c>repo</c> that is no project (<see cref="Usable"/>) tells both sides.</summary>
+    public static string Unusable(string repo) => Note(repo, "a drive, a network share, the user profile, the relay's own folder and a vault are not projects. Give the project's own folder.", "un disque, un partage réseau, le profil, le dossier du relais et un coffre ne sont pas des projets. Donner le dossier du projet.");
+
     /// <summary>Why this agent cannot work in this folder, from this PC's files only; null when it can.</summary>
     public static string? Refusal(RelayBox box, string agent, string folder)
         => GeneralRoomIsThere(agent, folder) ? null : RealFolder(folder) is null ? Note(folder, "this folder is no longer there. Send again from the right one.", "ce dossier n'existe plus. Renvoyer depuis le bon.")
@@ -109,6 +113,13 @@ public static class ProjectFolder
 
     private static string CodexUntrusted(string folder) => Note(folder, "Codex does not trust this folder. Open it once in Codex and approve it.", "Codex n'a pas approuvé ce dossier. L'ouvrir une fois dans Codex et l'approuver.");
     private static string CodexUnreadable(string folder) => Note(folder, "Codex's settings cannot be read. Restart Codex, then send again.", "les réglages de Codex sont illisibles. Redémarrer Codex, puis renvoyer.");
+    /// <summary>Codex refused to open a thread in a trusted folder (a required MCP server that does not start...), in its own words.</summary>
+    public static string CodexDenied(string folder, string reason)
+    {
+        string said = reason.ReplaceLineEndings(" ").Trim().TrimEnd('.');
+        if (said.Length > 200) said = said[..200] + "…";
+        return Note(folder, $"Codex refused to open a chat there ({said}). Open this folder in Codex and fix what it reports.", $"Codex a refusé d'y ouvrir une conversation ({said}). Ouvrir ce dossier dans Codex et corriger ce qu'il signale.");
+    }
     private static string? CodexRefusal(string folder)
     {
         string file = Path.Join(AppSessions.CodexHome, "config.toml");

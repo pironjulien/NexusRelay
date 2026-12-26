@@ -797,7 +797,7 @@ public sealed partial class McpServer
         var name = box.ProjectTopic(topic);
         // The folder the recipient works in: repo, else the asker's own (ProjectFolder); unknown is the general room.
         string? own = name == "selftest" ? null : ProjectFolder.OfAsker(box, me, meta);
-        string? folder = info || args["repo"] is null ? own : ProjectFolder.Usable(args["repo"]!.GetValue<string>());
+        string? given = info ? null : args["repo"]?.GetValue<string>(), folder = given is null ? own : ProjectFolder.Usable(given);
         if (folder is not null)
         {
             extra["folder"] = folder;
@@ -811,7 +811,7 @@ public sealed partial class McpServer
         {
             RelayMessage message;
             var its = (JsonObject)extra.DeepClone();
-            if (!info && folder is not null && ProjectFolder.Refusal(box, target, folder) is string outside) its["outside"] = outside;
+            if (!info && (folder is not null ? ProjectFolder.Refusal(box, target, folder) : given is not null ? ProjectFolder.Unusable(given) : null) is string outside) its["outside"] = outside;
             try { message = box.Post(me, target, text, name, info: info, extra: its, files: files); }
             catch (Exception e) when (sent.Count > 0 && e is RelayError or IOException or UnauthorizedAccessException)
             {
@@ -1000,6 +1000,9 @@ public sealed partial class McpServer
                 extra["stale"] = stale;
             if (NotRead(box, original, me) is { Count: > 0 } notRead)
                 extra["not_read"] = new JsonArray(notRead.Select(n => (JsonNode)n).ToArray());
+
+            if (original.ExtraObj["asked_from"] is JsonNode asker)
+                extra["asked_from"] = asker.DeepClone(); // Where the answer wakes: read here, not in a file that may be held then.
 
             var message = box.Post(
                 me,

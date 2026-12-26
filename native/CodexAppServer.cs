@@ -74,7 +74,7 @@ public sealed class CodexAppServer : IDisposable
             Send(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = parameters });
             if (!waiter.Task.Wait(timeout ?? TimeSpan.FromSeconds(60))) throw new RelayError($"Codex app server did not answer {method}");
             var reply = waiter.Task.Result;
-            if (reply["error"] is JsonObject error) throw new RelayError($"Codex refused {method}: {error["message"]}");
+            if (reply["error"] is JsonObject error) throw new RelayError($"Codex refused {method}: {error["message"]}", error["message"]?.ToString() ?? "");
             return reply["result"] as JsonObject ?? new();
         }
         catch (AggregateException e) when (e.InnerException is RelayError inner) { throw inner; }

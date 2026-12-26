@@ -114,7 +114,7 @@ public sealed class ProjectFolderTests : IDisposable
     public void Without_a_sure_folder_everything_stays_as_before()
     {
         string vault = Folder("coffre"); iso.Set("NEXUS_RELAY_VAULTS", vault);
-        Trust(two); Row("t-un", one);   // a Codex chat in a folder Codex does not trust: a chat without a project
+        Row("t-un", Directory.CreateDirectory(Path.Join(iso.Home, "Documents", "Codex", "2026-12-26", "salut")).FullName);   // a Codex chat without a project
         foreach (var meta in new JsonObject?[] { null, new(), FromClaude(vault), FromClaude(iso.Home), FromClaude(Path.GetPathRoot(one)!), FromClaude(Directory.CreateDirectory(Path.Join(iso.Relay, "x")).FullName), FromClaude(one + "-absent") })
             General(Send("codex", "claude", meta));
         General(Send("claude", "codex", FromCodex("t-un"))); General(Send("claude", "codex", FromCodex("inconnu")));
@@ -130,6 +130,28 @@ public sealed class ProjectFolderTests : IDisposable
         {
             Assert.Null(sent["project"]);
             Assert.DoesNotContain(Get(sent).ExtraObj, e => e.Key is "folder" or "project_root" or "outside" or "asked_from");
+        }
+    }
+
+    [Fact]
+    public void A_known_folder_that_cannot_serve_is_said_to_both_sides()
+    {
+        // An explicit repo that is no project.
+        var sent = Send("codex", "claude", repo: iso.Home);
+        Assert.Contains("the user profile", sent["project"]?.ToString());
+        Assert.StartsWith("Not in the project " + iso.Home, sent["project"]!.ToString());
+        Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        Assert.Equal([CodexSpace.Configured()["path"]!.ToString()], Opened);
+        Assert.Equal(sent["project"]!.ToString(), Tool("read", new() { ["id"] = sent["id"]!.ToString() }, "codex")["message"]!["project"]?.ToString());
+
+        // A Codex thread in a folder Codex does not trust, or whose settings cannot be read then: each recipient judges for itself.
+        Row("t-un", one); Row("t-deux", two); Project("p1", one);
+        foreach (string settings in new[] { "", "= not toml" })
+        {
+            Directory.CreateDirectory(iso.CodexHome); File.WriteAllText(Config, settings);
+            var held = Send("antigravity", "codex", FromCodex("t-un"));
+            Assert.Null(held["project"]); Assert.Equal(one, Get(held).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+            Assert.Contains("no Antigravity project holds this folder", Send("antigravity", "codex", FromCodex("t-deux"))["project"]?.ToString());
         }
     }
 
@@ -154,7 +176,9 @@ public sealed class ProjectFolderTests : IDisposable
         var question = Get(Send("claude", "codex", FromCodex(asker)));
         Assert.Equal(one, question.ExtraObj["asked_from"]?.ToString(), ignoreCase: true);
         var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "claude")["id"]!.ToString())!;
-        Assert.Equal(asker, Round("codex")!["conversation"]?.ToString());
+        // The question's file, held by another program at that moment, changes nothing to where its answer goes.
+        using (new FileStream(Directory.EnumerateFiles(Path.Join(box.Root, "messages"), question.Id + ".*.json").Single(), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Equal(asker, Round("codex")!["conversation"]?.ToString());
         Assert.Contains(answer.Id, codex.Calls("turn/start")[^1]["params"]!["input"]![0]!["text"]!.ToString());
         Assert.Equal(2, codex.Calls("thread/start").Count);
         // A question of the user's own thread keeps today's route.
@@ -179,6 +203,37 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Equal(3, codex.Calls("turn/start").Count);
         Said(refused, "codex", "Open it once in Codex and approve it."); Said(unreadable, "codex", "Restart Codex"); Said(denied, "codex", "does not trust");
         Assert.Equal(before, File.ReadAllText(Config));
+    }
+
+    [Fact]
+    public void A_project_codex_refuses_to_open_leaves_the_message_to_the_general_room_in_the_same_wake()
+    {
+        Trust(one); string? start = "required MCP servers failed to initialize: notes", resume = null;
+        var usual = codex.Handler!;
+        codex.Handler = (method, p) => method == "thread/start" && p["cwd"]!.ToString().Equals(one, StringComparison.OrdinalIgnoreCase) && start is not null ? new() { ["__error"] = start }
+            : method == "thread/resume" && p["threadId"]?.ToString() == "thread-2" && resume is not null ? new() { ["__error"] = resume } : usual(method, p);
+        string general = CodexSpace.Configured()["path"]!.ToString();
+
+        var refused = Send("codex", "claude", FromClaude(one));
+        Assert.Null(refused["project"]);
+        Assert.Equal(("started", "thread-1"), (Round("codex")!["status"]?.ToString(), box.TopicState("projet", "codex")?["conversation"]?.ToString()));
+        Assert.Equal([one, general], Opened, StringComparer.OrdinalIgnoreCase); Assert.Single(codex.Calls("turn/start"));
+        Said(refused, "codex", "Codex refused to open a chat there (required MCP servers failed to initialize: notes). Open this folder in Codex");
+        TurnEnds("thread-1", "turn-1"); Row("thread-1", general); box.MarkRead(Get(refused));
+
+        // The project's thread, once it exists: held elsewhere or still closing, it waits; refused otherwise, the general room.
+        start = null; var first = Send("codex", "claude", FromClaude(one));
+        Assert.Equal("thread-2", Round("codex")!["conversation"]?.ToString());
+        TurnEnds("thread-2", "turn-2"); Row("thread-2", one); box.MarkRead(Get(first));
+        var second = Get(Send("codex", "claude", FromClaude(one)));
+        foreach (string busy in new[] { "thread thread-2 already has an active writer", "thread thread-2 is closing; retry thread/resume after the thread is closed" })
+        {
+            resume = busy;
+            Assert.Equal("deferred", AppAutomation.WakeCodex(box, [second])["status"]?.ToString()); Assert.Null(ProjectFolder.Outside(box, second));
+        }
+        resume = "required MCP servers failed to initialize: notes";
+        Assert.Equal("thread-1", AppAutomation.WakeCodex(box, [second])["conversation"]?.ToString());
+        Assert.Contains("Codex refused to open", ProjectFolder.Outside(box, second)); Assert.Equal(3, codex.Calls("turn/start").Count);
     }
 
     [Fact]
@@ -396,6 +451,9 @@ public sealed class ProjectFolderTests : IDisposable
         server.Request("thread/unsubscribe", new() { ["threadId"] = thread });
         Wait.Until(() => heard.Contains("thread/closed"), 5, "thread/closed");
         Assert.DoesNotContain(thread, server.Request("thread/loaded/list", new()).ToJsonString());
+        // A trusted project whose required MCP server does not start: the engine refuses the thread, in words the relay repeats.
+        File.WriteAllText(Path.Join(Directory.CreateDirectory(Path.Join(two, ".codex")).FullName, "config.toml"), "[mcp_servers.notes]\ncommand = 'nexus-absent-server'\nrequired = true\n");
+        Assert.Contains("required MCP servers failed", Assert.Throws<RelayError>(() => server.Request("thread/start", new() { ["cwd"] = two })).Refused);
         Assert.Equal(before, File.ReadAllText(Config));
     }
 }

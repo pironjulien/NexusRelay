@@ -180,41 +180,19 @@ public static partial class AppAutomation
             string? folder = messages.Count == 0 ? null : ProjectFolder.Place(box, messages[0]);
             // Before any thread is opened there: Codex itself could write its trust in the folder.
             if (folder is not null && ProjectFolder.CodexRefusal(CodexServer(), folder) is string why) { ProjectFolder.Leave(box, messages, why); folder = null; }
-            string workspace = folder ?? CodexSpace.Configured()["path"]!.ToString(), slot = "codex" + ProjectFolder.Suffix(folder);
             string text = WakeText(messages.Select(m => m.Id));
-            string? topic = messages.FirstOrDefault()?.Topic;
-            string? existing = topic is null ? null : box.TopicState(topic, slot)?["conversation"]?.ToString();
-            if (existing is not null && CodexTurnRunning(existing)) return AppTransport.Result("deferred", "Topic chat is still working");
-            AppChat? known = existing is null ? null : AppSessions.CodexChats().FirstOrDefault(c => c.Id == existing && !c.Archived);
-            if (known is not null && CodexSpace.Owns(known, box) && RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) known = null; // Explicit execution-space migration: keep the verified old chat, start only in the chosen workspace.
-            if (known is not null)
+            string? topic = messages.FirstOrDefault()?.Topic, thread;
+            JsonObject? wait;
+            try { (thread, wait) = OpenCodexThread(box, topic, folder); }
+            catch (RelayError e) when (folder is not null && e.Refused is string reason)
             {
-                // A chat the relay opened but failed to remember is registered from its journal's proof (the relay wake
-                // naming one of this mailbox's messages), never from the topic state alone.
-                if (!CodexSpace.Owns(known, box)) CodexSpace.RegisterHistory(box);
-                if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) return AppTransport.Result("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent");
-                if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return AppTransport.Result("deferred", "Topic chat is still working");
+                // Held by another program, or still being let go of: free again later.
+                if (reason.Contains("already has an active writer", StringComparison.Ordinal) || reason.Contains("is closing", StringComparison.Ordinal)) return AppTransport.Result("deferred", e.Message);
+                ProjectFolder.Leave(box, messages, ProjectFolder.CodexDenied(folder, reason)); // Nothing was sent there: the general room takes the message.
+                (thread, wait) = OpenCodexThread(box, topic, null);
             }
+            if (thread is null) return wait!;
             var server = CodexServer();
-            string thread;
-            if (known is not null)
-            {
-                CodexHeld[known.Id] = true;
-                server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true });
-                thread = known.Id;
-            }
-            else
-            {
-                if (folder is null) Directory.CreateDirectory(workspace);
-                var started = server.Request("thread/start", new() { ["cwd"] = workspace });
-                thread = started["thread"]?["id"]?.ToString() ?? throw new RelayError("Codex started a thread without an ID");
-                CodexHeld[thread] = true;
-                if (topic is not null)
-                {
-                    CodexSpace.RememberStarted(topic, thread, workspace, box);
-                    box.SetTopicState(topic, slot, new() { ["conversation"] = thread, ["created"] = RelayBox.NowIso() });
-                }
-            }
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
             beforeSubmit?.Invoke();
             submitted = true;
@@ -235,6 +213,41 @@ public static partial class AppAutomation
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         { return AppTransport.Result(submitted ? "uncertain" : "failed", e.Message); }
         finally { AppTransport.Locks["codex"].Release(); }
+    }
+
+    /// <summary>The topic's thread in that folder (the general room without one), resumed or started; else why the wake must wait or fails.</summary>
+    private static (string? Thread, JsonObject? Wait) OpenCodexThread(RelayBox box, string? topic, string? folder)
+    {
+        string workspace = folder ?? CodexSpace.Configured()["path"]!.ToString(), slot = "codex" + ProjectFolder.Suffix(folder);
+        string? existing = topic is null ? null : box.TopicState(topic, slot)?["conversation"]?.ToString();
+        if (existing is not null && CodexTurnRunning(existing)) return (null, AppTransport.Result("deferred", "Topic chat is still working"));
+        AppChat? known = existing is null ? null : AppSessions.CodexChats().FirstOrDefault(c => c.Id == existing && !c.Archived);
+        if (known is not null && CodexSpace.Owns(known, box) && RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) known = null; // Explicit execution-space migration: keep the verified old chat, start only in the chosen workspace.
+        if (known is not null)
+        {
+            // A chat the relay opened but failed to remember is registered from its journal's proof (the relay wake
+            // naming one of this mailbox's messages), never from the topic state alone.
+            if (!CodexSpace.Owns(known, box)) CodexSpace.RegisterHistory(box);
+            if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) return (null, AppTransport.Result("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent"));
+            if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return (null, AppTransport.Result("deferred", "Topic chat is still working"));
+        }
+        var server = CodexServer();
+        if (known is not null)
+        {
+            CodexHeld[known.Id] = true;
+            server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true });
+            return (known.Id, null);
+        }
+        if (folder is null) Directory.CreateDirectory(workspace);
+        var started = server.Request("thread/start", new() { ["cwd"] = workspace });
+        string thread = started["thread"]?["id"]?.ToString() ?? throw new RelayError("Codex started a thread without an ID");
+        CodexHeld[thread] = true;
+        if (topic is not null)
+        {
+            CodexSpace.RememberStarted(topic, thread, workspace, box);
+            box.SetTopicState(topic, slot, new() { ["conversation"] = thread, ["created"] = RelayBox.NowIso() });
+        }
+        return (thread, null);
     }
 
     /// <summary>

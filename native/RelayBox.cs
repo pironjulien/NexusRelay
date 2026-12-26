@@ -10,7 +10,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace NexusRelay;
 
-public sealed class RelayError(string message) : Exception(message);
+/// <param name="refused">What the Codex engine answered when it refused a request itself; null for a timeout, a stopped server or any other failure.</param>
+public sealed class RelayError(string message, string? refused = null) : Exception(message) { public string? Refused { get; } = refused; }
 
 public sealed record RelayMessage(
     string Id,

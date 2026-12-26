@@ -90,7 +90,8 @@ These rules apply to Claude, Codex and Antigravity alike.
 - Project folders (`ProjectFolder.cs`): a message keeps the folder it was sent from (`extra.folder`); `Place` alone decides
   between the project and the general room, and a message once said outside its project (`extra.outside`, event `hors
   projet`) stays there, or two conversations would do it. Never refuse or hold a message for its project. An answer
-  follows `extra.asked_from`, noted only when the relay's own project conversation asked. Codex: `thread/start` in a folder
+  follows its own `extra.asked_from`, copied from the request and noted only when the relay's own project conversation asked.
+  A Codex chat without a project works under `~\Documents\Codex`, never taken for a project. Codex: `thread/start` in a folder
   without a decision writes the trust itself, hence `config/read` first (`NEXUS_RELAY_TEST_CODEX_ENGINE=1` checks it on the
   installed engine, empty home, no account). Claude: a hook's input is the same for a typed prompt and for one a local
   program writes to the session's pipe without the `<cross-session-message>` wrapper (seen on 2.1.358): only the
