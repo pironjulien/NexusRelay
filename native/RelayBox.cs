@@ -803,6 +803,10 @@ public sealed partial class RelayBox
     public JsonObject? TopicState(string topic, string name)
         => ReadJson(Path.Join(Root, "topics", CheckTopic(topic), $"{name}.json"));
 
+    /// <summary>The names of the topic's states that match the pattern.</summary>
+    public List<string> TopicStates(string topic, string pattern)
+        => Path.Join(Root, "topics", CheckTopic(topic)) is var folder && Directory.Exists(folder) ? Directory.EnumerateFiles(folder, pattern + ".json").Select(f => Path.GetFileNameWithoutExtension(f)).ToList() : [];
+
     public void SetTopicState(string topic, string name, JsonObject data)
         => WriteState(Path.Join(Root, "topics", CheckTopic(topic), $"{name}.json"), data);
 

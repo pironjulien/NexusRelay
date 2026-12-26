@@ -44,9 +44,11 @@ public static class ProjectFolder
     }
     private static string? AskerId(string agent, JsonNode? meta)
         => (meta as JsonObject)?[agent == "codex" ? "threadId" : AntigravityConversation] is JsonValue v && v.TryGetValue(out string? id) && id.Length > 0 ? id : null;
-    /// <summary>Whether the asker is the relay's own conversation of that topic and folder: an answer that wakes it goes back there.</summary>
-    public static bool AsksFromProject(RelayBox box, string agent, string topic, string folder, JsonNode? meta)
-        => agent != "claude" && AskerId(agent, meta) is string id && box.TopicState(topic, (agent == "codex" ? "codex" : "agy") + Suffix(folder))?["conversation"]?.ToString() == id;
+    /// <summary>The folder recorded for the relay's own project conversation of that topic when it is the asker, so that an answer
+    /// that wakes it goes back there. Known by its id alone: its app may name another folder (the project's root), several or none.</summary>
+    public static string? AskedFrom(RelayBox box, string agent, string topic, JsonNode? meta)
+        => agent == "claude" || AskerId(agent, meta) is not string id ? null
+        : box.TopicStates(topic, agent == "codex" ? "codex-*" : "agy-*").Select(slot => box.TopicState(topic, slot)).FirstOrDefault(s => s?["conversation"]?.ToString() == id)?["folder"]?.ToString();
 
     /// <summary>The folder Windows really opens (junctions and mapped drives resolved); null when it is not there.</summary>
     public static string? RealFolder(string path)

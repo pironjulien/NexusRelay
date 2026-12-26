@@ -46,11 +46,11 @@ public sealed class ProjectFolderTests : IDisposable
         Directory.CreateDirectory(iso.CodexHome);
         File.WriteAllText(Config, string.Concat(folders.Select(f => $"[projects.'{f}']\ntrust_level = \"trusted\"\n")));
     }
-    private void Project(string id, string folder, bool git = false)
+    private void Project(string id, string folder, bool git = false, string? second = null)
     {
         string folders = Directory.CreateDirectory(Path.Join(iso.Gemini, "config", "projects")).FullName;
-        var uri = new JsonObject { ["folderUri"] = "file:///" + folder.Replace('\\', '/').Replace(":", "%3A") };
-        File.WriteAllText(Path.Join(folders, id + ".json"), new JsonObject { ["id"] = id, ["projectResources"] = new JsonObject { ["resources"] = new JsonArray(git ? new JsonObject { ["gitFolder"] = uri } : uri) } }.ToJsonString());
+        JsonNode Resource(string of) { var uri = new JsonObject { ["folderUri"] = "file:///" + of.Replace('\\', '/').Replace(":", "%3A") }; return git ? new JsonObject { ["gitFolder"] = uri } : uri; }
+        File.WriteAllText(Path.Join(folders, id + ".json"), new JsonObject { ["id"] = id, ["projectResources"] = new JsonObject { ["resources"] = new JsonArray(new[] { folder, second }.OfType<string>().Select(Resource).ToArray()) } }.ToJsonString());
     }
     /// <summary>What Codex's own database says of a thread, its turn over.</summary>
     private void Row(string id, string cwd)
@@ -277,6 +277,36 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Equal(1, AppAutomation.ReleaseCodexThreads());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_message_ready_as_its_threads_turn_ends_wakes_the_thread_just_released(bool project)
+    {
+        Trust(one); string cwd = project ? one : CodexSpace.Configured()["path"]!.ToString();
+        // As the installed engine: a resume is refused for an instant after the release.
+        int refusals = 0; var usual = codex.Handler!;
+        codex.Handler = (method, p) =>
+        {
+            if (method == "thread/unsubscribe") refusals = 2;
+            return method == "thread/resume" && refusals-- > 0 ? new() { ["__error"] = "thread thread-1 is closing; retry thread/resume after the thread is closed" } : usual(method, p);
+        };
+        using var runtime = new RelayRuntime(box, tidy: () => { });
+        var first = Get(Send("codex", "claude", repo: project ? one : null)); runtime.Recover();
+        Assert.Equal("started", runtime.Step("codex")!["status"]?.ToString());
+        box.MarkRead(first); Row("thread-1", cwd);
+        Send("codex", "claude", repo: project ? one : null); runtime.Recover();
+        TurnEnds("thread-1", "turn-1");
+        var woken = runtime.Step("codex")!;
+        Assert.Single(codex.Calls("thread/unsubscribe"));
+        Assert.Equal(("started", "thread-1"), (woken["status"]?.ToString(), woken["conversation"]?.ToString()));
+        Assert.Null(box.State("failures")); Assert.Single(Opened);
+
+        // Never closed: the wake waits, without a failure.
+        TurnEnds("thread-1", "turn-2"); refusals = int.MaxValue;
+        Assert.Equal("deferred", AppAutomation.WakeCodex(box, box.Unread("codex"))["status"]?.ToString());
+        Assert.Single(Opened);
+    }
+
     // --- Antigravity
 
     /// <summary>Antigravity's Conversation API and agentapi, played by a local server and a script.</summary>
@@ -378,6 +408,33 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Equal("uncertain", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
         Assert.Empty(new NativeSidecar(box, app.Api).Step());
         Assert.Empty(app.Runs); Assert.Single(app.Created); Assert.Null(ProjectFolder.Outside(box, Get(sent)));
+    }
+
+    [Theory]
+    [InlineData("one folder")]
+    [InlineData("subfolder")]
+    [InlineData("two folders")]
+    [InlineData("no paths")]
+    [InlineData("other repo")]
+    public void An_answer_returns_to_the_antigravity_project_conversation_that_asked_known_by_its_id_alone(string what)
+    {
+        using var app = new Antigravity(iso); Beats(); Trust(one, two); Directory.CreateDirectory(Path.Join(one, ".git"));
+        string folder = what == "subfolder" ? Folder(@"Un\src") : one;
+        Project("p1", one, second: what == "two folders" ? two : null);
+        var request = Send("antigravity", "codex", repo: folder); Assert.Null(request["project"]);
+        Assert.Equal("delivered", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
+        string asker = box.Claims(request["id"]!.ToString())[0].Claim["conversation"]!.ToString();
+
+        // What Antigravity says of the caller: the project's folders, not the request's, or nothing but its conversation.
+        var meta = what switch { "no paths" => new JsonObject(), "two folders" => FromAntigravity(one, two), _ => FromAntigravity(one) };
+        meta[ProjectFolder.AntigravityConversation] = asker;
+        var question = Get(Send("codex", "antigravity", meta, repo: what == "other repo" ? two : folder));
+        var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "codex")["id"]!.ToString())!;
+        Assert.Equal(folder, ProjectFolder.Place(box, answer), ignoreCase: true); Assert.Null(ProjectFolder.Outside(box, answer));
+
+        // Any other conversation of the same project keeps today's route.
+        meta[ProjectFolder.AntigravityConversation] = "0f3c2b1a-1111-4222-8333-0000000000ff";
+        Assert.Null(Get(Send("codex", "antigravity", meta, repo: folder)).ExtraObj["asked_from"]);
     }
 
     // --- Claude

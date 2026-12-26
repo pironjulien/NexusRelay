@@ -186,8 +186,8 @@ public static partial class AppAutomation
             try { (thread, wait) = OpenCodexThread(box, topic, folder); }
             catch (RelayError e) when (folder is not null && e.Refused is string reason)
             {
-                // Held by another program, or still being let go of: free again later.
-                if (reason.Contains("already has an active writer", StringComparison.Ordinal) || reason.Contains("is closing", StringComparison.Ordinal)) return AppTransport.Result("deferred", e.Message);
+                // Held by another program: free again later.
+                if (reason.Contains("already has an active writer", StringComparison.Ordinal)) return AppTransport.Result("deferred", e.Message);
                 ProjectFolder.Leave(box, messages, ProjectFolder.CodexDenied(folder, reason)); // Nothing was sent there: the general room takes the message.
                 (thread, wait) = OpenCodexThread(box, topic, null);
             }
@@ -235,8 +235,13 @@ public static partial class AppAutomation
         if (known is not null)
         {
             CodexHeld[known.Id] = true;
-            server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true });
-            return (known.Id, null);
+            bool Resumed()
+            {
+                try { server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true }); return true; }
+                catch (RelayError e) when (e.Refused?.Contains("is closing", StringComparison.Ordinal) == true) { return false; }
+            }
+            // Just let go of, a thread refuses to be resumed until it is closed (about 25 ms on 0.180.0-alpha.5.1).
+            return AppTransport.Wait(Resumed, 1) ? (known.Id, null) : (null, AppTransport.Result("deferred", "Codex is still closing the topic chat"));
         }
         if (folder is null) Directory.CreateDirectory(workspace);
         var started = server.Request("thread/start", new() { ["cwd"] = workspace });
@@ -245,7 +250,7 @@ public static partial class AppAutomation
         if (topic is not null)
         {
             CodexSpace.RememberStarted(topic, thread, workspace, box);
-            box.SetTopicState(topic, slot, new() { ["conversation"] = thread, ["created"] = RelayBox.NowIso() });
+            box.SetTopicState(topic, slot, new() { ["conversation"] = thread, ["folder"] = folder, ["created"] = RelayBox.NowIso() });
         }
         return (thread, null);
     }
@@ -326,7 +331,7 @@ public static partial class AppAutomation
             foreach (string topic in topics)
             {
                 // One conversation in the general room ("agy"), one per project folder ("agy-…").
-                var current = (Directory.Exists(Path.Join(box.Root, "topics", topic)) ? Directory.EnumerateFiles(Path.Join(box.Root, "topics", topic), "agy*.json") : []).Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(n => n == "agy" || n.StartsWith("agy-", StringComparison.Ordinal))
+                var current = box.TopicStates(topic, "agy-*").Prepend("agy")
                     .Select(n => (Suffix: n[3..], Id: box.TopicState(topic, n)?["conversation"]?.ToString())).ToList();
                 var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];
                 var left = new JsonArray();

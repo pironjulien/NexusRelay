@@ -149,7 +149,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         {
             conversation = folder is null ? api.Create(prompt, $"NexusRelay · {topic}")
                 : AntigravityConversations.Create(ProjectFolder.AntigravityProject(folder, out string? gone) ?? throw new AntigravityRefusal("no project", gone!), $"NexusRelay · {topic}", prompt);
-            box.SetTopicState(topic, slot, new() { ["conversation"] = conversation, ["created"] = RelayBox.NowIso() });
+            box.SetTopicState(topic, slot, new() { ["conversation"] = conversation, ["folder"] = folder, ["created"] = RelayBox.NowIso() });
             if (old is not null && old != conversation)
             {
                 var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];

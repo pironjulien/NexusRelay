@@ -803,7 +803,7 @@ public sealed partial class McpServer
             extra["folder"] = folder;
             extra["project_root"] ??= folder;
         }
-        if (own is not null && ProjectFolder.AsksFromProject(box, me, name, own, meta)) extra["asked_from"] = own;
+        if (ProjectFolder.AskedFrom(box, me, name, meta) is string asker) extra["asked_from"] = asker;
         var sent = new List<JsonObject>();
         if (!info && box.TopicClosed(name)) // Before anything is posted: a state file that cannot be written then stops nothing halfway.
             box.SetTopicState(name, "closed", new JsonObject { ["closed"] = false, ["at"] = RelayBox.NowIso(), ["by"] = me });

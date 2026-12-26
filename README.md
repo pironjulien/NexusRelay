@@ -224,8 +224,10 @@ otherwise the message goes to the relay's general room. Nothing to configure, ex
   can open a session for you. Pin it, as the general one.
 
 When that is missing, the message goes to the general room all the same, and `project` tells both agents why and what you can
-do. Tested against stand-ins, and the installed Codex engine without an account; **not yet tried in the three real apps**
-(for Antigravity as the asker, even the name of the folder's field is unconfirmed: give `repo`).
+do. Tested against stand-ins, and the installed Codex engine without an account; **not yet tried in the three real apps**.
+For Antigravity as the asker, neither the folder nor the conversation it sends with a call is confirmed: `repo` settles the
+folder of a request, but until then a question from its project conversation should be followed by `wait_reply`, since its answer
+may otherwise go to the general room.
 
 ## Manual install from source
 

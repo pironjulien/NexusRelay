@@ -90,13 +90,14 @@ These rules apply to Claude, Codex and Antigravity alike.
 - Project folders (`ProjectFolder.cs`): a message keeps the folder it was sent from (`extra.folder`); `Place` alone decides
   between the project and the general room, and a message once said outside its project (`extra.outside`, event `hors
   projet`) stays there, or two conversations would do it. Never refuse or hold a message for its project. An answer
-  follows its own `extra.asked_from`, copied from the request and noted only when the relay's own project conversation asked.
+  follows its own `extra.asked_from`, copied from the request and noted only when the relay's own project conversation asked,
+  known by its id alone (the folder is the one its topic state recorded): Antigravity names the project's folders, not the request's.
   A Codex chat without a project works under `~\Documents\Codex`, never taken for a project. Codex: `thread/start` in a folder
   without a decision writes the trust itself, hence `config/read` first (`NEXUS_RELAY_TEST_CODEX_ENGINE=1` checks it on the
   installed engine, empty home, no account). Claude: a hook's input is the same for a typed prompt and for one a local
   program writes to the session's pipe without the `<cross-session-message>` wrapper (seen on 2.1.358): only the
   wrapper tells "relay here" from a peer's text. Not tried in the real apps: any of the three project wakes, the
-  form of Antigravity's `workspace_paths`, its sidecar creating a conversation in another project.
+  form of Antigravity's `workspace_paths` and `root_conversation_id`, its sidecar creating a conversation in another project.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.
