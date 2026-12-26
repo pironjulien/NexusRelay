@@ -161,9 +161,16 @@ the effective setting.
 > this off. `status()` shows `relay_session.open`, `reopens`, and what to do when the relay cannot reopen it (session
 > never seen, deleted, or in another account): open it and send it a message.
 
-A reply to a request a Claude conversation sent goes back to that conversation through its Stop hook, not to the relay
-session. Claude Code ends a turn after 8 such wakes in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`):
-one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`
+**Where an answer goes.** Back to the conversation that asked, or it stays unread and visible: never to another one.
+Claude: through its Stop hook, up to 12 hours after the turn. Codex: through Codex's own message queue, once the turn is
+over; a closed conversation gets it when you open it. Antigravity: through the relay's sidecar, for your own conversations
+only once `antigravity_return` is on. `track(id)` and `status()` say where an answer waits; the conversation that asked
+also gets it at its next relay call. An app that does not say which conversation calls (`conversation_ids` in `status()`)
+keeps the topic's room, and `send` says so. Tested against stand-ins and the installed Codex engine without an account,
+**not yet in the real Codex and Antigravity apps**.
+
+A reply to Claude never goes to the relay session. Claude Code ends a turn after 8 such wakes in a row without a tool
+call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`
 shows `rewake_capped`. The Claude app lets no outside program open a conversation per topic, so this one session receives every
 topic in turn, except those of a project folder that has its own (see below).
 
@@ -226,8 +233,7 @@ otherwise the message goes to the relay's general room. Nothing to configure, ex
 When that is missing, the message goes to the general room all the same, and `project` tells both agents why and what you can
 do. Tested against stand-ins, and the installed Codex engine without an account; **not yet tried in the three real apps**.
 For Antigravity as the asker, neither the folder nor the conversation it sends with a call is confirmed: `repo` settles the
-folder of a request, but until then a question from its project conversation should be followed by `wait_reply`, since its answer
-may otherwise go to the general room.
+folder of a request, and `send` says when the answer cannot come back by itself.
 
 ## Manual install from source
 
@@ -329,6 +335,7 @@ the daemon's environment win, except `NEXUS_MCP_TOKEN`: a token file wins over i
 | `NEXUS_RELAY_CODEX_WORKSPACE` | `codex_workspace` | `~\.nexus\relay\codex-projet` | Folder where Codex's Relay conversations run |
 | `NEXUS_RELAY_CODEX_PROJECT` | `codex_project` | `NexusRelay` | Label of the Codex project, only shown by `status()` |
 | `NEXUS_RELAY_CODEX_PROJECT_ID` | `codex_project_id` | none | ID of the Codex project, only shown by `status()` |
+| `NEXUS_RELAY_ANTIGRAVITY_RETURN` | `antigravity_return` | off | `true`: bring answers back to your own Antigravity conversations (not yet tried in the real app). Set it in `settings.json`, which the sidecar reads |
 | `NEXUS_RELAY_WAKE_SINCE` | `wake_since` | none | ISO 8601 date: messages posted before it wake nobody |
 
 </details>

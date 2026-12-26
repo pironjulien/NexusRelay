@@ -4,19 +4,19 @@ using System.Text.RegularExpressions;
 namespace NexusRelay;
 
 /// <summary>
-/// Which conversation calls a reservation tool, and from which project folder a message is sent. MCP gives the server no conversation, so every reservation of Claude
+/// Which Claude conversation calls a relay tool, and from which project folder. MCP gives the server no conversation, so every reservation of Claude
 /// looked like one holder's: 21/12/2026, four Claude conversations each held one, any of them could edit the others'
 /// files, and a release() without an id ended all four. Claude's PreToolUse hook knows both the conversation and the call
 /// (tool_use_id): it notes them here, and the server reads the note with the call id Claude Code sends in the request's
 /// _meta ("claudecode/toolUseId"). The call itself is not modified (a hook's updatedInput can be denied in auto mode).
 /// The _meta key is not documented: ClaudeFormatTests checks it against the installed Claude Code; without it, a
-/// reservation simply names no conversation, as before.
+/// reservation simply names no conversation, as before, and an answer goes back by the transcript alone (HostRewake).
 /// </summary>
 public static partial class ToolCaller
 {
     public const string MetaKey = "claudecode/toolUseId";
 
-    [GeneratedRegex(@"(?:^|__)(?:reserve|release|send)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|_)nexus-relay__[a-z_]+$", RegexOptions.CultureInvariant)]
     private static partial Regex NotedTool();
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,120}$", RegexOptions.CultureInvariant)]
     private static partial Regex CallId();

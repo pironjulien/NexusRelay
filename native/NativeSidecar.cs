@@ -118,7 +118,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         }
         if (AppTransport.EmergencyStop() || InstalledApps.Absent().Contains("antigravity")) return [];
         if (AppSessions.AntigravityQuota(box) is string reason) { box.SetState("sidecar-paused", new() { ["at"] = RelayBox.NowIso(), ["reason"] = reason }); return []; }
-        var pending = box.Unread("antigravity").Where(m =>
+        var waiting = box.Unread("antigravity").Where(m =>
         {
             if ((RelayPaths.RelayHost() != "all" && m.Sender != RelayPaths.RelayHost()) || !CodexSpace.AcceptsCreated(m.Created)) return false;
             foreach (var (attempt, claim) in box.Claims(m.Id))
@@ -131,14 +131,56 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
             if (m.IsAnswer && TooSoon(m)) return false; // Its longer wait holds back no request of its topic.
             return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
-        }).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m), RefusedBy: RefusedBy(box, m)));
+        }).ToList();
+        // What belongs to a known conversation never goes to a room; an information note about its request waits in its inbox.
+        var pending = waiting.Where(m => m.OwedTo is null).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m), RefusedBy: RefusedBy(box, m)));
         var results = new List<JsonObject>();
+        foreach (var owed in waiting.Where(m => m.OwedTo is not null && m.IsAnswer && !Asker.Gone(box, m)).GroupBy(m => m.OwedTo!))
+            if (Return(owed.Key, owed.ToList()) is JsonObject result) results.Add(result);
         foreach (var topic in pending.Where(t => !(!t.Any(m => !m.Info) || t.Any(TooSoon))))
         {
             results.Add(Deliver(topic.Key.Topic, topic.ToList(), topic.Key.Folder));
         }
         WatchErrors();
         return results;
+    }
+    private readonly Dictionary<string, double> busy = new();
+    /// <summary>
+    /// Brings answers back to the conversation that asked, and to no other: once its turn is over, by its id, with nothing
+    /// read of it but its metadata. Archived, unknown or without an answer from Antigravity, they stay unread and are tried
+    /// again; null when it is not the moment.
+    /// </summary>
+    private JsonObject? Return(string asker, List<RelayMessage> answers)
+    {
+        double now = Reservations.Now();
+        if (answers.Any(TooSoon) || now - busy.GetValueOrDefault(asker) < 20 || !AnswerReturn.Available(box, "antigravity", asker)
+            || AnswerReturn.Stopped(box, asker) || AnswerReturn.NotYet(box, "antigravity", asker, now) is not null) return null;
+        try
+        {
+            var (archived, run) = AntigravityConversations.Look(asker);
+            if (archived) return Kept("the Antigravity conversation that asked is archived");
+            if (run != "RUN_STATE_IDLE") { busy[asker] = now; return null; }
+        }
+        catch (AntigravityRefusal e) when (e.Absent)
+        {
+            foreach (var answer in answers) { var ring = box.RingState(answer.Id) ?? new(); ring["agent"] = "antigravity"; ring["gone"] = true; ring["incident"] = "the Antigravity conversation that asked is no longer there"; ring["incident_at"] = RelayBox.NowIso(); box.SetRingState(answer.Id, ring); }
+            return Kept("the Antigravity conversation that asked is no longer there");
+        }
+        catch (Exception e) when (e is AntigravityRefusal or RelayError or HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException) { return Kept(e.Message); } // Only asked: nothing was sent.
+        if (answers.Any(m => AnswerReturn.Taken(box, m))) return null;
+        return Deliver(answers[0].Topic, answers, exact: asker);
+        JsonObject Kept(string reason) { foreach (var answer in answers) Refused(answer, 1, reason, null); return AppTransport.Result("failed", reason); }
+    }
+    /// <summary>Notes a delivery that did not take place, to be tried again; false when it says again what was already said.</summary>
+    private bool Refused(RelayMessage message, int attempt, string reason, string? refusedBy)
+    {
+        failures[message.Id] = (Reservations.Now(), failures.GetValueOrDefault(message.Id).Count + 1);
+        // The same refusal of an answer, every five minutes for as long as it lasts, is said once.
+        if (message.IsAnswer && LastFailure(box, message) is { } last && last["reason"]?.ToString() == reason && last["refused_by"]?.ToString() == refusedBy) return false;
+        var told = new JsonObject { ["via"] = "sidecar", ["attempt"] = attempt, ["reason"] = reason };
+        if (refusedBy is not null && message.IsAnswer) told["refused_by"] = refusedBy;
+        box.Event(message.Id, "livraison ratée", told);
+        return true;
     }
     /// <summary>Hands the prompt to the topic's conversation in that folder's project (the general room without a folder),
     /// or to a new one when it has none that still works; returns that conversation. An answer goes back to the one that
@@ -172,7 +214,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         }
         return conversation;
     }
-    public JsonObject Deliver(string topic, List<RelayMessage> messages, string? folder = null)
+    public JsonObject Deliver(string topic, List<RelayMessage> messages, string? folder = null, string? exact = null)
     {
         double started = Reservations.Now();
         var owned = messages.Select(m => (Message: m, Attempt: Attempt(box, m))).Where(item => box.Claim(item.Message.Id, item.Attempt, "sidecar")).ToList();
@@ -194,12 +236,19 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             string prompt = Prompt(asked);
             string title = $"{messages[0].Sender} : {messages[0].Text.Split('\n')[0]}";
             string conversation;
-            try { conversation = Hand(topic, folder, asked, prompt, title, ref refusedBy); }
+            if (exact is not null)
+            {
+                conversation = exact;
+                if (AnswerReturn.AntigravityOwned(box, exact)) api.Send(exact, prompt, title);
+                else api.Send(exact, AnswerReturn.Text(asked) + RelayPaths.Tr(" Server: nexus-relay.", " Serveur nexus-relay."), "NexusRelay");
+            }
+            else try { conversation = Hand(topic, folder, asked, prompt, title, ref refusedBy); }
             catch (AntigravityRefusal e) when (folder is not null) // Nothing was created there: the general room takes the message.
             {
                 ProjectFolder.Leave(box, messages, ProjectFolder.AntigravityDenied(folder, e.Code));
                 conversation = Hand(topic, null, asked, prompt, title, ref refusedBy);
             }
+            if (exact is not null) AnswerReturn.Count(box, "antigravity", exact, started);
             foreach (var item in owned)
             {
                 box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "delivered", new() { ["conversation"] = conversation });
@@ -212,19 +261,18 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         {
             // Boundary: every failure after the claim is recorded on the claim, never lost.
             // Only a known API rejection is replayable. Unexpected failures after the claim remain uncertain.
-            bool uncertain = exception is not AgentApiFailure failure || failure.Uncertain, said = true;
+            bool uncertain = exception is not AgentApiFailure failure || failure.Uncertain, news = uncertain;
+            if (uncertain && exact is not null) AnswerReturn.Count(box, "antigravity", exact, started);
             foreach (var item in owned)
             {
-                if (uncertain) box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "uncertain", new() { ["reason"] = exception.Message });
-                else { box.Release(item.Message.Id, item.Attempt, "sidecar"); failures[item.Message.Id] = (Reservations.Now(), failures.GetValueOrDefault(item.Message.Id).Count + 1); }
-                // The same refusal of an answer, every five minutes for as long as it lasts, is said once.
-                if (item.Message.IsAnswer && !uncertain && LastFailure(box, item.Message) is { } last && last["reason"]?.ToString() == exception.Message && last["refused_by"]?.ToString() == refusedBy) continue;
-                said = false;
-                var told = new JsonObject { ["via"] = "sidecar", ["attempt"] = item.Attempt, ["reason"] = exception.Message };
-                if (refusedBy is not null && item.Message.IsAnswer) told["refused_by"] = refusedBy;
-                box.Event(item.Message.Id, uncertain ? "livraison incertaine" : "livraison ratée", told);
+                if (uncertain)
+                {
+                    box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "uncertain", new() { ["reason"] = exception.Message });
+                    box.Event(item.Message.Id, "livraison incertaine", new() { ["via"] = "sidecar", ["attempt"] = item.Attempt, ["reason"] = exception.Message });
+                }
+                else { box.Release(item.Message.Id, item.Attempt, "sidecar"); news |= Refused(item.Message, item.Attempt, exception.Message, refusedBy); }
             }
-            if (!said) Journal.Note(messages[0].Sender, "livraison", "antigravity", uncertain ? "~" : "✗", (Reservations.Now() - started) * 1000, exception.Message, messages[0].Id, "sidecar");
+            if (news) Journal.Note(messages[0].Sender, "livraison", "antigravity", uncertain ? "~" : "✗", (Reservations.Now() - started) * 1000, exception.Message, messages[0].Id, "sidecar");
             return AppTransport.Result(uncertain ? "uncertain" : "failed", exception.Message);
         }
     }
@@ -245,6 +293,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             double since = AppSessions.Epoch(claim["submitted"]?.ToString()) ?? 0;
             if (Reservations.Now() - since > 6 * 3600 || box.HasEvent(id, "arrêt sur erreur") || box.Replies(id).Any(m => m.Sender == "antigravity")) { watched.Add((id, attempt)); continue; }
             var message = box.Get(id);
+            if (message?.IsAnswer == true) { watched.Add((id, attempt)); continue; } // Nothing is owed after an answer, and it may be the user's own conversation.
             if (message is null || !CodexSpace.AcceptsCreated(message.Created) || RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) continue;
             var turn = AppSessions.AntigravityError(conversation) ?? AppSessions.AntigravityTurn(conversation);
             if (turn.Error is not null && (turn.At is null || turn.At >= since - 5)) { box.Event(id, "arrêt sur erreur", new() { ["conversation"] = conversation, ["reason"] = turn.Error, ["via"] = "sidecar" }); Journal.Note(message.Sender, "tour", "antigravity", "✗", null, turn.Error, id, "sidecar"); watched.Add((id, attempt)); }

@@ -34,6 +34,8 @@ public static class CodexSpace
         return !chat.Child && !Protected(chat.Id) && item?["verified"]?.GetValue<bool>() == true &&
             item["workspace"]?.ToString() is string workspace && RelayBox.PlainPath(workspace) == RelayBox.PlainPath(chat.Cwd);
     }
+    /// <summary>The relay's own thread, by its registry alone: any other is the user's, where the relay never resumes nor starts a turn.</summary>
+    public static bool Started(RelayBox box, string id) => !Protected(id) && box.State("codex-owned")?["threads"]?[id]?["verified"]?.GetValue<bool>() == true;
     /// <summary>
     /// A thread the relay itself started through Codex's app server, in the configured workspace: its creation is the proof
     /// of ownership (Codex writes its row only once its first turn runs, so it is not looked up).

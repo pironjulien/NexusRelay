@@ -14,9 +14,9 @@ namespace NexusRelay;
 public static partial class RelaySettings
 {
     public static readonly string[] Keys =
-        ["token_file", "vaults", "host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
+        ["token_file", "vaults", "host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since", "antigravity_return"];
     private static readonly HashSet<string> Scalars =
-        ["host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since"];
+        ["host", "lang", "codex_workspace", "codex_project", "codex_project_id", "wake_since", "antigravity_return"];
 
     [GeneratedRegex(@"%[^%\s]+%|\$\{?\w+")]
     private static partial Regex Unexpanded();

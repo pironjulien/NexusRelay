@@ -31,7 +31,7 @@ public static class ProjectFolder
         {
             case "claude": return Usable(ToolCaller.FolderOf(box, meta));
             case "codex":
-                if (AskerId(agent, meta) is not string thread) return null;
+                if ((meta as JsonObject)?["threadId"] is not JsonValue v || !v.TryGetValue(out string? thread)) return null;
                 string? cwd = box.State("codex-owned")?["threads"]?[thread]?["workspace"]?.ToString();
                 try { cwd ??= AppSessions.CodexChats().FirstOrDefault(c => c.Id == thread)?.Cwd; } catch (RelayError) { return null; }
                 // A chat without a project works in a folder Codex made for it (Documents\Codex\<date>\<name>, seen on 26.1218).
@@ -42,13 +42,6 @@ public static class ProjectFolder
             default: return null;
         }
     }
-    private static string? AskerId(string agent, JsonNode? meta)
-        => (meta as JsonObject)?[agent == "codex" ? "threadId" : AntigravityConversation] is JsonValue v && v.TryGetValue(out string? id) && id.Length > 0 ? id : null;
-    /// <summary>The folder recorded for the relay's own project conversation of that topic when it is the asker, so that an answer
-    /// that wakes it goes back there. Known by its id alone: its app may name another folder (the project's root), several or none.</summary>
-    public static string? AskedFrom(RelayBox box, string agent, string topic, JsonNode? meta)
-        => agent == "claude" || AskerId(agent, meta) is not string id ? null
-        : box.TopicStates(topic, agent == "codex" ? "codex-*" : "agy-*").Select(slot => box.TopicState(topic, slot)).FirstOrDefault(s => s?["conversation"]?.ToString() == id)?["folder"]?.ToString();
 
     /// <summary>The folder Windows really opens (junctions and mapped drives resolved); null when it is not there.</summary>
     public static string? RealFolder(string path)
@@ -90,8 +83,8 @@ public static class ProjectFolder
     /// <summary>The same place read from the message alone, whether its agent can still work there or not: decides nothing.</summary>
     public static string? Meant(RelayBox box, RelayMessage message)
     {
-        // An answer goes where its request came from, as before: the general room, unless a project conversation asked.
-        string? folder = message.ExtraObj[message.ReplyTo is null ? "folder" : "asked_from"]?.ToString();
+        // An answer goes back to the conversation that asked (AnswerReturn); when nobody knows which one, to the general room.
+        string? folder = message.ReplyTo is null ? message.ExtraObj["folder"]?.ToString() : null;
         return folder is null || Outside(box, message) is not null || GeneralRoomIsThere(message.To, folder) ? null : folder;
     }
     /// <summary>Why the message is not handled in its project, as both sides read it; null when it is, or has none.</summary>

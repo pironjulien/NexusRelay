@@ -129,7 +129,7 @@ public sealed class ProjectFolderTests : IDisposable
         void General(JsonObject sent)
         {
             Assert.Null(sent["project"]);
-            Assert.DoesNotContain(Get(sent).ExtraObj, e => e.Key is "folder" or "project_root" or "outside" or "asked_from");
+            Assert.DoesNotContain(Get(sent).ExtraObj, e => e.Key is "folder" or "project_root" or "outside");
         }
     }
 
@@ -174,16 +174,13 @@ public sealed class ProjectFolderTests : IDisposable
         // The thread of the first folder asks Claude, ends its turn, then gets the answer.
         TurnEnds(asker, "turn-" + number); Row(asker, one);
         var question = Get(Send("claude", "codex", FromCodex(asker)));
-        Assert.Equal(one, question.ExtraObj["asked_from"]?.ToString(), ignoreCase: true);
+        Assert.Equal(asker, question.AskedBy);
         var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "claude")["id"]!.ToString())!;
         // The question's file, held by another program at that moment, changes nothing to where its answer goes.
         using (new FileStream(Directory.EnumerateFiles(Path.Join(box.Root, "messages"), question.Id + ".*.json").Single(), FileMode.Open, FileAccess.Read, FileShare.None))
             Assert.Equal(asker, Round("codex")!["conversation"]?.ToString());
         Assert.Contains(answer.Id, codex.Calls("turn/start")[^1]["params"]!["input"]![0]!["text"]!.ToString());
         Assert.Equal(2, codex.Calls("thread/start").Count);
-        // A question of the user's own thread keeps today's route.
-        Row("a-lui", one);
-        Assert.Null(Get(Send("claude", "codex", FromCodex("a-lui"))).ExtraObj["asked_from"]);
     }
 
     [Fact]
@@ -395,12 +392,16 @@ public sealed class ProjectFolderTests : IDisposable
     // --- Antigravity
 
     /// <summary>Antigravity's Conversation API and agentapi, played by a local server and a script.</summary>
-    private sealed class Antigravity : IDisposable
+    internal sealed class Antigravity : IDisposable
     {
         private readonly System.Net.HttpListener listener = new();
         private readonly string log;
         public readonly ConcurrentQueue<JsonObject> Created = new();
         public int Status = 200;
+        /// <summary>What GetConversation answers of a conversation: idle by default.</summary>
+        public Func<string, (int Status, JsonObject Body)> Look = _ => (200, Conversation("RUN_STATE_IDLE"));
+        public static JsonObject Conversation(string run, bool archived = false) => new() { ["annotations"] = new JsonObject { ["archived"] = archived }, ["state"] = new JsonObject { ["runState"] = run } };
+        public readonly ConcurrentQueue<string> Looked = new();
         public NativeAgentApi Api { get; }
         public Antigravity(Isolation iso)
         {
@@ -423,9 +424,18 @@ public sealed class ProjectFolderTests : IDisposable
                 System.Net.HttpListenerContext context;
                 try { context = await listener.GetContextAsync(); } catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { return; }
                 using var reader = new StreamReader(context.Request.InputStream);
-                Created.Enqueue(JsonNode.Parse(await reader.ReadToEndAsync())!.AsObject());
-                context.Response.StatusCode = Status;
-                await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(new JsonObject { ["conversation"] = new JsonObject { ["id"] = $"0f3c2b1a-1111-4222-8333-00000000000{Created.Count}" } }.ToJsonString()));
+                var asked = JsonNode.Parse(await reader.ReadToEndAsync())!.AsObject(); JsonObject body;
+                if (context.Request.Url!.AbsolutePath.EndsWith("/GetConversation", StringComparison.Ordinal))
+                {
+                    Looked.Enqueue(asked["conversationId"]!.ToString());
+                    (context.Response.StatusCode, body) = Look(asked["conversationId"]!.ToString());
+                }
+                else
+                {
+                    Created.Enqueue(asked); context.Response.StatusCode = Status;
+                    body = new() { ["conversation"] = new JsonObject { ["id"] = $"0f3c2b1a-1111-4222-8333-00000000000{Created.Count}" } };
+                }
+                await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(body.ToJsonString()));
                 context.Response.Close();
             }
         }
@@ -517,11 +527,9 @@ public sealed class ProjectFolderTests : IDisposable
         meta[ProjectFolder.AntigravityConversation] = asker;
         var question = Get(Send("codex", "antigravity", meta, repo: what == "other repo" ? two : folder));
         var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "codex")["id"]!.ToString())!;
-        Assert.Equal(folder, ProjectFolder.Place(box, answer), ignoreCase: true); Assert.Null(ProjectFolder.Outside(box, answer));
-
-        // Any other conversation of the same project keeps today's route.
-        meta[ProjectFolder.AntigravityConversation] = "0f3c2b1a-1111-4222-8333-0000000000ff";
-        Assert.Null(Get(Send("codex", "antigravity", meta, repo: folder)).ExtraObj["asked_from"]);
+        box.MarkRead(Get(request)); int created = app.Created.Count;
+        Assert.Equal(asker, new NativeSidecar(box, app.Api).Step().Single()["conversation"]?.ToString());   // the relay's own: no setting needed
+        Assert.Contains(answer.Id, app.Runs.Single()); Assert.Equal(created, app.Created.Count);
     }
 
     [Fact]
@@ -539,7 +547,7 @@ public sealed class ProjectFolderTests : IDisposable
         var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "codex")["id"]!.ToString())!;
         app.Refuses = "send-message";
         Assert.Equal("failed", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
-        Assert.Equal(asker, NativeSidecar.RefusedBy(box, answer)); Assert.Equal(asker, Room(slot));
+        Assert.Equal(asker, Room(slot));
 
         // Requests of both folders are not held back; the one of the same project gets a new conversation there.
         var request = Get(Send("antigravity", "codex", repo: one)); var other = Get(Send("antigravity", "codex", repo: two));

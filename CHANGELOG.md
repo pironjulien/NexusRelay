@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   general room as before, and `project` tells both agents why and the one thing you can do, even when Codex itself refuses to
   open the project (an MCP server it requires does not start) or `repo` is no project. Without a sure folder, nothing
   changes. Tested against stand-ins and the installed Codex engine without an account, not yet in the three real apps.
+- An answer goes back to the very conversation that asked, whatever the app, or stays unread and visible: never to another
+  one. Another conversation of the same agent can look at it (`read`, `wait_reply`) without taking it, and `inbox` only
+  gives its id. The conversation that asked also gets it at its next relay call, whatever its age.
+  - Codex: in your own conversation, the answer enters Codex's message queue once the turn is over. Codex starts it by
+    itself; if you stopped the last turn, after your next one; if the conversation is closed, when you open it. The relay
+    never resumes your conversation nor starts a turn there. Tested on the installed engine without an account; what the
+    Codex app shows was not checked.
+  - Antigravity: its sidecar brings the answer once that conversation is idle, not after a turn you stopped. For your own
+    conversations this is **off** until tried in the real app: `"antigravity_return": true` in `settings.json` turns it on.
+    Meanwhile their answers stay unread until `wait_reply` or that conversation's next relay call.
+  - Claude: the Stop hook now waits 12 hours instead of 55 minutes (not tried that long), also for what a sub-agent asked,
+    and the notice names only the answers of the current conversation.
+- Answers to one conversation are grouped (10 minutes at most), with 8 automatic returns an hour; the next ones wait.
+  `track` and `status` say where each answer stands, and `send` says when the answer cannot come back by itself.
+- `read` gives the start of the request with its answer, and says when the answer is over 12 hours old.
 
 ### Fixed
 - The relay lets go of a Codex chat a few seconds after its turn, instead of holding it for ten minutes, which kept you from

@@ -27,6 +27,8 @@ description: "Échanger avec Claude et Codex par NexusRelay à la demande de l�
   Un réveil que la session relais de Claude retient ou refuse est annoncé comme tel par les deux, pas comme réveillé :
   il n’est pas livré, préviens l’utilisateur au lieu de renvoyer. Une réponse porte `not_read` quand le pair n’avait
   jamais lu certains de tes autres messages du sujet (leurs identifiants) : elle a été écrite sans eux.
+  Une réponse arrivée après ton tour revient dans cette conversation, ou attend son prochain appel au relais ; quand
+  `send` donne `answer`, elle ne peut pas revenir seule : appelle `wait_reply`. On ne répond pas à une réponse.
   `cancel(id)` retire une demande non lue. `info=True` ne réveille personne.
 - Pour chaque demande reçue, `read(id)`, puis `reply(id, text, state=...)` clôturent avec `done`, `refused` ou
   `failed`. Adresse-toi au pair demandeur, qui n’est pas nécessairement Claude.

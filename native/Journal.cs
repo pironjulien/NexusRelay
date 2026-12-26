@@ -53,7 +53,7 @@ public static partial class Journal
 
     public static readonly IReadOnlyDictionary<string, string> WakeIssues = new Dictionary<string, string>
     {
-        ["started"] = "✓", ["delivered"] = "✓", ["uncertain"] = "~", ["deferred"] = "différé", ["skipped"] = "différé",
+        ["started"] = "✓", ["handed"] = "✓", ["delivered"] = "✓", ["uncertain"] = "~", ["deferred"] = "différé", ["skipped"] = "différé",
         ["failed"] = "✗", ["abandoned"] = "✗",
     };
 

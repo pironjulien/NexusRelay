@@ -636,7 +636,7 @@ public sealed partial class InstallerTests : IDisposable
     [Fact]
     public void Stop_hook_waits_from_the_versioned_copy_named_in_engine_txt()
     {
-        // The asyncRewake Stop hook waits up to 55 min: it runs the immutable versioned copy named in engine.txt (as the
+        // The asyncRewake Stop hook waits up to 12 h: it runs the immutable versioned copy named in engine.txt (as the
         // Antigravity bridge), never bin, so nothing long-running holds the folder an update replaces. Run by Git's bash,
         // as Claude Code runs hook commands on Windows; with no bin, only the versioned copy can answer.
         var hooks = JsonNode.Parse(File.ReadAllText(Path.Join(Repo, "plugin", "hooks", "hooks.json")))!;

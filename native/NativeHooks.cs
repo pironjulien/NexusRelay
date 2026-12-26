@@ -16,7 +16,7 @@ public static class NativeHooks
             // A user prompt resets the count of the Stop hook's wakes in a row (HostRewake.WakesInARow).
             if (entry["hook_event_name"]?.ToString() == "UserPromptSubmit" && session != "sans-session")
                 RelayBox.WriteState(HostRewake.PromptMark(box, session), new JsonObject { ["at"] = RelayBox.NowIso() });
-            var pending = box.Unread("claude").Where(m => m.Topic != "selftest" && (m.ReplyTo is null || box.State("waited")?[m.ReplyTo] is not JsonValue until || !until.TryGetValue<double>(out double expiry) || expiry <= Reservations.Now())).ToList();
+            var pending = box.Unread("claude").Where(m => Asker.MayTake(box, m, [session])).Where(m => m.Topic != "selftest" && (m.ReplyTo is null || box.State("waited")?[m.ReplyTo] is not JsonValue until || !until.TryGetValue<double>(out double expiry) || expiry <= Reservations.Now())).ToList();
             string path = Path.Join(box.Root, "hook", session + ".json");
             var seen = (RelayBox.ReadJson(path)?["ids"] as JsonArray ?? []).Select(n => n?.ToString()).ToHashSet();
             bool news = pending.Any(m => !seen.Contains(m.Id));

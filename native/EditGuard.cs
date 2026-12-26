@@ -207,6 +207,9 @@ public static partial class EditGuard
                     Session(eventObj),
                     tool: Invocation(agent, eventObj),
                     sessionEnded: finishSession);
+                // A sub-agent's end says nothing of the conversation the user reads.
+                if (finishSession && agent == "antigravity" && eventObj["conversationId"]?.ToString() is string ended && (eventObj["rootConversationId"]?.ToString() ?? ended) == ended)
+                    AnswerReturn.TurnEnded(new RelayBox(), ended, byUser: eventObj["terminationReason"]?.ToString() == "USER_CANCELED");
                 Console.Out.Write("{}");
                 return 0;
             }

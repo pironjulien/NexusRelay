@@ -187,10 +187,12 @@ public static partial class AppAutomation
             string? folder = messages.Count == 0 ? null : ProjectFolder.Place(box, messages[0]);
             // Before any thread is opened there: Codex itself could write its trust in the folder.
             if (folder is not null && ProjectFolder.CodexRefusal(CodexServer(), folder) is string why) { ProjectFolder.Leave(box, messages, why); folder = null; }
+            string? asker = messages.FirstOrDefault()?.OwedTo;
+            if (asker is not null && !CodexSpace.Started(box, asker)) return QueueCodex(box, asker, messages, () => { beforeSubmit?.Invoke(); submitted = true; });
             string text = WakeText(messages);
             string? topic = messages.FirstOrDefault()?.Topic, thread;
             JsonObject? wait;
-            try { (thread, wait) = OpenCodexThread(box, topic, folder); }
+            try { (thread, wait) = asker is not null ? OpenCodexAsker(box, asker) : OpenCodexThread(box, topic, folder); }
             catch (RelayError e) when (folder is not null && e.Refused is string reason)
             {
                 ProjectFolder.Leave(box, messages, ProjectFolder.CodexDenied(folder, reason)); // Nothing was sent there: the general room takes the message.
@@ -199,6 +201,7 @@ public static partial class AppAutomation
             if (thread is null) return wait!;
             var server = CodexServer();
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
+            if (asker is not null && messages.Any(m => AnswerReturn.Taken(box, m))) return AppTransport.Result("skipped", "Answer taken meanwhile");
             beforeSubmit?.Invoke();
             submitted = true;
             var turn = server.Request("turn/start", new() { ["threadId"] = thread, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) });
@@ -236,21 +239,8 @@ public static partial class AppAutomation
             if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) return (null, AppTransport.Result("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent"));
             if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return (null, AppTransport.Result("deferred", "Topic chat is still working"));
         }
+        if (known is not null) return ResumeCodexThread(known.Id);
         var server = CodexServer();
-        if (known is not null)
-        {
-            CodexHeld[known.Id] = true;
-            string? wait = null;
-            bool Resumed()
-            {
-                try { server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true }); wait = null; return true; }
-                catch (RelayError e) when (e.Refused?.Contains("is closing", StringComparison.Ordinal) == true) { wait = "Codex is still closing the topic chat"; return false; }
-                catch (RelayError e) when (e.Refused?.Contains("already has an active writer", StringComparison.Ordinal) == true) { wait = e.Message; return true; } // Held by another program (the user writes there): free again later.
-            }
-            // Just let go of, a thread refuses to be resumed until it is closed (about 25 ms on 0.180.0-alpha.5.1).
-            AppTransport.Wait(Resumed, 1);
-            return wait is null ? (known.Id, null) : (null, AppTransport.Result("deferred", wait));
-        }
         if (folder is null) Directory.CreateDirectory(workspace);
         var started = server.Request("thread/start", new() { ["cwd"] = workspace });
         string thread = started["thread"]?["id"]?.ToString() ?? throw new RelayError("Codex started a thread without an ID");
@@ -263,6 +253,110 @@ public static partial class AppAutomation
         return (thread, null);
     }
 
+    private static (string? Thread, JsonObject? Wait) ResumeCodexThread(string id)
+    {
+        var server = CodexServer();
+        CodexHeld[id] = true;
+        string? wait = null;
+        bool Resumed()
+        {
+            try { server.Request("thread/resume", new() { ["threadId"] = id, ["excludeTurns"] = true }); wait = null; return true; }
+            catch (RelayError e) when (e.Refused?.Contains("is closing", StringComparison.Ordinal) == true) { wait = "Codex is still closing the topic chat"; return false; }
+            catch (RelayError e) when (e.Refused?.Contains("already has an active writer", StringComparison.Ordinal) == true) { wait = e.Message; return true; } // Held by another program (the user writes there): free again later.
+        }
+        // Just let go of, a thread refuses to be resumed until it is closed (about 25 ms on 0.180.0-alpha.5.1).
+        AppTransport.Wait(Resumed, 1);
+        return wait is null ? (id, null) : (null, AppTransport.Result("deferred", wait));
+    }
+    /// <summary>The relay's own thread that asked, whatever its topic or folder: resumed, never replaced by another.</summary>
+    private static (string? Thread, JsonObject? Wait) OpenCodexAsker(RelayBox box, string asker)
+    {
+        var chats = AppSessions.CodexChats(); var chat = chats.FirstOrDefault(c => c.Id == asker);
+        if (chats.Count == 0) return (null, Undelivered("Codex's list of chats is not there"));
+        if (chat is null) return (null, Undelivered("the Codex chat that asked is no longer there", gone: true));
+        if (chat.Archived) return (null, Undelivered("the Codex chat that asked is archived"));
+        return CodexSpace.Owns(chat, box) ? ResumeCodexThread(asker) : (null, Undelivered("the Codex chat that asked has moved to another folder"));
+    }
+
+    // --- The user's own conversation: Codex's durable queue, and nothing else. The relay never resumes it nor starts a turn there.
+
+    /// <summary>An answer that stays unread: said once, tried again later (<paramref name="retry"/> seconds, else the usual backoff).</summary>
+    private static JsonObject Undelivered(string reason, bool gone = false, double? retry = null)
+    {
+        var result = AppTransport.Result("deferred", reason.Length > 200 ? reason[..200] + "…" : reason);
+        result["not_sent"] = true;
+        if (gone) result["gone"] = true;
+        if (retry is not null) result["retry_s"] = retry;
+        return result;
+    }
+    private static JsonArray Input(string text) => [new JsonObject { ["type"] = "text", ["text"] = text }];
+    private static bool Missing(RelayError e) => e.Refused?.Contains("no rollout found", StringComparison.Ordinal) == true;
+    /// <summary>
+    /// Queues the answers in the conversation that asked (<c>thread/queue/add</c>, what <c>codex queue</c> does): whichever
+    /// program holds it starts the turn, at once when idle, after the user's next turn when they stopped the last one, when
+    /// it is opened when it is closed. An entry still waiting there is completed rather than followed by another.
+    /// </summary>
+    private static JsonObject QueueCodex(RelayBox box, string asker, List<RelayMessage> messages, Action beforeSubmit)
+    {
+        AppChat? chat = null;
+        try { chat = AppSessions.CodexChats().FirstOrDefault(c => c.Id == asker); } catch (RelayError) { /* The engine decides. */ }
+        if (chat is { Archived: true }) return Undelivered("the Codex conversation that asked is archived");
+        var server = CodexServer();
+        var waiting = box.Unread("codex").Where(m => m.OwedTo == asker && box.RingState(m.Id)?["status"]?.ToString() == "handed" && box.RingState(m.Id)?["entry"] is not null).ToList();
+        string? entry = waiting.Count == 0 ? null : box.RingState(waiting[^1].Id)!["entry"]!.ToString();
+        waiting.RemoveAll(m => box.RingState(m.Id)!["entry"]!.ToString() != entry);
+        if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
+        if (messages.Any(m => AnswerReturn.Taken(box, m))) return AppTransport.Result("skipped", "Answer taken meanwhile");
+        beforeSubmit();
+        try
+        {
+            if (entry is not null)
+                try { server.Request("thread/queue/update", new() { ["threadId"] = asker, ["queuedSubmissionId"] = entry, ["input"] = Input(AnswerReturn.Text(waiting.Concat(messages))) }, TimeSpan.FromSeconds(30)); }
+                catch (RelayError e) when (e.Refused is not null) { entry = null; } // Started, or removed by the user: this answer gets its own.
+            entry ??= server.Request("thread/queue/add", new() { ["threadId"] = asker, ["input"] = Input(AnswerReturn.Text(messages)), ["clientUserMessageId"] = "nexus-relay-" + messages[0].Id }, TimeSpan.FromSeconds(30))["queuedSubmission"]?["id"]?.ToString();
+        }
+        catch (RelayError e) when (e.Refused is string refused)
+        {
+            bool unknown = refused.Contains("unknown ", StringComparison.Ordinal) || refused.Contains("experimentalApi", StringComparison.Ordinal);
+            if (unknown) box.SetState(AnswerReturn.CodexUnavailable, new() { ["reason"] = "this Codex has no message queue", ["at"] = RelayBox.NowIso() });
+            return Undelivered(unknown ? "this Codex has no message queue" : "Codex refused it: " + refused.ReplaceLineEndings(" "), Missing(e), retry: 3600); // Each try starts the engine.
+        }
+        if (box.State(AnswerReturn.CodexUnavailable)?["reason"] is not null) box.SetState(AnswerReturn.CodexUnavailable, new() { ["at"] = RelayBox.NowIso() });
+        var result = AppTransport.Result("handed");
+        result["via"] = "codex-queue"; result["conversation"] = asker; result["entry"] = entry;
+        return result;
+    }
+    /// <summary>The queue entry that names this answer in that conversation: its id, null when Codex says there is none.
+    /// Throws when Codex did not answer, which proves nothing.</summary>
+    public static string? FindQueued(string asker, string answer)
+        => WithCodex(server =>
+        {
+            string? cursor = null;
+            do
+            {
+                var page = server.Request("thread/queue/list", new() { ["threadId"] = asker, ["limit"] = 100, ["cursor"] = cursor }, TimeSpan.FromSeconds(30));
+                foreach (var item in (page["data"] as JsonArray ?? []).OfType<JsonObject>())
+                    if ((item["input"] as JsonArray ?? []).Any(i => i?["text"]?.ToString().Contains($"read(id=\"{answer}\")", StringComparison.Ordinal) == true)) return item["id"]?.ToString();
+                cursor = page["nextCursor"]?.ToString();
+            } while (cursor is not null);
+            return null;
+        });
+    /// <summary>Withdraws an entry whose answers were all read another way. Already started or removed: nothing to do.</summary>
+    public static void Unqueue(string asker, string entry)
+        => WithCodex<object?>(server =>
+        {
+            try { server.Request("thread/queue/delete", new() { ["threadId"] = asker, ["queuedSubmissionId"] = entry }, TimeSpan.FromSeconds(30)); }
+            catch (RelayError e) when (e.Refused is not null) { /* Nothing left to withdraw. */ }
+            return null;
+        });
+    private static T WithCodex<T>(Func<CodexAppServer, T> ask)
+    {
+        if (!AppTransport.Locks["codex"].Wait(0)) throw new RelayError("Codex link already in use by Relay");
+        try { return ask(CodexServer()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException) { throw new RelayError(e.Message); }
+        finally { AppTransport.Locks["codex"].Release(); }
+    }
+
     /// <summary>How long a topic's chat is kept for something still to come: a request its peer read and never answered
     /// must not keep it for good.</summary>
     public const double ExpectingSeconds = 72 * 3600.0;
@@ -271,10 +365,10 @@ public static partial class AppAutomation
     /// <summary>Whether the topic's chat in that slot still has a message to receive, or a request of its own without an answer: archived,
     /// the answer opened an empty chat that knew nothing of the question.</summary>
     private static bool CodexExpects(RelayBox box, string topic, string slot, double now)
-        => box.TopicMessages(topic).Any(m => !m.Info && slot == "codex" + ProjectFolder.Suffix(m.To == "codex" ? ProjectFolder.Meant(box, m) : m.ExtraObj["asked_from"]?.ToString()) && now - (AppSessions.Epoch(m.Created) ?? 0) < ExpectingSeconds && (m.To == "codex"
-            ? !box.IsRead(m) && RelayRuntime.CanWake(m) && box.RingState(m.Id)?["incident"] is null
-            : m.Sender == "codex" && m.ReplyTo is null && !box.HasEvent(m.Id, McpServer.CancelledKind) && RelayExpiry.Event(box, m) is null
-                && McpServer.GivenUpReason(box, m) is null && !box.Replies(m.Id).Any(r => r.Sender == m.To)));
+        => box.TopicState(topic, slot)?["conversation"]?.ToString() is string chat && AnswerReturn.Expects(box, "codex", chat, now)
+            || box.TopicMessages(topic).Any(m => !m.Info && m.OwedTo is null && slot == "codex" + ProjectFolder.Suffix(m.To == "codex" ? ProjectFolder.Meant(box, m) : null) && now - (AppSessions.Epoch(m.Created) ?? 0) < ExpectingSeconds && (m.To == "codex"
+                ? !box.IsRead(m) && RelayRuntime.CanWake(m) && box.RingState(m.Id)?["incident"] is null
+                : m.Sender == "codex" && m.AskedBy is null && AnswerReturn.Open(box, m)));
 
     /// <summary>
     /// Archives the relay's finished Codex chats (topic idle for 12 h, last turn completed) through the app server's
@@ -359,7 +453,7 @@ public static partial class AppAutomation
                 var left = new JsonArray();
                 foreach (string old in retired.Select(n => n?.ToString()).OfType<string>().Distinct().Where(o => RelayPaths.IsConversationId(o) && RelayPaths.ConversationAlive(o)))
                 {
-                    if (current.Any(c => c.Id == old) || box.Unread("antigravity").Any(m => NativeSidecar.RefusedBy(box, m) == old)) { left.Add((JsonNode?)old); continue; }
+                    if (current.Any(c => c.Id == old) || box.Unread("antigravity").Any(m => NativeSidecar.RefusedBy(box, m) == old) || AnswerReturn.Expects(box, "antigravity", old, Reservations.Now())) { left.Add((JsonNode?)old); continue; }
                     bool Ready() => AntigravityTidyReady(box, topic, true, AppSessions.AntigravityTurn(old), Reservations.Now());
                     if (ArchiveAntigravity(old, Ready, archive) == "archived") archived++;
                     else left.Add((JsonNode?)old);
@@ -370,7 +464,7 @@ public static partial class AppAutomation
                     if (id is null || !RelayPaths.IsConversationId(id) || !RelayPaths.ConversationAlive(id)) continue;
                     if (box.TopicState(topic, "agy_archived" + suffix)?["conversation"]?.ToString() == id) continue;
                     bool Eligible() => AntigravityTidyReady(box, topic, false, AppSessions.AntigravityTurn(id), Reservations.Now());
-                    if (!Eligible()) continue;
+                    if (!Eligible() || AnswerReturn.Expects(box, "antigravity", id, Reservations.Now())) continue;
                     string outcome = ArchiveAntigravity(id, Eligible, archive);
                     if (outcome == "archived") { archived++; box.SetTopicState(topic, "agy_archived" + suffix, new() { ["conversation"] = id, ["at"] = RelayBox.NowIso(), ["status"] = "archived" }); }
                 }

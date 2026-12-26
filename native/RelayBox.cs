@@ -28,6 +28,10 @@ public sealed record RelayMessage(
     public JsonObject ExtraObj => Extra ?? new JsonObject();
     /// <summary>What a peer answered to a request; an information note is not one, even when it names the request.</summary>
     public bool IsAnswer => ReplyTo is not null && !Info;
+    /// <summary>The conversation that sent the request (<see cref="Asker"/>); a reply carries its request's.</summary>
+    public string? AskedBy => Extra?["asked_by"]?.ToString();
+    /// <summary>The only conversation this reply is for; null for a request, or when nobody knows who asked.</summary>
+    public string? OwedTo => ReplyTo is null ? null : AskedBy;
 
     public JsonObject ToJson()
     {

@@ -16,9 +16,11 @@ namespace NexusRelay;
 /// "rewake-capped" state that status() shows, and journals it.</para></summary>
 public static partial class HostRewake
 {
-    public const double MaxWaitSeconds = 55 * 60;   // the hook's timeout in hooks.json is 3600 s
+    public const double MaxWaitSeconds = 12 * 3600;   // a request's life; the hook's timeout in hooks.json is 43800 s
     public const double PartialAfterSeconds = 10 * 60;
-    public const double MaxAgeSeconds = 6 * 3600;
+    public const double MaxAgeSeconds = 12 * 3600;
+    /// <summary>A sub-agent asked: its own wait_reply calls may take the answer, one after the other, for this long.</summary>
+    public const double SubAgentGraceSeconds = 60;
     private const int MaxShown = 6000;
     public const int DefaultBlockCap = 8;
     public const string CappedState = "rewake-capped";
@@ -55,7 +57,7 @@ public static partial class HostRewake
             var box = new RelayBox();
             // Nothing posted recently: nothing to wait for. The transcript (up to 85 MB) was read eleven times at the end
             // of every turn, almost always for no request. The send tool writes its message before the turn ends.
-            if (!box.PostedSince(me, Reservations.Now() - MaxAgeSeconds)) return 0;
+            if (!box.PostedSince(me, Reservations.Now() - MaxAgeSeconds) && !box.Unread(me).Any(m => m.IsAnswer && m.OwedTo == session)) return 0;
             string turn = RelayBox.RandomHex(6);
             string lease = Path.Join(box.Root, "rewake", session + ".json");
             // Answers already brought to this conversation by an earlier wake, in case its transcript does not keep them.
@@ -82,15 +84,19 @@ public static partial class HostRewake
             // both when the hook started, which proves nothing for older desktop apps or under load.
             var (sent, seen) = Conversation(transcript);
             seen.UnionWith(delivered);
-            var pending = Pending(box, me, sent, seen);
-            // Only a send of the last moments can be missing from the transcript.
-            for (int i = 0; i < 10 && pending.Count == 0 && box.PostedSince(me, Reservations.Now() - 60); i++)
+            var pending = Pending(box, me, sent, seen, session);
+            // Absent from the transcript: sent in the last moments, or by a sub-agent, which has its own.
+            bool Own(RelayMessage ask) => sent.Contains(ask.Id);
+            for (int i = 0; i < 10 && !pending.Any(Own) && box.PostedSince(me, Reservations.Now() - 60); i++)
             {
                 Thread.Sleep(1000);
                 (sent, seen) = Conversation(transcript);
                 seen.UnionWith(delivered);
-                pending = Pending(box, me, sent, seen);
+                pending = Pending(box, me, sent, seen, session);
             }
+            // A sub-agent's answer counts once it had the time to take it.
+            List<RelayMessage> Arrived(RelayMessage ask)
+                => RepliesTo(box, ask) is var replies && (Own(ask) || !replies.Any(r => !r.Info && !box.IsRead(r) && (RelayRuntime.BeingWaitedFor(box, r) || Reservations.Now() - ParseEpoch(r.Created) < SubAgentGraceSeconds))) ? replies : [];
             if (pending.Count == 0)
                 return 0;
 
@@ -100,7 +106,7 @@ public static partial class HostRewake
             {
                 if (Superseded())
                     return 0;
-                var replies = pending.ToDictionary(m => m, m => RepliesTo(box, m));
+                var replies = pending.ToDictionary(m => m, Arrived);
                 var answered = pending.Where(m => replies[m].Count > 0).ToList();
                 // Read once: what is brought, marked read and noted below is the same list.
                 var answers = answered.SelectMany(m => replies[m].Where(r => !r.Info).Select(r => (Ask: m, Answer: r))).ToList();
@@ -115,6 +121,7 @@ public static partial class HostRewake
                 {
                     var known = Conversation(transcript).Seen;
                     known.UnionWith(delivered);
+                    known.UnionWith(answers.Where(a => !Own(a.Ask) && box.IsRead(a.Answer)).Select(a => a.Answer.Id)); // Taken by the sub-agent.
                     if (Superseded())
                         return 0;   // a newer turn end took the wait over while the transcript was read
                     if (ToolCallSince(transcript, offset) || PromptSince(box, session, wokenAt))
@@ -145,7 +152,7 @@ public static partial class HostRewake
                     pending = rest;   // nothing to show yet (answers already seen): keep waiting for the others
                     firstAnswer = null;
                 }
-                Thread.Sleep(2000);
+                Thread.Sleep(now - started < 3600 ? 2000 : 10_000);
             }
         }
         catch (Exception e) // Boundary: a hook never breaks the conversation; without a wake the host uses wait_reply.
@@ -245,17 +252,24 @@ public static partial class HostRewake
     private static List<RelayMessage> RepliesTo(RelayBox box, RelayMessage ask)
         => box.Replies(ask.Id).Where(r => r.Sender == ask.To && r.To == ask.Sender).ToList();
 
-    /// <summary>Recent requests of this host still waiting for their answer, minus those already given up on.</summary>
-    public static List<RelayMessage> Pending(RelayBox box, string me, IEnumerable<string> ids, IReadOnlySet<string> seen)
+    /// <summary>Requests of this conversation still waiting for their answer, minus those already given up on: those its
+    /// transcript shows, and those recorded as its own (a sub-agent's, or an old one whose answer nobody read). One that
+    /// another conversation asked is never waited for, even when the transcript shows it (a fork copies it).</summary>
+    public static List<RelayMessage> Pending(RelayBox box, string me, IEnumerable<string> ids, IReadOnlySet<string> seen, string? session = null)
     {
         double now = Reservations.Now();
+        var shown = ids.ToList();
+        if (session is not null)
+            ids = shown.Concat(box.SentBy(me, now - MaxAgeSeconds).Where(m => m.AskedBy == session).Select(m => m.Id))
+                .Concat(box.Unread(me).Where(m => m.IsAnswer && m.OwedTo == session).Select(m => m.ReplyTo!)).Distinct(StringComparer.Ordinal);
         // Given up on: said once, never waited for again; an answer that comes after all is still brought.
         return ids.Select(box.Get).OfType<RelayMessage>()
             .Where(m => !box.Marked(RelayBox.GivenUp, m.Id) || RepliesTo(box, m).Any(r => !r.Info))
             .Where(m => m.Sender == me && !m.Info && m.To != me && m.Topic != "selftest")
-            .Where(m => now - ParseEpoch(m.Created) <= MaxAgeSeconds)
+            .Where(m => session is null || m.AskedBy is null || m.AskedBy == session)
+            .Where(m => now - ParseEpoch(m.Created) <= MaxAgeSeconds || RepliesTo(box, m).Any(r => !r.Info && !box.IsRead(r)))
             .Where(m => !box.HasEvent(m.Id, McpServer.CancelledKind))
-            .Where(m => RepliesTo(box, m) is var replies && (replies.Count == 0 || replies.Any(r => !r.Info && !seen.Contains(r.Id))))
+            .Where(m => RepliesTo(box, m) is var replies && (replies.Count == 0 || replies.Any(r => !r.Info && !seen.Contains(r.Id) && (session is null || shown.Contains(m.Id) || !box.IsRead(r)))))
             .ToList();
     }
 

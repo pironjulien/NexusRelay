@@ -5,7 +5,8 @@ using System.Text.Json.Nodes;
 namespace NexusRelay;
 
 /// <summary>Antigravity said no to this very request (<paramref name="code"/>): nothing was created.</summary>
-public sealed class AntigravityRefusal(string code, string message) : Exception(message) { public string Code { get; } = code; }
+/// <param name="absent">The API itself answered that the conversation does not exist, not only that a page was not found.</param>
+public sealed class AntigravityRefusal(string code, string message, bool absent = false) : Exception(message) { public string Code { get; } = code; public bool Absent { get; } = absent; }
 
 /// <summary>
 /// Antigravity's official Conversation Management API (Antigravity 2.35.0, 23/11/2026; its built-in "conversations"
@@ -39,7 +40,12 @@ public static class AntigravityConversations
         using var answer = response;
         string text = response.Content.ReadAsStringAsync(limit.Token).GetAwaiter().GetResult();
         // 501: the method does not exist in this Antigravity. 408 and the other 5xx leave the outcome unknown.
-        if ((int)response.StatusCode is >= 400 and < 500 and not 408 or 501) throw new AntigravityRefusal($"HTTP {(int)response.StatusCode}", $"Antigravity Conversation API {method} refused ({(int)response.StatusCode})");
+        if ((int)response.StatusCode is >= 400 and < 500 and not 408 or 501)
+        {
+            string? said = null;
+            try { said = (JsonNode.Parse(text) as JsonObject)?["code"]?.ToString(); } catch (System.Text.Json.JsonException) { /* Not the API's own answer. */ }
+            throw new AntigravityRefusal($"HTTP {(int)response.StatusCode}", $"Antigravity Conversation API {method} refused ({(int)response.StatusCode})", said == "not_found");
+        }
         if (!response.IsSuccessStatusCode) throw new RelayError($"Antigravity Conversation API {method} failed ({(int)response.StatusCode})");
         return JsonNode.Parse(text) as JsonObject ?? throw new RelayError($"Antigravity Conversation API {method} answer unreadable");
     }
@@ -48,6 +54,13 @@ public static class AntigravityConversations
     {
         var made = Call("CreateConversation", new() { ["projectId"] = project, ["title"] = title, ["prompt"] = new JsonArray(new JsonObject { ["text"] = prompt }) }, 120);
         return made["conversation"]?["id"]?.ToString() is string id && RelayPaths.IsConversationId(id) ? id : throw new AgentApiFailure("Antigravity did not return a conversation identifier", uncertain: true);
+    }
+    /// <summary>A conversation's metadata: archived or not, running or idle. Never its content.</summary>
+    public static (bool Archived, string? Run) Look(string id)
+    {
+        var answer = Call("GetConversation", new() { ["conversationId"] = id });
+        var found = answer["conversation"] as JsonObject ?? answer;
+        return (AppTransport.Truth(found["annotations"]?["archived"]), found["state"]?["runState"]?.ToString());
     }
     /// <summary>Archives a conversation (its transcript is kept); true once the answer shows it archived.</summary>
     public static bool Archive(string id)

@@ -56,9 +56,10 @@ public sealed class CodexAppServer : IDisposable
         return server;
     }
 
+    // experimentalApi: thread/queue/* needs it, for the whole connection (ordinary wakes work with it: AnswerReturnTests).
     public void Initialize(string client = "nexus_relay")
     {
-        Request("initialize", new() { ["clientInfo"] = new JsonObject { ["name"] = client, ["title"] = "NexusRelay", ["version"] = RelayPaths.Version } }, TimeSpan.FromSeconds(30));
+        Request("initialize", new() { ["clientInfo"] = new JsonObject { ["name"] = client, ["title"] = "NexusRelay", ["version"] = RelayPaths.Version }, ["capabilities"] = new JsonObject { ["experimentalApi"] = true } }, TimeSpan.FromSeconds(30));
         Send(new JsonObject { ["method"] = "initialized" });
     }
 

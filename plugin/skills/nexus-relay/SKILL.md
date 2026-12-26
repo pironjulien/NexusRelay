@@ -24,7 +24,7 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
   mouse, keyboard or clipboard.
 - `wait_reply(id)`: waits for the answer (600 s max) when you need it within the turn. Otherwise end your turn: the
   relay's Stop hook waits in the background for the answers to the requests this conversation still has open and
-  wakes you with them (up to 55 min; past it, you are woken with what is still missing). While you wait with
+  wakes you with them (up to 12 h; past it, you are woken with what is still missing). While you wait with
   `wait_reply`, the answer is reserved for you. An answer carries `not_read` when the peer had never read some of
   your other messages of the topic (their ids): it was written without them. `track(id)` says
   where the message stands (delivered, wake-ups and their reasons, held or refused by Claude's relay session: not
@@ -43,6 +43,7 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
   that are new and those already raised in an earlier round.
 - `cancel(id)` withdraws a request the peer has not taken yet (no more wakes; refused once read, in progress or
   answered).
+- An answer belongs to the conversation that asked: another one can look at it, not take it.
 - `inbox()`, `read(id)`, `reply(id, text)`: received messages. `info=True`: for information, nobody is woken.
 - A peer may call `progress(id, note)` during long work: `track` and `wait_reply` show you its note (nothing is done
   yet, nobody is woken); the final answer always comes through `reply`.
