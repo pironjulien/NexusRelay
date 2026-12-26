@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.7] - 2026-12-26
+
 ### Fixed
 - An answer to Codex or Antigravity no longer expires after 12 hours: it stays unread until it is read.
 - `reply` to an answer is refused (`info=True` stays possible): Codex and Antigravity could wake each other endlessly.
@@ -1510,7 +1512,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...HEAD
+[1.23.7]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...v1.23.7
 [1.23.6]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...v1.23.6
 [1.23.5]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...v1.23.5
 [1.23.4]: https://github.com/pironjulien/NexusRelay/compare/v1.23.3...v1.23.4
