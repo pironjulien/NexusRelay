@@ -1,0 +1,331 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace NexusRelay.Tests;
+
+/// <summary>An answer is never lost, doubled, held back nor sent round in circles (26/12/2026).</summary>
+public sealed partial class AnswersTests : IDisposable
+{
+    private readonly Isolation iso = new();
+    public AnswersTests() => iso.Set("NEXUS_RELAY_HOST", "all");
+    public void Dispose() => iso.Dispose();
+
+    private static JsonObject Tool(string name, JsonObject args, string agent) => McpServer.CallToolPayload(name, args, agent);
+
+    private static RelayMessage Aged(RelayBox box, RelayMessage message, double hours)
+    {
+        string path = Directory.EnumerateFiles(Path.Join(box.Root, "messages"), message.Id + ".*.json").Single();
+        var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json["created"] = Reservations.Iso(Reservations.Now() - hours * 3600);
+        File.WriteAllText(path, json.ToJsonString());
+        return box.Get(message.Id)!;
+    }
+
+    /// <summary>A Codex chat of the relay in its database, with a journal whose only turn started and ended then.</summary>
+    private void Chats(RelayBox box, double endedAgo, params (string Id, string Topic)[] chats)
+    {
+        string workspace = CodexSpace.Configured()["path"]!.ToString(), rows = "";
+        Directory.CreateDirectory(workspace); Directory.CreateDirectory(iso.CodexHome);
+        var owned = new JsonObject();
+        foreach (var (id, topic) in chats)
+        {
+            string At(double ago) => DateTimeOffset.UtcNow.AddSeconds(-ago).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+            string Line(double ago, string kind) => "{\"timestamp\":\"" + At(ago) + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"" + kind + "\"}}\n";
+            string journal = Path.Join(iso.Root, id + ".jsonl");
+            File.WriteAllText(journal, Line(endedAgo + 5, "task_started") + Line(endedAgo, "task_complete"));
+            rows += (rows.Length > 0 ? "," : "") + $"('{id}',{Sqlite.Q(journal)},{Sqlite.Q(workspace)},0)";
+            owned[id] = new JsonObject { ["verified"] = true, ["topic"] = topic, ["workspace"] = workspace };
+            box.SetTopicState(topic, "codex", new() { ["conversation"] = id });
+        }
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES{rows};");
+        box.SetState("codex-owned", new() { ["threads"] = owned });
+    }
+
+    [Fact]
+    public void Codex_reading_an_answer_does_not_make_its_topic_forget_its_chat()
+    {
+        var box = iso.Box();
+        Chats(box, 30, ("chat-answer", "answered"), ("chat-request", "asked"));
+        var ask = box.Post("codex", "antigravity", "Question", "answered");
+        var answer = box.Post("antigravity", "codex", "Réponse", "answered", replyTo: ask.Id);
+        var request = box.Post("claude", "codex", "Demande sans réponse", "asked");
+        foreach (var (message, chat) in new[] { (answer, "chat-answer"), (request, "chat-request") })
+        {
+            box.Event(message.Id, "réveil", new() { ["status"] = "started", ["conversation"] = chat, ["tried_at"] = Reservations.Now() - 40 });
+            box.MarkRead(message);
+        }
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("started"), () => { });
+        runtime.Housekeep();
+        Assert.Equal("chat-answer", box.TopicState("answered", "codex")?["conversation"]?.ToString());
+        Assert.Null(McpServer.HaltedReason(box, answer));
+        // A request read and left without a reply is still closed with its reason.
+        Assert.NotNull(McpServer.HaltedReason(box, request));
+        Assert.Null(box.TopicState("asked", "codex")?["conversation"]);
+    }
+
+    [Fact]
+    public void An_answer_never_expires()
+    {
+        var box = iso.Box();
+        var ask = Aged(box, box.Post("antigravity", "codex", "Question", "long-answer"), 80);
+        box.MarkRead(ask);
+        var answer = Aged(box, box.Post("codex", "antigravity", "Réponse", "long-answer", replyTo: ask.Id), 72);
+        Assert.Null(RelayExpiry.Reason(answer, Reservations.Now()));
+        Assert.Equal(0, RelayExpiry.Sweep(box));
+        Assert.False(box.IsRead(answer));
+        var api = new Api(iso, refuses: false);
+        Assert.Equal("delivered", new NativeSidecar(box, api.Client).Step().Single()["status"]?.ToString());
+        Assert.Contains(answer.Id, api.Calls().Single()[^1]);
+    }
+
+    [Fact]
+    public void Replying_to_an_answer_is_refused_and_a_closing_note_wakes_nobody()
+    {
+        var box = iso.Box();
+        string ask = Tool("send", new() { ["to"] = "codex", ["text"] = "Question", ["topic"] = "ping-pong" }, "antigravity")["id"]!.ToString();
+        string answer = Tool("reply", new() { ["id"] = ask, ["text"] = "Réponse" }, "codex")["id"]!.ToString();
+        var again = Tool("reply", new() { ["id"] = answer, ["text"] = "Bien reçu" }, "antigravity");
+        Assert.Equal("error", again["status"]?.ToString());
+        Assert.Contains("déjà une réponse", again["error"]!.ToString());
+        Assert.Empty(box.Replies(answer));
+        string note = Tool("reply", new() { ["id"] = answer, ["text"] = "Merci", ["info"] = true }, "antigravity")["id"]!.ToString();
+        Assert.False(RelayRuntime.CanWake(box.Get(note)!));
+        Assert.Equal("error", Tool("reply", new() { ["id"] = note, ["text"] = "De rien" }, "codex")["status"]?.ToString());
+        // The wake that brings an answer does not ask for the reply the relay refuses.
+        Assert.Contains($"on ne répond pas : {answer}", AppAutomation.WakeText([box.Get(ask)!, box.Get(answer)!]));
+        Assert.Equal(AppAutomation.WakeText([ask]), AppAutomation.WakeText([box.Get(ask)!]));
+    }
+
+    [Fact]
+    public void An_answer_is_not_brought_twice_while_waited_for_and_wakes_its_agent_once_the_wait_ends_without_it()
+    {
+        var box = iso.Box();
+        var ask = box.Post("codex", "claude", "Question", "waited-codex");
+        var agyAsk = box.Post("antigravity", "claude", "Question", "waited-agy");
+        box.SetState("waited", new() { [ask.Id] = Reservations.Now() + 60, [agyAsk.Id] = Reservations.Now() + 60 });
+        var woken = new List<string>();
+        JsonObject Waker(string agent, List<RelayMessage> messages, Action submit) { woken.AddRange(messages.Select(m => m.Id)); return AppTransport.Result("deferred", "test"); }
+        using var runtime = new RelayRuntime(box, Waker, () => { });
+        var answer = box.Post("claude", "codex", "Réponse", "waited-codex", replyTo: ask.Id);
+        var agyAnswer = box.Post("claude", "antigravity", "Réponse", "waited-agy", replyTo: agyAsk.Id);
+        runtime.Ring(answer);
+        using var restarted = new RelayRuntime(box, Waker, () => { });   // the daemon restarts during the wait
+        restarted.Recover();
+        var api = new Api(iso, refuses: false); var sidecar = new NativeSidecar(box, api.Client);
+        Thread.Sleep(2100);
+        Assert.Null(runtime.Step("codex"));
+        Assert.Null(restarted.Step("codex"));
+        Assert.Empty(sidecar.Step());
+        Assert.Empty(woken);
+        box.SetState("waited", new());   // the client left: its wait ended without taking the answer
+        Assert.NotNull(runtime.Step("codex"));
+        Assert.Equal([answer.Id], woken);
+        box.SetState("wake-codex", new());   // without the first wake's backoff
+        Assert.NotNull(restarted.Step("codex"));
+        Assert.Equal("delivered", sidecar.Step().Single()["status"]?.ToString());
+        Assert.Contains(agyAnswer.Id, api.Calls().Single()[^1]);
+    }
+
+    [Fact]
+    public void A_reply_whose_note_cannot_be_written_is_sent_once_and_still_wakes_its_asker()
+    {
+        var box = iso.Box();
+        var ask = box.Post("codex", "claude", "Question", "note-failed");
+        Directory.CreateDirectory(Path.Join(box.Root, "events"));
+        File.WriteAllText(Path.Join(box.Root, "events", ask.Id), "");   // its events cannot be written
+        var woken = new List<string>();
+        using var runtime = new RelayRuntime(box, (_, messages, _) => { woken.AddRange(messages.Select(m => m.Id)); return AppTransport.Result("deferred", "test"); }, () => { });
+        var current = typeof(McpServer).GetProperty(nameof(McpServer.Runtime))!;
+        current.SetValue(null, runtime);
+        var previous = Console.Error; var error = new StringWriter(); Console.SetError(error);
+        JsonObject reply;
+        try { reply = Tool("reply", new() { ["id"] = ask.Id, ["text"] = "Réponse" }, "claude"); }
+        finally { Console.SetError(previous); current.SetValue(null, null); }
+        Assert.Equal("success", reply["status"]?.ToString());
+        Assert.Contains(ask.Id, error.ToString());
+        Thread.Sleep(2100);
+        runtime.Step("codex");
+        Assert.Equal([reply["id"]!.ToString()], woken);
+    }
+
+    [Fact]
+    public void An_information_note_hides_no_answer_and_the_last_answer_no_earlier_one()
+    {
+        var box = iso.Box();
+        string Asked() => Tool("send", new() { ["to"] = "codex", ["text"] = "Question", ["topic"] = "deux-reponses" }, "claude")["id"]!.ToString();
+        string Reply(string id, string text, bool info = false) => Tool("reply", new() { ["id"] = id, ["text"] = text, ["info"] = info }, "codex")["id"]!.ToString();
+
+        string ask = Asked();
+        string[] sent = [Reply(ask, "Première réponse"), Reply(ask, "Complément"), Reply(ask, "Simple note", info: true)];
+        string transcript = Path.Join(iso.Root, "conversation.jsonl");
+        File.WriteAllLines(transcript,
+        [
+            new JsonObject { ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_x", ["name"] = "mcp__nexus-relay__send" }) } }.ToJsonString(),
+            new JsonObject { ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = "toolu_x", ["content"] = ask }) } }.ToJsonString(),
+        ]);
+        string stop = new JsonObject { ["session_id"] = "conv-notes", ["transcript_path"] = transcript }.ToJsonString();
+        var woken = Native.Run(["--await-replies", "claude"], stop);
+        Assert.Equal(2, woken.Code);
+        Assert.Contains("Première réponse", woken.Err);
+        Assert.Contains("Complément", woken.Err);
+        Assert.Equal([true, true, false], sent.Select(id => box.IsRead(box.Get(id)!)));
+        Assert.Equal(0, Native.Run(["--await-replies", "claude"], stop).Code);   // brought once
+
+        string second = Asked();
+        Reply(second, "Première réponse"); string last = Reply(second, "Complément"); string note = Reply(second, "Simple note", info: true);
+        var waited = Tool("wait_reply", new() { ["id"] = second, ["timeout_s"] = 1 }, "claude");
+        Assert.Equal(last, waited["reply"]?["id"]?.ToString());
+        Assert.Contains("Première réponse", waited["earlier_replies"]!.AsArray().Single()!["text"]!.ToString());
+        Assert.All(box.Replies(second).Where(r => !r.Info), r => Assert.True(box.IsRead(r)));
+        Assert.False(box.IsRead(box.Get(note)!));   // not shown: it stays in the inbox
+        Assert.Null(Tool("wait_reply", new() { ["id"] = second, ["timeout_s"] = 1 }, "claude")["earlier_replies"]);
+
+        string closing = Asked(); string only = Reply(closing, "Rien à ajouter", info: true);
+        Assert.Equal(only, Tool("wait_reply", new() { ["id"] = closing, ["timeout_s"] = 1 }, "claude")["reply"]?["id"]?.ToString());
+    }
+
+    [Fact]
+    public void Codex_tidy_keeps_a_chat_that_still_expects_something_but_not_for_ever()
+    {
+        var box = iso.Box();
+        string[] topics = ["unread-answer", "open-request", "given-up", "too-old", "answered", "replaced"];
+        Chats(box, 600, [.. topics.Select(t => ("chat-" + t, t))]);
+        RelayMessage Ask(string topic) => box.Post("codex", "claude", "Question", topic);
+        RelayMessage Answer(string topic) => box.Post("claude", "codex", "Réponse", topic, replyTo: Ask(topic).Id);
+        Answer("unread-answer");
+        box.MarkRead(Ask("open-request"));                       // Claude is working on it
+        box.SetRingState(Answer("given-up").Id, new() { ["attempt"] = 3, ["incident"] = "Unread after three wakes" });
+        box.MarkRead(Aged(box, Ask("too-old"), 73));
+        box.MarkRead(Answer("answered"));
+        Answer("replaced"); box.SetTopicState("replaced", "codex", new() { ["conversation"] = "another-chat" });
+        foreach (string topic in topics) box.SetTopicState(topic, "closed", new() { ["closed"] = true });
+        var archived = new List<string>();
+        AppAutomation.TidyCodex(box, id => { archived.Add(id); return true; });
+        Assert.Equal(["chat-answered", "chat-given-up", "chat-replaced", "chat-too-old"], archived.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_refused_send_leaves_an_answer_to_its_conversation_and_opens_a_new_one_for_a_request()
+    {
+        var box = iso.Box();
+        const string room = "0f3c2b1a-1111-4222-8333-944455556666", other = "0f3c2b1a-1111-4222-8333-944455557777";
+        string conversations = Path.Join(iso.Gemini, "antigravity", "conversations"); Directory.CreateDirectory(conversations);
+        foreach (string id in new[] { room, other }) File.WriteAllText(Path.Join(conversations, id + ".db"), "");
+        box.SetTopicState("refused", "agy", new() { ["conversation"] = room });
+        var ask = box.Post("antigravity", "codex", "Question", "refused");
+        var answer = box.Post("codex", "antigravity", "Réponse", "refused", replyTo: ask.Id);
+        var api = new Api(iso, refuses: true, creates: other);
+        Assert.Equal("failed", new NativeSidecar(box, api.Client).Step().Single()["status"]?.ToString());
+        Assert.Equal(["send-message"], api.Calls().Select(c => c[0]));
+        Assert.Equal(room, box.TopicState("refused", "agy")?["conversation"]?.ToString());
+        Assert.False(box.IsRead(answer));
+
+        // A request of the topic is not held back: it opens a new conversation. The answer does not follow it there.
+        var request = box.Post("claude", "antigravity", "Demande", "refused");
+        var sidecar = new NativeSidecar(box, api.Client);
+        Assert.Equal(["delivered", "failed"], sidecar.Step().Select(r => r["status"]!.ToString()).Order(StringComparer.Ordinal));
+        Assert.Equal(other, box.TopicState("refused", "agy")?["conversation"]?.ToString());
+        Assert.True(box.HasEvent(request.Id, "livré") && !box.HasEvent(answer.Id, "livré"));
+        Assert.Single(box.Events(answer.Id), e => e["kind"]?.ToString() == "livraison ratée");   // the same refusal is said once
+        Assert.Empty(sidecar.Step());   // not again at once
+        var archived = new List<string>();
+        AppAutomation.TidyAntigravity(box, id => { archived.Add(id); return true; });
+        Assert.DoesNotContain(room, archived);
+
+        api.Refuses(false);
+        Assert.Equal("delivered", new NativeSidecar(box, api.Client).Step().Single()["status"]?.ToString());
+        var sent = api.Calls()[^1];
+        Assert.Contains(room, sent);
+        Assert.Contains(answer.Id, sent[^1]);
+        Assert.Equal(other, box.TopicState("refused", "agy")?["conversation"]?.ToString());
+    }
+
+    [Fact]
+    public void An_answer_waiting_for_its_next_try_holds_back_no_request_of_its_topic()
+    {
+        var box = iso.Box();
+        var ask = box.Post("antigravity", "codex", "Question", "api-down");
+        var answer = box.Post("codex", "antigravity", "Réponse", "api-down", replyTo: ask.Id);
+        var api = new Api(iso, refuses: true); var sidecar = new NativeSidecar(box, api.Client);
+        api.Refuses(true, "all");
+        Assert.Equal("failed", sidecar.Step().Single()["status"]?.ToString());   // no conversation yet, and none can be created
+        api.Refuses(false);
+        Assert.Empty(sidecar.Step());
+        var request = box.Post("claude", "antigravity", "Demande", "api-down");
+        Assert.Equal("delivered", sidecar.Step().Single()["status"]?.ToString());
+        Assert.True(box.HasEvent(request.Id, "livré") && !box.HasEvent(answer.Id, "livré"));
+    }
+
+    [Fact]
+    public void A_topic_where_antigravity_only_read_answers_is_finished()
+    {
+        var box = iso.Box();
+        string ask = Tool("send", new() { ["to"] = "claude", ["text"] = "Question", ["topic"] = "only-answers" }, "antigravity")["id"]!.ToString();
+        string answer = Tool("reply", new() { ["id"] = ask, ["text"] = "Réponse" }, "claude")["id"]!.ToString();
+        Assert.False(box.TopicFinishedFor("antigravity", "only-answers"));   // not read yet
+        Tool("read", new() { ["id"] = answer }, "antigravity");
+        Assert.True(box.TopicFinishedFor("antigravity", "only-answers"));
+        box.MarkRead(box.Post("claude", "antigravity", "Demande", "only-answers"));
+        Assert.False(box.TopicFinishedFor("antigravity", "only-answers"));   // a request is still owed a reply
+    }
+
+    /// <summary>A stand-in for Antigravity's agentapi, which records its calls and may refuse one, or all.</summary>
+    private sealed class Api
+    {
+        private readonly string calls, refusal;
+        public NativeAgentApi Client { get; }
+        public Api(Isolation iso, bool refuses, string creates = "12345678-1234-1234-1234-123456789abc")
+        {
+            calls = Path.Join(iso.Root, "calls.jsonl"); refusal = Path.Join(iso.Root, "refuses");
+            string script = Path.Join(iso.Root, "fake_agentapi.ps1");
+            File.WriteAllText(script, $$"""
+                [IO.File]::AppendAllText('{{calls}}', (ConvertTo-Json -Compress -InputObject @($args)) + "`n", [Text.UTF8Encoding]::new($false))
+                if ((Test-Path -LiteralPath '{{refusal}}') -and (Get-Content -Raw -LiteralPath '{{refusal}}') -in $args[0], 'all') { [Console]::Error.Write('conversation refused'); exit 1 }
+                'CREATED'
+                """.Replace("CREATED", new JsonObject { ["response"] = new JsonObject { ["newConversation"] = new JsonObject { ["conversationId"] = creates } } }.ToJsonString(), StringComparison.Ordinal), new UTF8Encoding(true));
+            Refuses(refuses);
+            Client = new(["pwsh", "-NoProfile", "-NonInteractive", "-File", script]);
+        }
+        public void Refuses(bool yes, string call = "send-message") { if (yes) File.WriteAllText(refusal, call); else File.Delete(refusal); }
+        public List<List<string>> Calls() => File.Exists(calls) ? [.. File.ReadAllLines(calls).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!.AsArray().Select(n => n!.ToString()).ToList())] : [];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters { public ulong Reads, Writes, Others, ReadBytes, WriteBytes, OtherBytes; }
+    [LibraryImport("kernel32.dll")] private static partial nint GetCurrentProcess();
+    [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetProcessIoCounters(nint process, out IoCounters counters);
+
+    [Fact]
+    public void A_message_is_on_the_disk_before_it_has_its_name()
+    {
+        // Windows counts a flush as one more operation that neither reads nor writes: the same file is written with and
+        // without it, then by the relay. The lowest count of many files leaves out what the process does meanwhile.
+        static ulong Others(Action<string> write, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            ulong lowest = ulong.MaxValue;
+            for (int i = 0; i < 100; i++)
+            {
+                string path = Path.Join(folder, $"{i:D3}.json");
+                Assert.True(GetProcessIoCounters(GetCurrentProcess(), out var before));
+                write(path);
+                Assert.True(GetProcessIoCounters(GetCurrentProcess(), out var after));
+                lowest = Math.Min(lowest, after.Others - before.Others);
+            }
+            return lowest;
+        }
+        void Plain(string path, bool flush)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!); _ = File.Exists(path);
+            using (var stream = new FileStream(path + ".tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None)) { stream.Write("{}"u8); stream.Flush(flush); }
+            File.Move(path + ".tmp", path, overwrite: false); File.Delete(path + ".tmp");
+        }
+        ulong without = Others(p => Plain(p, false), Path.Join(iso.Root, "without")), with = Others(p => Plain(p, true), Path.Join(iso.Root, "with"));
+        ulong relay = Others(p => RelayBox.WriteNew(p, new JsonObject()), Path.Join(iso.Root, "relay"));
+        TestContext.Current.TestOutputHelper?.WriteLine($"without {without}, with {with}, relay {relay}");
+        Assert.True(with > without && relay >= with, $"without {without}, with {with}, relay {relay}");
+    }
+}

@@ -58,7 +58,7 @@ public sealed class ProjectFolderTests : IDisposable
         string journal = Path.Join(iso.Root, $"rollout-{id}.jsonl");
         File.WriteAllText(journal, "{\"timestamp\":\"2026-12-16T10:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n{\"timestamp\":\"2026-12-16T10:00:03.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n");
         Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE IF NOT EXISTS threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE IF NOT EXISTS thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
-            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES({Sqlite.Q(id)},{Sqlite.Q(journal)},{Sqlite.Q(@"\\?\" + cwd)},0);");
+            $"DELETE FROM threads WHERE id={Sqlite.Q(id)}; INSERT INTO threads(id,rollout_path,cwd,archived) VALUES({Sqlite.Q(id)},{Sqlite.Q(journal)},{Sqlite.Q(@"\\?\" + cwd)},0);");
     }
     private static JsonObject Tool(string name, JsonObject args, string me, JsonObject? meta = null) => McpServer.CallToolPayload(name, args, me, meta);
     private static JsonObject Send(string to, string me, JsonObject? meta = null, string topic = "projet", string? repo = null)
@@ -305,6 +305,91 @@ public sealed class ProjectFolderTests : IDisposable
         TurnEnds("thread-1", "turn-2"); refusals = int.MaxValue;
         Assert.Equal("deferred", AppAutomation.WakeCodex(box, box.Unread("codex"))["status"]?.ToString());
         Assert.Single(Opened);
+
+        // The user writes in that chat: the wake waits too, in the general room as in a project.
+        codex.Handler = (method, p) => method == "thread/resume" ? new() { ["__error"] = "thread thread-1 already has an active writer" } : usual(method, p);
+        foreach (var read in box.Unread("codex")) box.MarkRead(read);
+        Send("codex", "claude", repo: project ? one : null); var busy = Round("codex")!;
+        Assert.Equal("deferred", busy["status"]?.ToString()); Assert.Contains("active writer", busy["reason"]?.ToString());
+        Assert.Null(box.State("failures")); Assert.Single(Opened); Assert.Null(ProjectFolder.Outside(box, box.Unread("codex").Single()));
+    }
+
+    /// <summary>A chat of the relay in that folder (the general room without one), its last turn started, and ended or not, so many seconds ago.</summary>
+    private string Chat(string id, string? folder, double ago, bool ended = false, string topic = "projet")
+    {
+        string cwd = folder ?? CodexSpace.Configured()["path"]!.ToString(), journal = Path.Join(iso.Root, $"rollout-{id}.jsonl");
+        Directory.CreateDirectory(cwd); Row(id, cwd);
+        string At(double seconds) => DateTimeOffset.UtcNow.AddSeconds(-seconds).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        string Line(double seconds, string kind) => "{\"timestamp\":\"" + At(seconds) + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"" + kind + "\"}}\n";
+        File.WriteAllText(journal, Line(ago + (ended ? 5 : 0), "task_started") + (ended ? Line(ago, "task_complete") : ""));
+        CodexSpace.RememberStarted(topic, id, cwd, box);
+        box.SetTopicState(topic, "codex" + ProjectFolder.Suffix(folder), new() { ["conversation"] = id, ["folder"] = folder });
+        return id;
+    }
+    private string? Held(string? folder, string topic = "projet") => box.TopicState(topic, "codex" + ProjectFolder.Suffix(folder))?["conversation"]?.ToString();
+    private RelayMessage Asked(string from) => Get(Send("claude", "codex", FromCodex(from)));
+    private RelayMessage Answered(RelayMessage question) => box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "claude")["id"]!.ToString())!;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_turn_cut_in_a_projects_chat_frees_that_chat_alone(bool read)
+    {
+        Trust(one, two); Chat("general", null, 1500, ended: true); Chat("chat-un", one, 60); Chat("chat-deux", two, 60);
+        var answer = Answered(Asked("chat-un"));
+        box.Event(answer.Id, "réveil", new() { ["status"] = "started", ["conversation"] = "chat-un", ["tried_at"] = Reservations.Now() - 61 });
+        if (read) box.MarkRead(answer);
+        var request = Get(Send("codex", "claude", repo: one));
+        using var runtime = new RelayRuntime(box); runtime.Recover();
+        runtime.Housekeep();
+        Assert.Equal("chat-un", Held(one));   // it may still be working
+        File.WriteAllText(Path.Join(iso.Root, "rollout-chat-un.jsonl"), File.ReadAllText(Path.Join(iso.Root, "rollout-general.jsonl")).Split('\n')[0] + "\n");
+        runtime.Housekeep();
+        Assert.Null(Held(one)); Assert.Equal(("general", "chat-deux"), (Held(null), Held(two)));
+        Assert.Null(McpServer.HaltedReason(box, answer)); Assert.Null(McpServer.HaltedReason(box, request));
+        JsonObject? woken = null;
+        Wait.Until(() => (woken = runtime.Step("codex")) is not null, what: "the wake");
+        Assert.Equal(("started", "thread-1"), (woken!["status"]?.ToString(), woken["conversation"]?.ToString()));
+        Assert.Equal([one], Opened, StringComparer.OrdinalIgnoreCase); Assert.Equal("thread-1", Held(one));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_turn_that_fails_in_a_projects_chat_keeps_it_for_an_answer_and_drops_it_after_a_request(bool answers)
+    {
+        Trust(one); Chat("general", null, 1500, ended: true); Chat("chat-un", one, 1500, ended: true);
+        var message = answers ? Answered(Asked("chat-un")) : Get(Send("codex", "claude", repo: one));
+        using var runtime = new RelayRuntime(box); runtime.Recover();
+        Assert.Equal("chat-un", runtime.Step("codex")!["conversation"]?.ToString());
+        codex.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = "chat-un", ["turn"] = new JsonObject { ["id"] = "turn-1", ["status"] = "failed" } } });
+        Wait.Until(() => { runtime.Step("codex"); return answers ? box.RingState(message.Id)?["failure"] is not null : McpServer.HaltedReason(box, message) is not null; }, what: "the failure");
+        Assert.Equal(answers ? "chat-un" : null, Held(one)); Assert.Equal("general", Held(null));
+    }
+
+    [Fact]
+    public void A_project_wake_of_unknown_outcome_is_not_judged_by_the_general_chat()
+    {
+        Trust(one); Chat("general", null, 30, ended: true); Chat("chat-un", one, 30);
+        var request = Get(Send("codex", "claude", repo: one));
+        box.Event(request.Id, "réveil", new() { ["status"] = "uncertain", ["tried_at"] = Reservations.Now() - 40 }); box.MarkRead(request);
+        using var runtime = new RelayRuntime(box); runtime.Housekeep();
+        Assert.Null(McpServer.HaltedReason(box, request));
+        Chat("chat-un", one, 30, ended: true); runtime.Housekeep();
+        Assert.NotNull(McpServer.HaltedReason(box, request));
+    }
+
+    [Fact]
+    public void Codex_tidy_keeps_the_chat_of_each_folder_for_what_that_folder_expects()
+    {
+        Trust(one, two);
+        foreach (string topic in new[] { "attend", "recoit" }) { Chat(topic + "-general", null, 600, true, topic); Chat(topic + "-un", one, 600, true, topic); Chat(topic + "-deux", two, 600, true, topic); }
+        box.MarkRead(Get(Send("claude", "codex", FromCodex("attend-un"), "attend")));   // Claude is working on it
+        Send("codex", "claude", topic: "recoit", repo: two);
+        foreach (string topic in new[] { "attend", "recoit" }) box.SetTopicState(topic, "closed", new() { ["closed"] = true });
+        var archived = new List<string>();
+        AppAutomation.TidyCodex(box, id => { archived.Add(id); return true; });
+        Assert.Equal(["attend-deux", "attend-general", "recoit-general", "recoit-un"], archived.Order(StringComparer.Ordinal));
     }
 
     // --- Antigravity
@@ -324,10 +409,12 @@ public sealed class ProjectFolderTests : IDisposable
             iso.Set("ANTIGRAVITY_LS_ADDRESS", $"localhost:{port}"); iso.Set("ANTIGRAVITY_CSRF_TOKEN", "fixture");
             log = Path.Join(iso.Root, "agentapi.log");
             string script = Path.Join(iso.Root, "agentapi.ps1");
-            File.WriteAllText(script, $"[IO.File]::AppendAllText('{log}', ($args[0] + ' ' + $args[-1] + \"`n\"))\n'{{\"response\":{{\"newConversation\":{{\"conversationId\":\"0f3c2b1a-1111-4222-8333-000000000000\"}}}}}}'\n");
+            File.WriteAllText(script, $"[IO.File]::AppendAllText('{log}', ($args[0] + ' ' + $args[-1] + \"`n\"))\nif ((Test-Path -LiteralPath '{log}.no') -and (Get-Content -Raw -LiteralPath '{log}.no') -eq $args[0]) {{ [Console]::Error.Write('refused'); exit 1 }}\n'{{\"response\":{{\"newConversation\":{{\"conversationId\":\"0f3c2b1a-1111-4222-8333-000000000000\"}}}}}}'\n");
             Api = new(["pwsh", "-NoProfile", "-NonInteractive", "-File", script]);
             _ = Task.Run(Serve);
         }
+        /// <summary>What agentapi refuses from now on: a call's name; nothing when null.</summary>
+        public string? Refuses { set { if (value is null) File.Delete(log + ".no"); else File.WriteAllText(log + ".no", value); } }
         public string[] Runs => File.Exists(log) ? File.ReadAllLines(log) : [];
         private async Task Serve()
         {
@@ -435,6 +522,37 @@ public sealed class ProjectFolderTests : IDisposable
         // Any other conversation of the same project keeps today's route.
         meta[ProjectFolder.AntigravityConversation] = "0f3c2b1a-1111-4222-8333-0000000000ff";
         Assert.Null(Get(Send("codex", "antigravity", meta, repo: folder)).ExtraObj["asked_from"]);
+    }
+
+    [Fact]
+    public void An_answer_its_project_conversation_refuses_waits_for_it_while_a_request_opens_another_there()
+    {
+        using var app = new Antigravity(iso); Beats(); Trust(one, two); Project("p1", one); Project("p2", two);
+        string conversations = Directory.CreateDirectory(Path.Join(iso.Gemini, "antigravity", "conversations")).FullName, slot = "agy" + ProjectFolder.Suffix(one);
+        void There(string id) => File.WriteAllText(Path.Join(conversations, id + ".db"), "");
+        string? Room(string name) => box.TopicState("projet", name)?["conversation"]?.ToString();
+        const string general = "0f3c2b1a-1111-4222-8333-0000000000aa"; There(general); box.SetTopicState("projet", "agy", new() { ["conversation"] = general });
+        var first = Get(Send("antigravity", "codex", repo: one));
+        Assert.Equal("delivered", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString()); box.MarkRead(first);
+        string asker = Room(slot)!; There(asker);
+        var question = Get(Send("codex", "antigravity", new() { [ProjectFolder.AntigravityConversation] = asker }, repo: one));
+        var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "codex")["id"]!.ToString())!;
+        app.Refuses = "send-message";
+        Assert.Equal("failed", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
+        Assert.Equal(asker, NativeSidecar.RefusedBy(box, answer)); Assert.Equal(asker, Room(slot));
+
+        // Requests of both folders are not held back; the one of the same project gets a new conversation there.
+        var request = Get(Send("antigravity", "codex", repo: one)); var other = Get(Send("antigravity", "codex", repo: two));
+        Assert.Equal(["delivered", "delivered", "failed"], new NativeSidecar(box, app.Api).Step().Select(r => r["status"]!.ToString()).Order(StringComparer.Ordinal));
+        Assert.Equal(["p1", "p1", "p2"], app.Created.Select(c => c["projectId"]!.ToString()).Order());
+        Assert.NotEqual(asker, Room(slot)); Assert.True(box.HasEvent(request.Id, "livré") && box.HasEvent(other.Id, "livré") && !box.HasEvent(answer.Id, "livré"));
+        var archived = new List<string>(); AppAutomation.TidyAntigravity(box, id => { archived.Add(id); return true; }); Assert.DoesNotContain(asker, archived);
+
+        app.Refuses = null;
+        Assert.Equal(asker, new NativeSidecar(box, app.Api).Step().Single()["conversation"]?.ToString());
+        Assert.Contains(answer.Id, app.Runs[^1]); Assert.Equal(3, app.Created.Count);
+        Assert.Equal(general, Room("agy")); Assert.Null(ProjectFolder.Outside(box, answer));
+        Assert.Empty(new NativeSidecar(box, app.Api).Step());   // once
     }
 
     // --- Claude

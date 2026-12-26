@@ -92,6 +92,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   projet`) stays there, or two conversations would do it. Never refuse or hold a message for its project. An answer
   follows its own `extra.asked_from`, copied from the request and noted only when the relay's own project conversation asked,
   known by its id alone (the folder is the one its topic state recorded): Antigravity names the project's folders, not the request's.
+  So a project conversation asks under its own topic, or uses `wait_reply`: from another topic, or from a Codex sub-agent (its
+  own id), `asked_from` is missing and an answer that comes after the turn wakes the general room of the topic asked under.
   A Codex chat without a project works under `~\Documents\Codex`, never taken for a project. Codex: `thread/start` in a folder
   without a decision writes the trust itself, hence `config/read` first (`NEXUS_RELAY_TEST_CODEX_ENGINE=1` checks it on the
   installed engine, empty home, no account). Claude: a hook's input is the same for a typed prompt and for one a local

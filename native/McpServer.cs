@@ -958,6 +958,10 @@ public sealed partial class McpServer
             var original = box.Get(id) ?? throw new RelayError(RelayPaths.Tr($"message {id} not found", $"message {id} introuvable"));
             if (original.To != me)
                 throw new RelayError(RelayPaths.Tr("this message is not addressed to you", "ce message ne t'est pas adressé"));
+            if (original.ReplyTo is not null && !info) // Each reply woke the other agent, which replied in turn.
+                throw new RelayError(RelayPaths.Tr(
+                    "this message is already an answer: nothing to reply. Use send only if you have a new request",
+                    "ce message est déjà une réponse : rien à répondre. send seulement pour une nouvelle demande"));
             if (!Outcomes.Contains(state, StringComparer.Ordinal))
                 throw new RelayError(RelayPaths.Tr("state: done, refused, failed", "state : terminé, refusé, échoué"));
 
@@ -1015,9 +1019,15 @@ public sealed partial class McpServer
                 extra: extra,
                 files: files);
 
-            box.MarkRead(original);
-            box.Event(original.Id, "répondu", new JsonObject { ["by"] = me, ["reply"] = message.Id });
-            Runtime?.Ring(message);
+            // The answer is posted: its wake comes first, and a note that cannot be written must not have it sent again.
+            void Note(Action note)
+            {
+                try { note(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or RelayError) { Console.Error.WriteLine($"reply {message.Id} to {original.Id} posted, what follows it failed: {e.Message}"); }
+            }
+            Note(() => Runtime?.Ring(message));
+            Note(() => box.MarkRead(original));
+            Note(() => box.Event(original.Id, "répondu", new JsonObject { ["by"] = me, ["reply"] = message.Id }));
 
             var res = new JsonObject
             {
@@ -1186,7 +1196,7 @@ public sealed partial class McpServer
                 $"le message {ids[i]} est ta réponse à {answered} : une réponse n'en reçoit pas ; attends l'id que ton send a renvoyé"));
         int limit = Math.Clamp(timeoutS, 1, WaitMaxSeconds);
         double started = Reservations.Now(), deadline = started + limit, lastBeat = started;
-        var held = new List<(string Id, FileStream Lease)>(); var results = new Dictionary<string, JsonObject>(); var answers = new Dictionary<string, RelayMessage>();
+        var held = new List<(string Id, FileStream Lease)>(); var results = new Dictionary<string, JsonObject>(); var answers = new List<RelayMessage>();
         bool complete = false, initial = true; double checkedAvailability = started - 10;
         var seen = originals.OfType<RelayMessage>().Select(m => m.Topic).Distinct().ToDictionary(t => t, _ => new HashSet<string>());
         try
@@ -1203,13 +1213,16 @@ public sealed partial class McpServer
                 foreach (var original in originals.OfType<RelayMessage>().Where(m => !results.ContainsKey(m.Id)))
                 {
                     string id = original.Id;
-                    var answer = (initial ? box.Replies(id) : incoming.Where(r => r.ReplyTo == id)).LastOrDefault(r => r.Sender == original.To && r.To == me);
-                    if (answer is not null)
+                    var replies = (initial ? box.Replies(id) : incoming.Where(r => r.ReplyTo == id)).Where(r => r.Sender == original.To && r.To == me).ToList();
+                    // An information note never hides an answer, nor the last answer an earlier one nobody read.
+                    if ((replies.LastOrDefault(r => !r.Info) ?? replies.LastOrDefault()) is { } answer)
                     {
-                        var nonce = RelayBox.RandomHex(4); answers[id] = answer;
+                        var earlier = replies.Where(r => !r.Info && r.Id != answer.Id && !box.IsRead(r)).ToList();
+                        var nonce = RelayBox.RandomHex(4); answers.AddRange([.. earlier, answer]);
                         var result = new JsonObject { ["status"] = "success", ["reply"] = RenderMessage(answer, nonce), ["note"] = PeerNote(nonce) };
                         if (answer.ExtraObj["stale"] is JsonNode stale) result["stale"] = stale.DeepClone();
                         if (box.IsRead(answer)) result["already_read"] = RelayPaths.Tr($"already read at {box.ReadAt(answer)} (by another session?)", $"déjà lue le {box.ReadAt(answer)} (par une autre session ?)");
+                        if (earlier.Count > 0) result["earlier_replies"] = new JsonArray(earlier.Select(r => (JsonNode)RenderMessage(r, nonce)).ToArray());
                         results[id] = result;
                         continue;
                     }
@@ -1230,7 +1243,7 @@ public sealed partial class McpServer
                 Thread.Sleep(100);
             }
             RpcRequest.Current?.Check();
-            foreach (var answer in answers.Values) { try { box.MarkRead(answer); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } }
+            foreach (var answer in answers) { try { box.MarkRead(answer); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } }
             complete = true;
             return results;
         }

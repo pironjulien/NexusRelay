@@ -17,7 +17,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The relay lets go of a Codex chat a few seconds after its turn, instead of holding it for ten minutes, which kept you from
   writing there ("Conversation open in another application"). A sub-agent still at work is waited for. The release was
-  measured on the installed engine; that the message disappears from the Codex app was not checked yet.
+  measured on the installed engine; that the message disappears from the Codex app was not checked yet. A message that
+  arrives while you write in that chat waits for it, in the general room as in a project, and is no longer shown as a failure.
+
+## [1.23.7] - 2026-12-26
+
+### Fixed
+- An answer to Codex or Antigravity no longer expires after 12 hours: it stays unread until it is read.
+- `reply` to an answer is refused (`info=True` stays possible): Codex and Antigravity could wake each other endlessly.
+  The wake that brings an answer says that it is not to be replied to.
+- Codex reading an answer no longer makes the topic forget its Codex chat, and a Codex turn that fails while bringing one
+  is tried again, three turns at most, then shown with Codex's reason.
+- A Codex turn cut without an end (PC shut down, engine stopped) no longer blocks its topic, whatever its age: after
+  twenty minutes of silence, a waiting message opens a new chat.
+- An answer that arrives during a `wait_reply` that then ends without it (client closed, call cancelled) wakes its agent.
+  Antigravity no longer also gets by a wake the answer its `wait_reply` is about to return.
+- An answer still wakes its agent, and is no longer reported as an error to send again, when the note that follows it
+  cannot be written.
+- `wait_reply` and Claude's Stop hook no longer miss an answer followed by an information note or by a second answer.
+  `wait_reply` gives the earlier unread ones in `earlier_replies`.
+- A Codex chat that still has a message to receive, or a request of its own without an answer, is no longer archived; it is
+  kept for that three days at most.
+- When Antigravity refuses a message in a conversation, an answer waits for that conversation, with retries spaced
+  out progressively up to five minutes apart, instead of opening a new one that asked nothing. A request still opens a
+  new one.
+- An Antigravity conversation that only received answers is archived like the others once its topic is over.
+- A message is written to the disk before it gets its name: a power cut could leave it empty.
 
 ## [1.23.6] - 2026-12-26
 
@@ -1501,7 +1526,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...HEAD
+[1.23.7]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...v1.23.7
 [1.23.6]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...v1.23.6
 [1.23.5]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...v1.23.5
 [1.23.4]: https://github.com/pironjulien/NexusRelay/compare/v1.23.3...v1.23.4

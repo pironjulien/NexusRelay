@@ -82,13 +82,17 @@ public static class ProjectFolder
     /// its project stays there, so that no other conversation gets it too.</summary>
     public static string? Place(RelayBox box, RelayMessage message)
     {
-        // An answer goes where its request came from, as before: the general room, unless a project conversation asked.
-        string? folder = message.ExtraObj[message.ReplyTo is null ? "folder" : "asked_from"]?.ToString();
-        if (folder is null || Outside(box, message) is not null) return null;
-        if (GeneralRoomIsThere(message.To, folder)) return null;
+        if (Meant(box, message) is not string folder) return null;
         if (Refusal(box, message.To, folder) is not string why) return folder;
         Leave(box, [message], why);
         return null;
+    }
+    /// <summary>The same place read from the message alone, whether its agent can still work there or not: decides nothing.</summary>
+    public static string? Meant(RelayBox box, RelayMessage message)
+    {
+        // An answer goes where its request came from, as before: the general room, unless a project conversation asked.
+        string? folder = message.ExtraObj[message.ReplyTo is null ? "folder" : "asked_from"]?.ToString();
+        return folder is null || Outside(box, message) is not null || GeneralRoomIsThere(message.To, folder) ? null : folder;
     }
     /// <summary>Why the message is not handled in its project, as both sides read it; null when it is, or has none.</summary>
     public static string? Outside(RelayBox box, RelayMessage message)

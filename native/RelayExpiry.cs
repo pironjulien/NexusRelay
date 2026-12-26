@@ -8,6 +8,7 @@ namespace NexusRelay;
 /// conversation: Antigravity worked on an obsolete question. Past its due time, or older than 12 hours (the delay after
 /// which an idle topic is archived), a request nobody received expires instead: marked read so that no wake and no
 /// sidecar delivers it any more, an "expiré" event, and an incident the sender sees in status, track and wait_reply.
+/// An answer never expires: marked read by the relay, it was lost without a word for the agent that had asked.
 /// </summary>
 public static class RelayExpiry
 {
@@ -17,8 +18,7 @@ public static class RelayExpiry
     /// <summary>Why this message must no longer be delivered at <paramref name="now"/>, or null while it is current.</summary>
     public static string? Reason(RelayMessage message, double now)
     {
-        // Information is never woken; a reply to Claude goes back through its Stop hook, never through a wake.
-        if (message.Info || message.To is not ("codex" or "antigravity" or "claude") || message.To == "claude" && message.ReplyTo is not null) return null;
+        if (message.Info || message.ReplyTo is not null || message.To is not ("codex" or "antigravity" or "claude")) return null;
         if (message.ExtraObj["due"]?.ToString() is string due && AppSessions.Epoch(due) is double dueAt && now > dueAt)
             return RelayPaths.Tr($"Expired: due {due} passed before delivery", $"Expirée : échéance {due} dépassée avant livraison");
         if (AppSessions.Epoch(message.Created) is double created && now - created > MaxAgeSeconds)
