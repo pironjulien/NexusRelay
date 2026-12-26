@@ -57,6 +57,7 @@ public sealed partial class McpServer
         ["répondu"] = "answered",
         [CancelledKind] = "cancelled",
         [RelayExpiry.Kind] = "expired",
+        [ProjectFolder.Kind] = "outside the project",
         ["relecture renvoyée"] = "review sent back",
         ["réveil"] = "wake",
         ["nouvelle sonnette"] = "new ring", // written by the versions before the native engine; events are kept
@@ -582,6 +583,8 @@ public sealed partial class McpServer
         };
         if (StaleOf(box, message) is JsonObject stale)
             obj["stale"] = stale;
+        if (ProjectFolder.Outside(box, message) is string outside)
+            obj["project"] = outside;
         if (message.To == "antigravity")
         {
             var deliv = new JsonArray();
@@ -634,6 +637,12 @@ public sealed partial class McpServer
             return RelayPaths.Tr(
                 "Claude is not woken (reply to a Claude conversation): its Stop hook brings it back",
                 "Claude n'est pas sonné (réponse à une conversation Claude) : son crochet Stop la lui rapporte");
+        }
+        if (message.To == "claude" && message.ExtraObj["folder"]?.ToString() is string folder && message.ExtraObj["outside"] is null)
+        {
+            return RelayPaths.Tr(
+                $"claude: wake queued in its session for {folder}; track(id) confirms the pickup, or says that the session holds or refuses it",
+                $"claude : réveil demandé dans sa session pour {folder} ; track(id) confirme la prise en charge, ou dit que la session le retient ou le refuse");
         }
         var claude = message.To == "claude" ? ClaudeInbox.Diagnose() : null;
         if (claude is not null && AppTransport.Truth(claude["reopens"]))
@@ -706,10 +715,10 @@ public sealed partial class McpServer
 
     private static JsonObject ExecuteTool(string toolName, JsonObject args, string me, RelayBox box, JsonNode? meta)
     {
-        string? session = ToolCaller.IsReservationTool(toolName) ? ToolCaller.SessionOf(box, meta) : null;
+        string? session = toolName is "reserve" or "release" ? ToolCaller.SessionOf(box, meta) : null;
         return toolName switch
         {
-            "send" => ToolSend(args, me, box),
+            "send" => ToolSend(args, me, box, meta),
             "close" => ToolClose(args, me, box),
             "inbox" => ToolInbox(me, box),
             "read" => ToolRead(args, me, box),
@@ -729,7 +738,7 @@ public sealed partial class McpServer
         };
     }
 
-    private static JsonObject ToolSend(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolSend(JsonObject args, string me, RelayBox box, JsonNode? meta = null)
     {
         bool info = args["info"]?.GetValue<bool>() ?? false;
         if (!info)
@@ -786,13 +795,24 @@ public sealed partial class McpServer
         }
 
         var name = box.ProjectTopic(topic);
+        // The folder the recipient works in: repo, else the asker's own (ProjectFolder); unknown is the general room.
+        string? own = name == "selftest" ? null : ProjectFolder.OfAsker(box, me, meta);
+        string? folder = info || args["repo"] is null ? own : ProjectFolder.Usable(args["repo"]!.GetValue<string>());
+        if (folder is not null)
+        {
+            extra["folder"] = folder;
+            extra["project_root"] ??= folder;
+        }
+        if (own is not null && ProjectFolder.AsksFromProject(box, me, name, own, meta)) extra["asked_from"] = own;
         var sent = new List<JsonObject>();
         if (!info && box.TopicClosed(name)) // Before anything is posted: a state file that cannot be written then stops nothing halfway.
             box.SetTopicState(name, "closed", new JsonObject { ["closed"] = false, ["at"] = RelayBox.NowIso(), ["by"] = me });
         foreach (var target in targets)
         {
             RelayMessage message;
-            try { message = box.Post(me, target, text, name, info: info, extra: (JsonObject)extra.DeepClone(), files: files); }
+            var its = (JsonObject)extra.DeepClone();
+            if (!info && folder is not null && ProjectFolder.Refusal(box, target, folder) is string outside) its["outside"] = outside;
+            try { message = box.Post(me, target, text, name, info: info, extra: its, files: files); }
             catch (Exception e) when (sent.Count > 0 && e is RelayError or IOException or UnauthorizedAccessException)
             {
                 string done = string.Join(", ", sent.Select(s => $"{s["id"]} ({s["to"]})"));
@@ -808,6 +828,8 @@ public sealed partial class McpServer
                 ["topic"] = message.Topic,
                 ["wake"] = WakeNote(message),
             };
+            if (its["outside"] is JsonNode why)
+                item["project"] = why.DeepClone();
             if (message.ExtraObj["review"]?.GetValue<bool>() == true)
                 item["review"] = true;
             if (message.ExtraObj["round"] is JsonNode sentRound)
@@ -905,6 +927,8 @@ public sealed partial class McpServer
         // An inferred citation path is never a workspace assignment.
         if (message.To == me && message.ExtraObj["project_root"] is JsonValue root)
             rendered["project_root"] = root.DeepClone();
+        if (ProjectFolder.Outside(box, message) is string outside)
+            rendered["project"] = outside;
         if (cancelled is not null)
             rendered["cancelled"] = cancelled["at"]?.GetValue<string>();
         if (RelayExpiry.Event(box, message) is JsonObject expired)

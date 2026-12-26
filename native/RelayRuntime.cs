@@ -242,7 +242,7 @@ public sealed class RelayRuntime : IDisposable
     public JsonObject? Step(string agent)
     {
         double now = Reservations.Now();
-        if (agent == "codex") HaltFailedCodexTurns();
+        if (agent == "codex") { HaltFailedCodexTurns(); AppAutomation.ReleaseCodexThreads(); }
         var ready = new List<RelayMessage>();
         foreach (var pair in pending.ToArray())
         {
@@ -266,7 +266,8 @@ public sealed class RelayRuntime : IDisposable
         }
         var previous = box.State($"wake-{agent}") ?? new();
         var holds = LiveHolds(previous["holds"] as JsonObject, now);
-        var group = ready.GroupBy(m => m.Topic).OrderBy(g => g.Min(m => m.Created)).FirstOrDefault(g =>
+        // One conversation per topic and folder; Antigravity's sidecar sorts its own.
+        var group = ready.GroupBy(m => ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))).OrderBy(g => g.Min(m => m.Created)).FirstOrDefault(g =>
         {
             var hold = holds[g.Key] as JsonObject;
             if (hold?["status"]?.ToString() is not ("deferred" or "failed" or "refused")) return true;
@@ -371,11 +372,11 @@ public sealed class RelayRuntime : IDisposable
     private static readonly string[] ReopenKeys = ["reopened", "foreground_taken", "foreground_given_back"];
     /// <summary>What a wake leaves, whatever its outcome: journal line, per-topic backoff, last wake, events, ring, and
     /// a failed one in the bounded failure history.</summary>
-    private JsonObject Record(string agent, string topic, List<RelayMessage> messages, JsonObject holds, double now, JsonObject result)
+    private JsonObject Record(string agent, string slot, List<RelayMessage> messages, JsonObject holds, double now, JsonObject result)
     {
-        string? status = result["status"]?.ToString();
+        string topic = messages[0].Topic; string? status = result["status"]?.ToString();
         // The same wait again (every five minutes for up to twelve hours) is one line, not a hundred.
-        bool sameWait = status == "deferred" && holds[topic]?["status"]?.ToString() == status && holds[topic]?["reason"]?.ToString() == result["reason"]?.ToString();
+        bool sameWait = status == "deferred" && holds[slot]?["status"]?.ToString() == status && holds[slot]?["reason"]?.ToString() == result["reason"]?.ToString();
         if (!sameWait) Journal.Note(messages[0].Sender, "wake", agent, Journal.WakeIssues.GetValueOrDefault(status ?? "", "✗"), (Reservations.Now() - now) * 1000,
             status is "started" ? null : result["reason"]?.ToString(), messages[0].Id,
             // The Claude app brought in front by its link, and whether the user's window got its place back.
@@ -383,8 +384,8 @@ public sealed class RelayRuntime : IDisposable
             premierPlan: AppTransport.Truth(result["foreground_taken"]));
         if (FailedWake(status))
             RememberFailure(box, new JsonObject { ["kind"] = "wake", ["agent"] = agent, ["topic"] = topic, ["status"] = status, ["reason"] = result["reason"]?.DeepClone(), ["via"] = result["via"]?.DeepClone(), ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()) });
-        int failed = status is "deferred" or "failed" or "refused" ? (holds[topic]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
-        holds[topic] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone() };
+        int failed = status is "deferred" or "failed" or "refused" ? (holds[slot]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
+        holds[slot] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone() };
         result["at"] = RelayBox.NowIso(); result["tried"] = now; result["topic"] = topic; result["holds"] = holds.DeepClone(); result["streak"] = failed;
         result["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()); box.SetState($"wake-{agent}", result);
         foreach (var message in messages)
@@ -406,7 +407,16 @@ public sealed class RelayRuntime : IDisposable
     }
     private JsonObject Wake(string agent, List<RelayMessage> messages, Action beforeSubmit)
     {
-        if (agent == "claude") return ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, stop: stop.Token));
+        if (agent == "claude")
+        {
+            string? folder = ProjectFolder.Place(box, messages[0]);
+            var woken = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, folder: folder, stop: stop.Token));
+            if (folder is null || woken["status"]?.ToString() != "deferred" || AppTransport.EmergencyStop() || stop.IsCancellationRequested) return woken;
+            ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeClosed(folder));   // Nothing was written there: the general session takes it.
+            var general = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, stop: stop.Token));
+            foreach (string key in ReopenKeys.Where(k => woken.ContainsKey(k) && !general.ContainsKey(k))) general[key] = woken[key]!.DeepClone();
+            return general;
+        }
         if (agent == "codex") return AppSessions.CodexQuota() is string codexQuota ? AppTransport.Result("deferred", codexQuota) : AppAutomation.WakeCodex(box, messages, beforeSubmit);
         if (AppSessions.AntigravityQuota(box) is string quota) return AppTransport.Result("deferred", quota);
         var sidecar = SidecarHealth(box);
@@ -489,8 +499,9 @@ public sealed class RelayRuntime : IDisposable
         box.Event(message.Id, "arrêt sur erreur", new() { ["conversation"] = id, ["reason"] = reason, ["via"] = via });
         Journal.Note(message.Sender, "tour", "codex", "✗", null, reason, message.Id, via);
         var ring = box.RingState(message.Id) ?? new(); ring["agent"] = "codex"; ring["incident"] = reason; ring["incident_at"] = RelayBox.NowIso(); ring["halt"] = true; box.SetRingState(message.Id, ring);
-        if (dropChat && box.TopicState(message.Topic, "codex")?["conversation"]?.ToString() == id)
-            box.SetTopicState(message.Topic, "codex", new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
+        if (!dropChat) return;
+        foreach (string slot in new[] { "codex", "codex" + ProjectFolder.Suffix(box.State("codex-owned")?["threads"]?[id!]?["workspace"]?.ToString()) }.Distinct().Where(s => box.TopicState(message.Topic, s)?["conversation"]?.ToString() == id))
+            box.SetTopicState(message.Topic, slot, new() { ["conversation"] = null, ["dropped"] = id, ["at"] = RelayBox.NowIso(), ["why"] = reason });
     }
     private void WatchCodex()
     {

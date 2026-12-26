@@ -122,16 +122,43 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             // A stale request is expired, never delivered late into a new conversation.
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
             return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
-        }).GroupBy(m => m.Topic);
+        }).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m)));
         var results = new List<JsonObject>();
         foreach (var topic in pending.Where(t => !(!t.Any(m => !m.Info) || t.Any(m => failures.TryGetValue(m.Id, out double at) && Reservations.Now() - at < 20))))
         {
-            results.Add(Deliver(topic.Key, topic.ToList()));
+            results.Add(Deliver(topic.Key.Topic, topic.ToList(), topic.Key.Folder));
         }
         WatchErrors();
         return results;
     }
-    public JsonObject Deliver(string topic, List<RelayMessage> messages)
+    /// <summary>Hands the prompt to the topic's conversation in that folder's project (the general room without a folder),
+    /// or to a new one when it has none that still works; returns that conversation.</summary>
+    private string Hand(string topic, string? folder, string prompt, string title)
+    {
+        string slot = "agy" + ProjectFolder.Suffix(folder);
+        string? conversation = box.TopicState(topic, slot)?["conversation"]?.ToString();
+        string? old = conversation;
+        if (conversation is not null && (!RelayPaths.ConversationAlive(conversation) || AppSessions.AntigravityError(conversation) is not null || AppSessions.AntigravityTurn(conversation).Error is not null)) conversation = null;
+        if (conversation is not null && AppSessions.AntigravityTurn(conversation) is { Finished: false, At: not null } stalled && Reservations.Now() - stalled.At > 30 * 60) conversation = null;
+        if (conversation is not null)
+        {
+            try { api.Send(conversation, prompt, title); }
+            catch (AgentApiFailure e) when (!e.Uncertain) { conversation = null; }
+        }
+        if (conversation is null)
+        {
+            conversation = folder is null ? api.Create(prompt, $"NexusRelay · {topic}")
+                : AntigravityConversations.Create(ProjectFolder.AntigravityProject(folder, out string? gone) ?? throw new AntigravityRefusal("no project", gone!), $"NexusRelay · {topic}", prompt);
+            box.SetTopicState(topic, slot, new() { ["conversation"] = conversation, ["created"] = RelayBox.NowIso() });
+            if (old is not null && old != conversation)
+            {
+                var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];
+                retired.Add((JsonNode?)old); box.SetTopicState(topic, "agy_retired", new() { ["conversations"] = retired.DeepClone() });
+            }
+        }
+        return conversation;
+    }
+    public JsonObject Deliver(string topic, List<RelayMessage> messages, string? folder = null)
     {
         double started = Reservations.Now();
         var owned = messages.Select(m => (Message: m, Attempt: Attempt(box, m))).Where(item => box.Claim(item.Message.Id, item.Attempt, "sidecar")).ToList();
@@ -145,29 +172,17 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             foreach (var item in owned) box.Release(item.Message.Id, item.Attempt, "sidecar");
             return AppTransport.Result("skipped", "A previous delivery is uncertain");
         }
-        string? conversation = box.TopicState(topic, "agy")?["conversation"]?.ToString();
-        string? old = conversation;
         try
         {
             foreach (var item in owned) box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "submitting", new() { ["submitted"] = RelayBox.NowIso() });
-            if (conversation is not null && (!RelayPaths.ConversationAlive(conversation) || AppSessions.AntigravityError(conversation) is not null || AppSessions.AntigravityTurn(conversation).Error is not null)) conversation = null;
-            if (conversation is not null && AppSessions.AntigravityTurn(conversation) is { Finished: false, At: not null } stalled && Reservations.Now() - stalled.At > 30 * 60) conversation = null;
             string prompt = Prompt(owned.Select(item => item.Message).ToList());
             string title = $"{messages[0].Sender} : {messages[0].Text.Split('\n')[0]}";
-            if (conversation is not null)
+            string conversation;
+            try { conversation = Hand(topic, folder, prompt, title); }
+            catch (AntigravityRefusal e) when (folder is not null) // Nothing was created there: the general room takes the message.
             {
-                try { api.Send(conversation, prompt, title); }
-                catch (AgentApiFailure e) when (!e.Uncertain) { conversation = null; }
-            }
-            if (conversation is null)
-            {
-                conversation = api.Create(prompt, $"NexusRelay · {topic}");
-                box.SetTopicState(topic, "agy", new() { ["conversation"] = conversation, ["created"] = RelayBox.NowIso() });
-                if (old is not null && old != conversation)
-                {
-                    var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];
-                    retired.Add((JsonNode?)old); box.SetTopicState(topic, "agy_retired", new() { ["conversations"] = retired.DeepClone() });
-                }
+                ProjectFolder.Leave(box, messages, ProjectFolder.AntigravityDenied(folder, e.Code));
+                conversation = Hand(topic, null, prompt, title);
             }
             foreach (var item in owned)
             {
@@ -245,7 +260,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         {
             while (!cancelled.IsCancellationRequested)
             {
-                try { new RelayBox().SetState("sidecar", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["runtime"] = "native" }); }
+                try { new RelayBox().SetState("sidecar", new() { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId, ["runtime"] = "native", ["projects"] = 1 }); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"sidecar heartbeat: {e.Message}"); }
                 try { await Task.Delay(TimeSpan.FromSeconds(5), cancelled.Token); } catch (OperationCanceledException) { /* Stopping: the loop condition ends the heartbeat. */ }
             }

@@ -30,12 +30,13 @@ public static class ClaudeInbox
 
     public sealed record Session(int Pid, string Pipe, string Token, string? HostSessionId);
 
-    /// <summary>The most recently active live session opened in the relay project, with its peer key.</summary>
-    public static Session? Find()
+    /// <summary>The most recently active live session opened in the relay project, with its peer key; with
+    /// <paramref name="folder"/>, the session <paramref name="id"/> the user named for that project, and no other.</summary>
+    public static Session? Find(string? folder = null, string? id = null)
     {
         string dir = SessionsDirectory();
-        if (!Directory.Exists(dir)) return null;
-        string project = RelayBox.PlainPath(ProjectDirectory());
+        if (!Directory.Exists(dir) || folder is not null && id is null) return null;
+        string project = RelayBox.PlainPath(folder ?? ProjectDirectory());
         var candidates = new List<(double At, Session Session)>();
         foreach (string file in Directory.EnumerateFiles(dir, "*.json"))
         {
@@ -43,7 +44,7 @@ public static class ClaudeInbox
             try { entry = JsonNode.Parse(File.ReadAllText(file)) as JsonObject; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; } // Boundary: a registry entry being rewritten is skipped this round.
             if (entry?["cwd"]?.ToString() is not string cwd || RelayBox.PlainPath(cwd) != project) continue;
-            if (!Alive(entry, out int pid)) continue;
+            if (id is not null && entry["hostSessionId"]?.ToString() != id || !Alive(entry, out int pid)) continue;
             if (entry["messagingSocketPath"]?.ToString() is not string socket || PipeName(socket) is not string pipe) continue;
             if (Token(dir, pid, entry["procStart"]?.ToString()) is not string token) continue;
             double at = double.TryParse(entry["updatedAt"]?.ToString(), out double updated) ? updated : 0;
@@ -51,6 +52,14 @@ public static class ClaudeInbox
         }
         return candidates.OrderByDescending(c => c.At).Select(c => c.Session).FirstOrDefault();
     }
+
+    private static IEnumerable<JsonObject> Running(string field, string value)
+        => (Directory.Exists(SessionsDirectory()) ? Directory.EnumerateFiles(SessionsDirectory(), "*.json") : []).Select(RelayBox.ReadJson).OfType<JsonObject>().Where(e => e[field]?.ToString() == value && Alive(e, out _));
+    /// <summary>Where the Claude app's session of that id is open now.</summary>
+    public static List<string> LiveFolders(string hostSession) => Running("hostSessionId", hostSession).Select(e => e["cwd"]?.ToString() ?? "").ToList();
+    /// <summary>The id the Claude app gives the session (local_…) of this conversation, while it is open in that folder.</summary>
+    public static string? HostSession(string? conversation, string folder)
+        => conversation is null ? null : Running("sessionId", conversation).Where(e => ProjectFolder.SameFolder(e["cwd"]?.ToString(), folder)).Select(e => e["hostSessionId"]?.ToString()).FirstOrDefault(ClaudeReopen.IsSessionId);
 
     /// <summary>The entry's process still runs: the pid is alive and started when the entry says (procStart, a FILETIME).
     /// After a power cut the entry stays and Windows gives its pid to another program.</summary>
@@ -181,9 +190,9 @@ public static class ClaudeInbox
     /// <summary>Wakes the relay session; <paramref name="reopen"/> brings it back first when its process has ended.</summary>
     public static JsonObject Wake(List<RelayMessage> messages, ClaudeReceipts? receipts = null, ClaudeReopen? reopen = null)
     {
-        var session = Find();
+        var session = reopen is null ? Find() : reopen.Find();
         // A session that runs without an inbox or a key is not closed: its link would change nothing.
-        var opening = session is null && reopen is not null && Diagnose()["state"]?.ToString() is "process ended" or "absent" ? reopen.Open() : null;
+        var opening = session is null && reopen is not null && reopen.Closed() ? reopen.Open() : null;
         session ??= opening?.Session;
         var result = opening?.Reason is string reason ? AppTransport.Result("deferred", reason) : Wake(session, messages, receipts);
         if (opening?.Front is ClaudeReopen.Front front)

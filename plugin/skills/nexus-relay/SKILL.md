@@ -35,7 +35,8 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
   answers ("success" once all arrived, otherwise "partial" with each one's result).
 - For project work specify only the intended recipients and an absolute folder in `repo`. On receipt, verify
   `message.project_root` against the authorized scope, read its AGENTS.md and set that directory for each command.
-  The app keeps its own workspace and tools.
+  The relay wakes the recipient in that folder, or without `repo` in the one your conversation works in (when your app tells
+  it). `project` in the result or in `read` says when it could not, and the one thing the user can do: tell the user.
 - Reviews: `send(…, repo=<folder>, round=N)`. HEAD and the attached and cited files are noted when sent: an answer
   carries `stale` when they changed before it (review of an outdated state), and `quality: "citation not found"`
   with `bad_citations` when a cited file:line does not exist. `summary(topic, round=N)` shows the points of round N
@@ -91,6 +92,6 @@ user writes during the exchange: stop and answer them.
   `~\.nexus\relay\NexusRelay` (Auto mode, pinned; when its process has ended, `status()` shows
   `relay_session.open: false`: the relay reopens the session itself at the next message that wakes Claude, never while
   the Claude app is in front or Windows is locked; only when `relay_session.reopens` is `false` must the user open it and
-  send it a message). Answers to your own requests return to the requesting conversation through its Stop hook, or through `wait_reply` within the turn. A configured single host is not woken for new requests.
+  send it a message). In a project folder, the session where the user once typed "relay here" is woken instead. Answers to your own requests return to the requesting conversation through its Stop hook, or through `wait_reply` within the turn. A configured single host is not woken for new requests.
 - The relay archives only the conversations it opened itself in Codex and Antigravity, never the user's other chats, even
   in the same project.

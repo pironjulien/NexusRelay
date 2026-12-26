@@ -23,7 +23,7 @@ public sealed class CodexAppServerTests : IDisposable
     }
 
     /// <summary>A stand-in app server: answers the relay's requests, records them, and can ask or notify the client.</summary>
-    private sealed class FakeAppServer : IDisposable
+    internal sealed class FakeAppServer : IDisposable
     {
         public readonly ConcurrentQueue<JsonObject> Requests = new();
         public readonly ConcurrentDictionary<string, JsonObject> Answers = new();

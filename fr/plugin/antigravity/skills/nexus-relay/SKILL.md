@@ -18,7 +18,9 @@ description: "Échanger avec Claude et Codex par NexusRelay à la demande de l�
 
 - Pour une mission, indiquer uniquement les destinataires choisis et le dossier absolu dans `repo`. À réception,
   vérifier `message.project_root` dans le périmètre autorisé, lire son AGENTS.md et fixer ce dossier pour chaque
-  commande. L'application conserve son espace de travail et ses propres outils.
+  commande. Le relais réveille le destinataire dans ce dossier ou, sans `repo`, dans celui de ta conversation (quand ton
+  application le dit). `project` dans le résultat ou dans `read` dit quand il n'a pas pu, et le seul geste à faire : le
+  dire à l'utilisateur.
 - `send(to, text, topic)` : nomme les destinataires, garde un sujet stable par projet (`relay` pour NexusRelay),
   joins le contexte, la question et les fichiers utiles. Le relais réveille le destinataire dans son application.
 - `wait_reply(id)` attend la réponse corrélée (600 s maximum) ; `track(id)` suit la livraison et l’avancement.

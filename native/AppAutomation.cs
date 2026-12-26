@@ -45,13 +45,44 @@ public static partial class AppAutomation
             if (silent < (CodexItems.Values.Contains(thread) ? SilentToolSeconds : SilentTurnSeconds)) continue;
             try { server.Request("turn/interrupt", new() { ["threadId"] = thread, ["turnId"] = turn }, TimeSpan.FromSeconds(10)); }
             catch (RelayError e) { Console.Error.WriteLine($"codex silent turn: {e.Message}"); }
+            CodexRunning.TryRemove(turn, out _);
             CodexEnded[turn] = $"Codex turn silent for {silent / 60:0} minutes: interrupted";
             foreach (var (item, owner) in CodexItems.ToArray()) if (owner == thread) CodexItems.TryRemove(item, out _);
             if (CodexTurns.TryRemove(turn, out _) && CodexTurns.IsEmpty) codexIdleSince = Reservations.Now();
             stopped++;
         }
+        // A sub-agent whose end was never heard must not hold its parent's thread for good.
+        foreach (var (turn, thread) in CodexRunning.ToArray())
+            if (!CodexTurns.ContainsKey(turn) && (now ?? RelayClock.Awake()) - CodexHeard.GetValueOrDefault(thread, double.MaxValue) >= (CodexItems.Values.Contains(thread) ? SilentToolSeconds : SilentTurnSeconds)) CodexRunning.TryRemove(turn, out _);
         return stopped;
     }
+    /// <summary>Every turn the server said it started and has not ended, sub-agents' included: turn ID → thread ID.</summary>
+    private static readonly ConcurrentDictionary<string, string> CodexRunning = new();
+    /// <summary>The threads the relay opened and still holds: Codex lets nobody else write there.</summary>
+    private static readonly ConcurrentDictionary<string, bool> CodexHeld = new();
+    /// <summary>
+    /// Lets go of the threads whose turn is over (<c>thread/unsubscribe</c>), so that the user can write there: held until
+    /// the server stopped, they showed "Conversation open in another application" for ten minutes. An answer is a tool call
+    /// inside its turn, hence sent before; a sub-agent runs in a thread of its own and is waited for. The next wake resumes
+    /// the thread. Called by the worker that wakes Codex, never by the reader of notifications, which would wait for itself.
+    /// </summary>
+    public static int ReleaseCodexThreads()
+    {
+        if (codexServer is not { Alive: true } server || CodexHeld.IsEmpty || CodexRunning.Values.Any(t => !CodexHeld.ContainsKey(t)) || !AppTransport.Locks["codex"].Wait(0)) return 0;
+        int released = 0;
+        try
+        {
+            foreach (string thread in CodexHeld.Keys.Where(t => !CodexTurns.Values.Contains(t) && !CodexRunning.Values.Contains(t)))
+            {
+                CodexHeld.TryRemove(thread, out _); // Asked once: failing that, the idle server's stop frees it.
+                try { server.Request("thread/unsubscribe", new() { ["threadId"] = thread }, TimeSpan.FromSeconds(10)); released++; }
+                catch (RelayError e) { Console.Error.WriteLine($"codex thread not released: {e.Message}"); }
+            }
+        }
+        finally { AppTransport.Locks["codex"].Release(); }
+        return released;
+    }
+    private static void ForgetCodex() { CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear(); CodexRunning.Clear(); CodexHeld.Clear(); }
     /// <summary>The messages each turn was started for, until its end is known.</summary>
     private static readonly ConcurrentDictionary<string, (string Thread, string[] Messages)> CodexTurnMessages = new();
     private static double codexIdleSince = Reservations.Now();
@@ -67,19 +98,25 @@ public static partial class AppAutomation
         {
             if (codexServer is { Alive: true }) return codexServer;
             codexServer?.Dispose();
-            CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear();
+            ForgetCodex();
             var server = CodexServerFactory?.Invoke() ?? CodexAppServer.Start(CodexAppServer.FindEngine()
                 ?? throw new RelayError("Codex engine not found: the Codex app (Microsoft Store) is not installed"));
             server.Notified += (method, parameters) =>
             {
                 // Any word is a sign of life for every running turn: a sub-agent speaks in its own thread, not its parent's.
                 foreach (string running in CodexTurns.Values) CodexHeard[running] = RelayClock.Awake();
+                if (parameters["threadId"]?.ToString() is { } speaking)
+                {
+                    CodexHeard[speaking] = RelayClock.Awake();
+                    if (method == "turn/started" && parameters["turn"]?["id"]?.ToString() is { } begun) CodexRunning[begun] = speaking;
+                }
                 if (parameters["item"]?["id"]?.ToString() is { } item)
                 {
                     if (method == "item/started" && parameters["item"]?["type"]?.ToString() is "commandExecution" or "mcpToolCall" or "collabAgentToolCall") CodexItems[item] = parameters["threadId"]?.ToString() ?? "";
                     else if (method == "item/completed") CodexItems.TryRemove(item, out _);
                 }
                 if (method != "turn/completed" || parameters["turn"]?["id"]?.ToString() is not string turn) return;
+                CodexRunning.TryRemove(turn, out _);
                 CodexEnded[turn] = parameters["turn"]!["status"]?.ToString() is "failed" or "interrupted"
                     ? $"Codex turn {parameters["turn"]!["status"]}" + (TurnError(parameters["turn"]!["error"]) is { Length: > 0 } why ? $": {why}" : "")
                     : null;
@@ -121,15 +158,15 @@ public static partial class AppAutomation
         lock (CodexGate)
         {
             if (codexServer is null) return false;
-            if (codexServer.Alive && (!CodexTurns.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
-            codexServer.Dispose(); codexServer = null; CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear();
+            if (codexServer.Alive && (!CodexTurns.IsEmpty || !CodexRunning.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
+            codexServer.Dispose(); codexServer = null; ForgetCodex();
             return true;
         }
     }
 
     /// <summary>
     /// Wakes Codex in the topic's chat: the known, verified chat of this topic is resumed, otherwise a new thread is
-    /// started in the configured execution space (its creation by the relay is its proof of ownership); then the wake
+    /// started in the request's project folder, else in the configured execution space (its creation by the relay is its proof of ownership); then the wake
     /// text is sent as a turn. A chat still working (a turn of the relay's server, or a journal without completion) is
     /// waited for, never doubled.
     /// </summary>
@@ -140,11 +177,13 @@ public static partial class AppAutomation
         try
         {
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
-            var space = CodexSpace.Configured();
-            string workspace = space["path"]!.ToString();
+            string? folder = messages.Count == 0 ? null : ProjectFolder.Place(box, messages[0]);
+            // Before any thread is opened there: Codex itself could write its trust in the folder.
+            if (folder is not null && ProjectFolder.CodexRefusal(CodexServer(), folder) is string why) { ProjectFolder.Leave(box, messages, why); folder = null; }
+            string workspace = folder ?? CodexSpace.Configured()["path"]!.ToString(), slot = "codex" + ProjectFolder.Suffix(folder);
             string text = WakeText(messages.Select(m => m.Id));
             string? topic = messages.FirstOrDefault()?.Topic;
-            string? existing = topic is null ? null : box.TopicState(topic, "codex")?["conversation"]?.ToString();
+            string? existing = topic is null ? null : box.TopicState(topic, slot)?["conversation"]?.ToString();
             if (existing is not null && CodexTurnRunning(existing)) return AppTransport.Result("deferred", "Topic chat is still working");
             AppChat? known = existing is null ? null : AppSessions.CodexChats().FirstOrDefault(c => c.Id == existing && !c.Archived);
             if (known is not null && CodexSpace.Owns(known, box) && RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) known = null; // Explicit execution-space migration: keep the verified old chat, start only in the chosen workspace.
@@ -160,18 +199,20 @@ public static partial class AppAutomation
             string thread;
             if (known is not null)
             {
+                CodexHeld[known.Id] = true;
                 server.Request("thread/resume", new() { ["threadId"] = known.Id, ["excludeTurns"] = true });
                 thread = known.Id;
             }
             else
             {
-                Directory.CreateDirectory(workspace);
+                if (folder is null) Directory.CreateDirectory(workspace);
                 var started = server.Request("thread/start", new() { ["cwd"] = workspace });
                 thread = started["thread"]?["id"]?.ToString() ?? throw new RelayError("Codex started a thread without an ID");
+                CodexHeld[thread] = true;
                 if (topic is not null)
                 {
                     CodexSpace.RememberStarted(topic, thread, workspace, box);
-                    box.SetTopicState(topic, "codex", new() { ["conversation"] = thread, ["created"] = RelayBox.NowIso() });
+                    box.SetTopicState(topic, slot, new() { ["conversation"] = thread, ["created"] = RelayBox.NowIso() });
                 }
             }
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
@@ -271,23 +312,28 @@ public static partial class AppAutomation
             int archived = 0;
             foreach (string topic in topics)
             {
-                string? id = box.TopicState(topic, "agy")?["conversation"]?.ToString();
+                // One conversation in the general room ("agy"), one per project folder ("agy-…").
+                var current = (Directory.Exists(Path.Join(box.Root, "topics", topic)) ? Directory.EnumerateFiles(Path.Join(box.Root, "topics", topic), "agy*.json") : []).Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(n => n == "agy" || n.StartsWith("agy-", StringComparison.Ordinal))
+                    .Select(n => (Suffix: n[3..], Id: box.TopicState(topic, n)?["conversation"]?.ToString())).ToList();
                 var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];
                 var left = new JsonArray();
                 foreach (string old in retired.Select(n => n?.ToString()).OfType<string>().Distinct().Where(o => RelayPaths.IsConversationId(o) && RelayPaths.ConversationAlive(o)))
                 {
-                    if (old == id) { left.Add((JsonNode?)old); continue; }
+                    if (current.Any(c => c.Id == old)) { left.Add((JsonNode?)old); continue; }
                     bool Ready() => AntigravityTidyReady(box, topic, true, AppSessions.AntigravityTurn(old), Reservations.Now());
                     if (ArchiveAntigravity(old, Ready, archive) == "archived") archived++;
                     else left.Add((JsonNode?)old);
                 }
                 if (retired.Count > 0) box.SetTopicState(topic, "agy_retired", new() { ["conversations"] = left });
-                if (id is null || !RelayPaths.IsConversationId(id) || !RelayPaths.ConversationAlive(id)) continue;
-                if (box.TopicState(topic, "agy_archived")?["conversation"]?.ToString() == id) continue;
-                bool Eligible() => AntigravityTidyReady(box, topic, false, AppSessions.AntigravityTurn(id), Reservations.Now());
-                if (!Eligible()) continue;
-                string outcome = ArchiveAntigravity(id, Eligible, archive);
-                if (outcome == "archived") { archived++; box.SetTopicState(topic, "agy_archived", new() { ["conversation"] = id, ["at"] = RelayBox.NowIso(), ["status"] = "archived" }); }
+                foreach (var (suffix, id) in current)
+                {
+                    if (id is null || !RelayPaths.IsConversationId(id) || !RelayPaths.ConversationAlive(id)) continue;
+                    if (box.TopicState(topic, "agy_archived" + suffix)?["conversation"]?.ToString() == id) continue;
+                    bool Eligible() => AntigravityTidyReady(box, topic, false, AppSessions.AntigravityTurn(id), Reservations.Now());
+                    if (!Eligible()) continue;
+                    string outcome = ArchiveAntigravity(id, Eligible, archive);
+                    if (outcome == "archived") { archived++; box.SetTopicState(topic, "agy_archived" + suffix, new() { ["conversation"] = id, ["at"] = RelayBox.NowIso(), ["status"] = "archived" }); }
+                }
             }
             return new() { ["status"] = archived > 0 ? "archived" : "nothing", ["count"] = archived };
         }

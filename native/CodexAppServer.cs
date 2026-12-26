@@ -38,7 +38,7 @@ public sealed class CodexAppServer : IDisposable
     /// <summary>Starts the signed Codex engine's app server, hidden, and initializes the session.</summary>
     public static CodexAppServer Start(string engine, string client = "nexus_relay")
     {
-        var start = new ProcessStartInfo(engine, "app-server")
+        var start = new ProcessStartInfo(engine, "app-server -c thread_unload_delay_secs=0") // A thread the relay lets go of is closed at once (60 s by default).
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,

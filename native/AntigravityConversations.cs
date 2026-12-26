@@ -4,6 +4,9 @@ using System.Text.Json.Nodes;
 
 namespace NexusRelay;
 
+/// <summary>Antigravity said no to this very request (<paramref name="code"/>): nothing was created.</summary>
+public sealed class AntigravityRefusal(string code, string message) : Exception(message) { public string Code { get; } = code; }
+
 /// <summary>
 /// Antigravity's official Conversation Management API (Antigravity 2.35.0, 23/11/2026; its built-in "conversations"
 /// skill): `product.v1.ConversationService` over Connect HTTP+JSON on the running language server. Antigravity gives
@@ -13,7 +16,7 @@ namespace NexusRelay;
 /// </summary>
 public static class AntigravityConversations
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static string? Address => Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS")?.Trim() is { Length: > 0 } address ? address : null;
     private static string? Token => Environment.GetEnvironmentVariable("ANTIGRAVITY_CSRF_TOKEN")?.Trim() is { Length: > 0 } token ? token : null;
     /// <summary>True inside a process Antigravity started (its sidecar), where the API address and token are given.</summary>
@@ -21,18 +24,30 @@ public static class AntigravityConversations
     /// <summary>The request a call sends: method URL and JSON body (the token is added as a header, never logged).</summary>
     public static (Uri Url, string Body) Request(string address, string method, JsonObject body)
         => (new Uri($"http://{address}/product.v1.ConversationService/{method}"), body.ToJsonString());
-    public static JsonObject Call(string method, JsonObject body)
+    public static JsonObject Call(string method, JsonObject body, double seconds = 10)
     {
-        if (Address is not string address || Token is not string token) throw new RelayError("Antigravity Conversation API unavailable outside Antigravity's sidecar");
+        if (Address is not string address || Token is not string token) throw new AntigravityRefusal("no API", "Antigravity Conversation API unavailable outside Antigravity's sidecar");
         var (url, json) = Request(address, method, body);
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add("Connect-Protocol-Version", "1");
         request.Headers.Add("x-antigravity-csrf-token", token);
-        using var response = Http.Send(request);
-        string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        HttpResponseMessage response;
+        try { response = Http.Send(request, limit.Token); }
+        catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.ConnectionError) { throw new AntigravityRefusal("no answer", e.Message); }
+        using var answer = response;
+        string text = response.Content.ReadAsStringAsync(limit.Token).GetAwaiter().GetResult();
+        // 501: the method does not exist in this Antigravity. 408 and the other 5xx leave the outcome unknown.
+        if ((int)response.StatusCode is >= 400 and < 500 and not 408 or 501) throw new AntigravityRefusal($"HTTP {(int)response.StatusCode}", $"Antigravity Conversation API {method} refused ({(int)response.StatusCode})");
         if (!response.IsSuccessStatusCode) throw new RelayError($"Antigravity Conversation API {method} failed ({(int)response.StatusCode})");
         return JsonNode.Parse(text) as JsonObject ?? throw new RelayError($"Antigravity Conversation API {method} answer unreadable");
+    }
+    /// <summary>Creates a conversation in the user's project, the prompt sent at once, and returns its id.</summary>
+    public static string Create(string project, string title, string prompt)
+    {
+        var made = Call("CreateConversation", new() { ["projectId"] = project, ["title"] = title, ["prompt"] = new JsonArray(new JsonObject { ["text"] = prompt }) }, 120);
+        return made["conversation"]?["id"]?.ToString() is string id && RelayPaths.IsConversationId(id) ? id : throw new AgentApiFailure("Antigravity did not return a conversation identifier", uncertain: true);
     }
     /// <summary>Archives a conversation (its transcript is kept); true once the answer shows it archived.</summary>
     public static bool Archive(string id)

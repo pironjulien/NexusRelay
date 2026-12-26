@@ -165,7 +165,7 @@ A reply to a request a Claude conversation sent goes back to that conversation t
 session. Claude Code ends a turn after 8 such wakes in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`):
 one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`
 shows `rewake_capped`. The Claude app lets no outside program open a conversation per topic, so this one session receives every
-topic in turn.
+topic in turn, except those of a project folder that has its own (see below).
 
 <details><summary><b>Codex workspace, engine and qualification</b></summary>
 
@@ -212,8 +212,20 @@ JSON stays in the text block); an error comes back with `isError`.
 
 Pass an existing absolute folder in `send(repo=...)` for project work. The recipient gets the Git root (or the
 folder outside Git) as `message.project_root` on `read`. Verify the authorized scope, read the project's
-`AGENTS.md` and set the working directory for each command. A topic groups messages. It does not change the app's
-workspace, expose its project plugins or select a model. A path mentioned in the text alone never assigns a root.
+`AGENTS.md` and set the working directory for each command. A path mentioned in the text alone never assigns a root.
+
+**The agent called works in that folder**, with the project's own instructions, skills and MCP servers, in one conversation
+per topic, folder and app. Without `repo`, the folder is the one the asking conversation works in, when its app says it;
+otherwise the message goes to the relay's general room. Nothing to configure, except what each app requires once:
+
+- **Codex**: the folder is one you approved in Codex. The relay reads that choice and never makes it.
+- **Antigravity**: one project, and only one, holds the folder.
+- **Claude**: open a Code session in the folder, in Auto mode, and type exactly `relay here` (or `relais ici`). No program
+  can open a session for you. Pin it, as the general one.
+
+When that is missing, the message goes to the general room all the same, and `project` tells both agents why and what you can
+do. Tested against stand-ins, and the installed Codex engine without an account; **not yet tried in the three real apps**
+(for Antigravity as the asker, even the name of the folder's field is unconfirmed: give `repo`).
 
 ## Manual install from source
 
@@ -387,7 +399,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Windows only. Codex: reached only through its app server (tested with Codex desktop 26.1212); Antigravity: only
   through its documented hooks, agentapi and Conversation API. After an app update, run `selftest`.
 - A relay turn runs in the relay's own Codex app server, not in the Codex app: it stops if the relay's daemon stops
-  (update, sign-out), and the Codex app does not follow it live.
+  (update, sign-out), and the Codex app does not follow it live. While the turn runs, nobody else can write in that
+  chat; the relay lets go of it a few seconds after the end.
 - A single configured host (`claude`, `codex` or `antigravity`) is never woken: it waits for answers with
   `wait_reply`. Claude Code is woken only through its relay session (see *Waking Claude*), reopened when it is closed;
   without one, a message to Claude waits in its inbox.
@@ -401,7 +414,7 @@ the tool call runs and released when it returns (success or failure), whatever t
 end of the turn; 10-minute safety expiry if no completion event comes. While another agent's edit tool runs on the same
 file, Claude receives a note naming it. Only an explicit exclusive `reserve()` (long multi-file work) refuses another
 holder's edit or commit. For Claude, a holder is a conversation: the edit hook notes which conversation calls `reserve()` or
-`release()` (Claude Code sends the call's id to the server), so two conversations never share or end each other's
+`release()`, and the project folder of a `send()` (Claude Code sends the call's id to the server), so two conversations never share or end each other's
 reservations. When the other conversation is over, the refusal gives the id to release.
 
 <details><summary><b>Hooks and commit guard</b></summary>

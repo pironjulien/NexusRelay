@@ -42,9 +42,10 @@ public interface IClaudeDesktop
 /// Code 2.1.354). The app then shows that session in place of the conversation on screen, so the link is never opened
 /// while the Claude app is in front, nor while Windows is locked: the app shows the session there but does not start its
 /// process (measured the same day). The session's registry entry goes with its process: the relay keeps the id while the
-/// session is alive (state "claude-session").
+/// session is alive (state "claude-session"). With a folder, the session is the one the user named for that project
+/// (ProjectFolder.Designate, state "claude-session-…"), reopened the same way.
 /// </summary>
-public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop = null, Func<double>? clock = null, Action<double>? pause = null, CancellationToken stop = default)
+public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop = null, Func<double>? clock = null, Action<double>? pause = null, string? folder = null, CancellationToken stop = default)
 {
     public const string State = "claude-session";
     /// <summary>Opened in vain this many times in a row (session deleted, other account), the id is left alone until a relay session is seen alive.</summary>
@@ -81,6 +82,19 @@ public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop =
     [GeneratedRegex(@"\Alocal_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z")]
     private static partial Regex SessionId();
 
+    public static bool IsSessionId(string? id) => id is not null && SessionId().IsMatch(id);
+    private readonly string name = State + ProjectFolder.Suffix(folder);
+    public ClaudeInbox.Session? Find()
+    {
+        if (folder is null) return ClaudeInbox.Find();
+        var known = box.State(name);
+        var session = ClaudeInbox.Find(folder, KnownId(known));
+        if (session is not null && Failures(known) > 0) { known!["failures"] = 0; box.SetState(name, known); }
+        return session;
+    }
+    /// <summary>The session's process has ended: one that runs without an inbox or a key is not closed.</summary>
+    public bool Closed() => folder is null ? ClaudeInbox.Diagnose()["state"]?.ToString() is "process ended" or "absent" : KnownId(box.State(name)) is string id && ClaudeInbox.LiveFolders(id).Count == 0;
+
     private static int Failures(JsonObject? state) => state?["failures"] is JsonValue v && v.TryGetValue(out int failures) ? failures : 0;
     private static string? KnownId(JsonObject? state) => state?["id"]?.ToString() is string id && SessionId().IsMatch(id) ? id : null;
 
@@ -95,17 +109,18 @@ public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop =
     }
 
     /// <summary>Whether the next message that wakes Claude may reopen its session.</summary>
-    public static bool Possible(RelayBox box)
-        => Environment.GetEnvironmentVariable("NEXUS_RELAY_CLAUDE_REOPEN") != "0" && box.State(State) is var state && KnownId(state) is not null && Failures(state) < MaxFailures;
+    public static bool Possible(RelayBox box, string? folder = null)
+        => Environment.GetEnvironmentVariable("NEXUS_RELAY_CLAUDE_REOPEN") != "0" && box.State(State + ProjectFolder.Suffix(folder)) is var state && KnownId(state) is not null && Failures(state) < MaxFailures;
 
     /// <summary>Opens the session's link and waits for the session; null when nothing may be opened (cut off, id unknown, given up).</summary>
     public Opening? Open()
     {
-        if (!Possible(box)) return null;
-        var state = box.State(State)!;
+        if (!Possible(box, folder)) return null;
+        var state = box.State(name)!;
         string id = KnownId(state)!;
         double begun = clock();
-        if (state["opened_at"] is JsonValue last && last.TryGetValue(out double opened) && begun - opened is >= 0 and < RetrySeconds)
+        // One limit for every session, whichever project it serves.
+        if (Directory.EnumerateFiles(Path.Join(box.Root, "state"), State + "*.json").Select(f => RelayBox.ReadJson(f)?["opened_at"] is JsonValue last && last.TryGetValue(out double opened) ? begun - opened : -1).Any(ago => ago is >= 0 and < RetrySeconds))
             return new(null, RelayPaths.Tr(
                 "Claude's relay session is closed; its link was opened less than five minutes ago, the wake is tried again later",
                 "session relais de Claude fermée ; son lien a été ouvert il y a moins de cinq minutes, le réveil est retenté plus tard"), null);
@@ -124,20 +139,20 @@ public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop =
             if (at - begun >= QuietWaitSeconds) return new(null, InUse(), null);
             pause(0.05);
         }
-        if (ClaudeInbox.Find() is { } back) return new(back, null, null);   // The user opened it meanwhile.
+        if (Find() is { } back) return new(back, null, null);   // The user opened it meanwhile.
 
         // Written before the opening: a daemon stopped halfway never opens the link again at once.
         double start = clock();
         var unspent = state.DeepClone().AsObject();
         int failures = Failures(state) + 1;
         state["opened_at"] = start; state["failures"] = failures;
-        box.SetState(State, state);
+        box.SetState(name, state);
 
         desktop.Clicked(); desktop.SwitchKey();   // What was pressed before the opening does not count.
         nint atOpening = desktop.Foreground();
         if ((Hindrance(atOpening) ?? (atOpening == 0 && inFront != 0 ? InUse() : null)) is string late)
         {
-            box.SetState(State, unspent);
+            box.SetState(name, unspent);
             return new(null, late, null);
         }
         // The window that gets its place back: with none in front, or the taskbar, the first one on screen.
@@ -154,7 +169,7 @@ public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop =
         while (true)
         {
             double at = clock();
-            if (session is null && (session = ClaudeInbox.Find()) is not null) quietSince = at;
+            if (session is null && (session = Find()) is not null) quietSince = at;
             stopped = AppTransport.EmergencyStop();
             locked |= desktop.Locked();
             bool clicked = desktop.Clicked();
@@ -194,9 +209,9 @@ public sealed partial class ClaudeReopen(RelayBox box, IClaudeDesktop? desktop =
         Console.Error.WriteLine($"claude: relay session {(session is null ? "not back" : "reopened")} after its link was opened; foreground {front switch { Front.GivenBack => "taken and given back", Front.NotGivenBack => "taken, NOT given back", Front.Taken => "taken, no window to give it back to", _ => "not taken" }}{(usersChoice ? "; the user went to the Claude app" : "")}");
         if (session is not null || stopped || locked)
         {
-            state = box.State(State) ?? state;   // Remember may have written it meanwhile.
+            state = box.State(name) ?? state;   // Remember may have written it meanwhile.
             state["failures"] = session is not null ? 0 : failures - 1;
-            box.SetState(State, state);
+            box.SetState(name, state);
         }
         return new(session, emergency ? Stopped(emergency) : session is not null ? null : stopped ? Stopped() : locked ? LockedReason() : RelayPaths.Tr(
             $"Claude's relay session did not come back within {WaitSeconds:0} s of opening its link (try {failures} of {MaxFailures}); the message waits in inbox",

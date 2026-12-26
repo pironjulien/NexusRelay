@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The agent called wakes in the folder of the one who asks (`repo`, else the asking conversation's own folder), with that
+  project's instructions, skills and MCP servers: Codex in a folder you approved there, Antigravity in the project that holds
+  it, Claude in the session where you once typed `relay here`. When that is not possible the message goes to the
+  general room as before, and `project` tells both agents why and the one thing you can do. Without a sure folder, nothing
+  changes. Tested against stand-ins and the installed Codex engine without an account, not yet in the three real apps.
+
+### Fixed
+- The relay lets go of a Codex chat a few seconds after its turn, instead of holding it for ten minutes, which kept you from
+  writing there ("Conversation open in another application"). A sub-agent still at work is waited for. The release was
+  measured on the installed engine; that the message disappears from the Codex app was not checked yet.
+
 ## [1.23.6] - 2026-12-26
 
 ### Fixed

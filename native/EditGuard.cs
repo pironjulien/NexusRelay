@@ -211,7 +211,7 @@ public static partial class EditGuard
                 return 0;
             }
 
-            if (ToolCaller.IsReservationTool(eventObj["tool_name"]?.ToString()))
+            if (ToolCaller.IsNoted(eventObj["tool_name"]?.ToString()))
             {
                 ToolCaller.Remember(new RelayBox(), eventObj["tool_use_id"]?.ToString(), Session(eventObj));
                 return 0;

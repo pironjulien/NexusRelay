@@ -1,0 +1,401 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace NexusRelay.Tests;
+
+/// <summary>
+/// The agent called wakes in the asker's folder. Stand-ins only: an in-process Codex app server, a local server for
+/// Antigravity's Conversation API, a script for its agentapi, a pipe for Claude. No real app, thread or account.
+/// </summary>
+public sealed class ProjectFolderTests : IDisposable
+{
+    private const string Session = "local_01234567-89ab-cdef-0123-456789abcdef";
+    private readonly Isolation iso = new();
+    private readonly CodexAppServerTests.FakeAppServer codex = new();
+    private readonly RelayBox box;
+    private readonly string one, two;
+    private bool engineTrusts = true;
+
+    public ProjectFolderTests()
+    {
+        one = Folder("Un"); two = Folder("Deux");
+        iso.Set("NEXUS_RELAY_CLAUDE_SESSIONS", Path.Join(iso.Root, "claude-sessions")); iso.Set("NEXUS_RELAY_CLAUDE_PROJECT", Path.Join(iso.Root, "claude-projet"));
+        iso.Set("NEXUS_RELAY_HOST", "all"); iso.Set("NEXUS_RELAY_LANG", "en"); iso.Set("CLAUDE_PROJECT_DIR", null);
+        iso.Set("ANTIGRAVITY_LS_ADDRESS", null); iso.Set("ANTIGRAVITY_CSRF_TOKEN", null);
+        box = new RelayBox();
+        codex.Handler = (method, p) => method switch
+        {
+            "config/read" => new() { ["config"] = new JsonObject { ["projects"] = engineTrusts ? new JsonObject { [one] = Trusted(), [two] = Trusted() } : new JsonObject() } },
+            "thread/unsubscribe" => new() { ["status"] = "unsubscribed" },
+            _ => null,
+        };
+        AppAutomation.CodexServerFactory = () => codex.Connect();
+    }
+    public void Dispose()
+    {
+        AppAutomation.StopIdleCodex(double.MaxValue); AppAutomation.CodexServerFactory = null;
+        codex.Dispose(); iso.Dispose();
+    }
+
+    private static JsonObject Trusted() => new() { ["trust_level"] = "trusted" };
+    private string Folder(string name) => Directory.CreateDirectory(Path.Join(iso.Root, name)).FullName;
+    private string Config => Path.Join(iso.CodexHome, "config.toml");
+    private void Trust(params string[] folders)
+    {
+        Directory.CreateDirectory(iso.CodexHome);
+        File.WriteAllText(Config, string.Concat(folders.Select(f => $"[projects.'{f}']\ntrust_level = \"trusted\"\n")));
+    }
+    private void Project(string id, string folder, bool git = false)
+    {
+        string folders = Directory.CreateDirectory(Path.Join(iso.Gemini, "config", "projects")).FullName;
+        var uri = new JsonObject { ["folderUri"] = "file:///" + folder.Replace('\\', '/').Replace(":", "%3A") };
+        File.WriteAllText(Path.Join(folders, id + ".json"), new JsonObject { ["id"] = id, ["projectResources"] = new JsonObject { ["resources"] = new JsonArray(git ? new JsonObject { ["gitFolder"] = uri } : uri) } }.ToJsonString());
+    }
+    /// <summary>What Codex's own database says of a thread, its turn over.</summary>
+    private void Row(string id, string cwd)
+    {
+        string journal = Path.Join(iso.Root, $"rollout-{id}.jsonl");
+        File.WriteAllText(journal, "{\"timestamp\":\"2026-12-16T10:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n{\"timestamp\":\"2026-12-16T10:00:03.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n");
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE IF NOT EXISTS threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE IF NOT EXISTS thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES({Sqlite.Q(id)},{Sqlite.Q(journal)},{Sqlite.Q(@"\\?\" + cwd)},0);");
+    }
+    private static JsonObject Tool(string name, JsonObject args, string me, JsonObject? meta = null) => McpServer.CallToolPayload(name, args, me, meta);
+    private static JsonObject Send(string to, string me, JsonObject? meta = null, string topic = "projet", string? repo = null)
+    {
+        var args = new JsonObject { ["to"] = to, ["text"] = "Question", ["topic"] = topic };
+        if (repo is not null) args["repo"] = repo;
+        var sent = Tool("send", args, me, meta);
+        Assert.True(sent["id"] is not null, sent.ToJsonString());
+        return sent;
+    }
+    private RelayMessage Get(JsonObject sent) => box.Get(sent["id"]!.ToString())!;
+    private int calls;
+    /// <summary>What Claude Code sends with a call, once its PreToolUse hook ran in a session opened in that folder.</summary>
+    private JsonObject FromClaude(string folder)
+    {
+        string id = $"toolu_{++calls}";
+        var ran = Native.Run(["--edit-guard", "claude"], new JsonObject { ["session_id"] = "conv-" + calls, ["tool_use_id"] = id, ["tool_name"] = "mcp__plugin_nexus-relay_nexus-relay__send", ["cwd"] = iso.Root }.ToJsonString(), env: new Dictionary<string, string?> { ["CLAUDE_PROJECT_DIR"] = folder.Replace('\\', '/') });
+        Assert.Equal((0, ""), (ran.Code, ran.Out));
+        return new() { [ToolCaller.MetaKey] = id };
+    }
+    private static JsonObject FromCodex(string thread) => new() { ["threadId"] = thread };
+    private static JsonObject FromAntigravity(params string[] folders) => new() { [ProjectFolder.AntigravityFolders] = new JsonArray(folders.Select(f => (JsonNode)f).ToArray()) };
+    private JsonObject? Round(string agent) { using var runtime = new RelayRuntime(box, tidy: () => { }); runtime.Recover(); return runtime.Step(agent); }
+    private void Notify(string method, string thread, string turn) => codex.Send(new JsonObject { ["method"] = method, ["params"] = new JsonObject { ["threadId"] = thread, ["turn"] = new JsonObject { ["id"] = turn, ["status"] = "completed" } } });
+    private void TurnEnds(string thread, string turn) { Notify("turn/completed", thread, turn); Wait.Until(() => !AppAutomation.CodexTurnRunning(thread), what: "the end of the turn"); }
+    private string[] Opened => codex.Calls("thread/start").Select(c => c["params"]!["cwd"]!.ToString()).ToArray();
+    private void Said(JsonObject sent, string to, string reason)
+    {
+        var message = Get(sent);
+        string shown = Tool("read", new() { ["id"] = message.Id }, to)["message"]!["project"]!.ToString();
+        Assert.StartsWith("Not in the project " + message.ExtraObj["folder"], shown); Assert.Contains(reason, shown); Assert.EndsWith(" Handled in the general room.", shown);
+        Assert.Equal(shown, Tool("track", new() { ["id"] = message.Id }, message.Sender)["project"]?.ToString());
+        Assert.Equal(message.ExtraObj["folder"]?.ToString(), Tool("read", new() { ["id"] = message.Id }, to)["message"]!["project_root"]?.ToString());
+    }
+
+    // --- Whose folder
+
+    [Fact]
+    public void Each_conversation_of_each_app_gives_its_own_folder()
+    {
+        Trust(one, two); Row("t-un", one); Row("t-deux", two);
+        foreach (string folder in new[] { one, two })
+        {
+            Assert.Equal(folder, Get(Send("codex", "claude", FromClaude(folder))).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+            Assert.Equal(folder, Get(Send("claude", "codex", FromCodex(folder == one ? "t-un" : "t-deux"))).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+            Assert.Equal(folder, Get(Send("codex", "antigravity", FromAntigravity("file:///" + folder.Replace('\\', '/')))).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+            Assert.Equal(folder, Get(Send("codex", "antigravity", FromAntigravity(folder))).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+        }
+        Assert.Equal(two, Get(Send("codex", "claude", FromClaude(one), repo: two)).ExtraObj["folder"]?.ToString(), ignoreCase: true);
+    }
+
+    [Fact]
+    public void Without_a_sure_folder_everything_stays_as_before()
+    {
+        string vault = Folder("coffre"); iso.Set("NEXUS_RELAY_VAULTS", vault);
+        Trust(two); Row("t-un", one);   // a Codex chat in a folder Codex does not trust: a chat without a project
+        foreach (var meta in new JsonObject?[] { null, new(), FromClaude(vault), FromClaude(iso.Home), FromClaude(Path.GetPathRoot(one)!), FromClaude(Directory.CreateDirectory(Path.Join(iso.Relay, "x")).FullName), FromClaude(one + "-absent") })
+            General(Send("codex", "claude", meta));
+        General(Send("claude", "codex", FromCodex("t-un"))); General(Send("claude", "codex", FromCodex("inconnu")));
+        General(Send("codex", "antigravity", FromAntigravity(one, two)));
+        General(Send("codex", "claude", FromClaude(two), topic: "selftest"));
+        Assert.Equal("started", AppAutomation.WakeCodex(box, box.Unread("codex").Where(m => m.Topic == "projet").ToList())["status"]?.ToString());
+        Assert.Equal([CodexSpace.Configured()["path"]!.ToString()], Opened);
+        Assert.Empty(codex.Calls("config/read"));
+        iso.Set("NEXUS_RELAY_CODEX_WORKSPACE", one); Assert.Null(ProjectFolder.Refusal(box, "codex", one)); iso.Set("NEXUS_RELAY_CODEX_WORKSPACE", null);   // the general room is already there
+        Assert.Equal("thread-1", box.TopicState("projet", "codex")?["conversation"]?.ToString());
+        Assert.Equal(["codex.json"], Directory.EnumerateFiles(Path.Join(box.Root, "topics", "projet")).Select(Path.GetFileName));
+        void General(JsonObject sent)
+        {
+            Assert.Null(sent["project"]);
+            Assert.DoesNotContain(Get(sent).ExtraObj, e => e.Key is "folder" or "project_root" or "outside" or "asked_from");
+        }
+    }
+
+    // --- Codex
+
+    [Fact]
+    public void One_topic_in_two_folders_is_two_codex_threads_and_an_answer_returns_to_the_one_that_asked()
+    {
+        Trust(one, two);
+        var first = Get(Send("codex", "claude", FromClaude(one))); var second = Get(Send("codex", "claude", FromClaude(two)));
+        Assert.Equal("started", Round("codex")!["status"]?.ToString()); Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        // Sent within one second, the two may be woken in either order.
+        Assert.Equal(new[] { one, two }.Order(), Opened.Order(), StringComparer.OrdinalIgnoreCase);
+        string number = Opened[0].Equals(one, StringComparison.OrdinalIgnoreCase) ? "1" : "2", asker = "thread-" + number;
+        Assert.Contains(first.Id, codex.Calls("turn/start").Single(c => c["params"]!["threadId"]!.ToString() == asker)["params"]!["input"]![0]!["text"]!.ToString());
+        Assert.Contains(second.Id, codex.Calls("turn/start").Single(c => c["params"]!["threadId"]!.ToString() != asker)["params"]!["input"]![0]!["text"]!.ToString());
+        Assert.Equal(2, box.State("wake-codex")!["holds"]!.AsObject().Count);
+        Assert.Null(box.TopicState("projet", "codex")); Assert.Null(ProjectFolder.Outside(box, first));
+
+        // The thread of the first folder asks Claude, ends its turn, then gets the answer.
+        TurnEnds(asker, "turn-" + number); Row(asker, one);
+        var question = Get(Send("claude", "codex", FromCodex(asker)));
+        Assert.Equal(one, question.ExtraObj["asked_from"]?.ToString(), ignoreCase: true);
+        var answer = box.Get(Tool("reply", new() { ["id"] = question.Id, ["text"] = "Answer" }, "claude")["id"]!.ToString())!;
+        Assert.Equal(asker, Round("codex")!["conversation"]?.ToString());
+        Assert.Contains(answer.Id, codex.Calls("turn/start")[^1]["params"]!["input"]![0]!["text"]!.ToString());
+        Assert.Equal(2, codex.Calls("thread/start").Count);
+        // A question of the user's own thread keeps today's route.
+        Row("a-lui", one);
+        Assert.Null(Get(Send("claude", "codex", FromCodex("a-lui"))).ExtraObj["asked_from"]);
+    }
+
+    [Fact]
+    public void A_folder_codex_does_not_trust_is_never_opened_and_its_settings_are_never_written()
+    {
+        Trust(two); string before = File.ReadAllText(Config);
+        var refused = Send("codex", "claude", FromClaude(one));
+        Assert.Contains("Codex does not trust this folder", refused["project"]?.ToString());
+        File.WriteAllText(Config, "= not toml"); var unreadable = Send("codex", "claude", FromClaude(one), "autre");
+        Assert.Contains("Codex's settings cannot be read", unreadable["project"]?.ToString());
+        File.WriteAllText(Config, before); engineTrusts = false;   // the file says yes, the engine no: the engine decides
+        var denied = Send("codex", "claude", FromClaude(two), "encore");
+        Assert.Null(denied["project"]);
+        for (int i = 0; i < 3; i++) Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        Assert.Null(Round("codex"));
+        Assert.All(Opened, cwd => Assert.Equal(CodexSpace.Configured()["path"]!.ToString(), cwd));
+        Assert.Equal(3, codex.Calls("turn/start").Count);
+        Said(refused, "codex", "Open it once in Codex and approve it."); Said(unreadable, "codex", "Restart Codex"); Said(denied, "codex", "does not trust");
+        Assert.Equal(before, File.ReadAllText(Config));
+    }
+
+    [Fact]
+    public void Trust_is_the_folders_or_its_repositorys_never_a_parents()
+    {
+        string sub = Folder(@"Un\src"), copy = Folder("copie"); Directory.CreateDirectory(Path.Join(one, ".git"));
+        File.WriteAllText(Path.Join(copy, ".git"), $"gitdir: {one.Replace('\\', '/')}/.git/worktrees/copie\n");
+        Trust(one);
+        Assert.Null(ProjectFolder.Refusal(box, "codex", sub)); Assert.Null(ProjectFolder.Refusal(box, "codex", copy));
+        Trust(iso.Root); Assert.NotNull(ProjectFolder.Refusal(box, "codex", one));
+        // An Antigravity project on the main repository is not the worktree's.
+        Project("p1", one); Assert.NotNull(ProjectFolder.AntigravityProject(sub, out _)); Assert.Null(ProjectFolder.AntigravityProject(copy, out _));
+        string moved = one + "-ailleurs"; Trust(one); Directory.Move(one, moved);
+        Assert.Contains("no longer there", ProjectFolder.Refusal(box, "codex", one));
+    }
+
+    [Fact]
+    public void A_codex_thread_is_released_after_its_turn_not_under_a_sub_agent_then_resumed()
+    {
+        Trust(one);
+        var first = Get(Send("codex", "claude", FromClaude(one)));
+        Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        Notify("turn/started", "enfant", "turn-enfant");
+        Assert.Equal(0, AppAutomation.ReleaseCodexThreads());   // its turn runs
+        TurnEnds("thread-1", "turn-1");
+        Assert.Equal(0, AppAutomation.ReleaseCodexThreads());   // its sub-agent still runs
+        Assert.False(AppAutomation.StopIdleCodex(double.MaxValue));
+        Notify("turn/completed", "enfant", "turn-enfant");
+        Wait.Until(() => AppAutomation.ReleaseCodexThreads() == 1, what: "the release");
+        Assert.Equal("thread-1", codex.Calls("thread/unsubscribe").Single()["params"]!["threadId"]?.ToString());
+        Assert.Equal(0, AppAutomation.ReleaseCodexThreads());   // once
+        Row("thread-1", one);
+        Send("codex", "claude", FromClaude(one)); box.MarkRead(first);
+        Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        Assert.Equal("thread-1", codex.Calls("thread/resume").Single()["params"]!["threadId"]?.ToString()); Assert.Single(Opened);
+
+        // A sub-agent whose end was never heard does not hold the thread for good.
+        TurnEnds("thread-1", "turn-2"); Notify("turn/started", "perdu", "turn-perdu"); Thread.Sleep(300);
+        Assert.Equal(0, AppAutomation.ReleaseCodexThreads());
+        AppAutomation.InterruptSilentTurns(RelayClock.Awake() + AppAutomation.SilentTurnSeconds + 60);
+        Assert.Equal(1, AppAutomation.ReleaseCodexThreads());
+    }
+
+    // --- Antigravity
+
+    /// <summary>Antigravity's Conversation API and agentapi, played by a local server and a script.</summary>
+    private sealed class Antigravity : IDisposable
+    {
+        private readonly System.Net.HttpListener listener = new();
+        private readonly string log;
+        public readonly ConcurrentQueue<JsonObject> Created = new();
+        public int Status = 200;
+        public NativeAgentApi Api { get; }
+        public Antigravity(Isolation iso)
+        {
+            int port = Native.FreePort();
+            listener.Prefixes.Add($"http://localhost:{port}/"); listener.Start();
+            iso.Set("ANTIGRAVITY_LS_ADDRESS", $"localhost:{port}"); iso.Set("ANTIGRAVITY_CSRF_TOKEN", "fixture");
+            log = Path.Join(iso.Root, "agentapi.log");
+            string script = Path.Join(iso.Root, "agentapi.ps1");
+            File.WriteAllText(script, $"[IO.File]::AppendAllText('{log}', ($args[0] + ' ' + $args[-1] + \"`n\"))\n'{{\"response\":{{\"newConversation\":{{\"conversationId\":\"0f3c2b1a-1111-4222-8333-000000000000\"}}}}}}'\n");
+            Api = new(["pwsh", "-NoProfile", "-NonInteractive", "-File", script]);
+            _ = Task.Run(Serve);
+        }
+        public string[] Runs => File.Exists(log) ? File.ReadAllLines(log) : [];
+        private async Task Serve()
+        {
+            while (listener.IsListening)
+            {
+                System.Net.HttpListenerContext context;
+                try { context = await listener.GetContextAsync(); } catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { return; }
+                using var reader = new StreamReader(context.Request.InputStream);
+                Created.Enqueue(JsonNode.Parse(await reader.ReadToEndAsync())!.AsObject());
+                context.Response.StatusCode = Status;
+                await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(new JsonObject { ["conversation"] = new JsonObject { ["id"] = $"0f3c2b1a-1111-4222-8333-00000000000{Created.Count}" } }.ToJsonString()));
+                context.Response.Close();
+            }
+        }
+        public void Dispose() => listener.Close();
+    }
+    private void Beats(bool projects = true)
+    {
+        var beat = new JsonObject { ["at"] = RelayBox.NowIso(), ["pid"] = Environment.ProcessId }; if (projects) beat["projects"] = 1;
+        box.SetState("sidecar", beat); box.SetState("sidecar-loop", new() { ["at"] = RelayBox.NowIso() });
+    }
+
+    [Fact]
+    public void Antigravity_answers_in_the_project_of_each_folder_with_nothing_to_configure()
+    {
+        using var app = new Antigravity(iso); Beats(); Trust(one, two); Project("p1", one, git: true); Project("p2", two); Row("t-un", one); Row("t-deux", two);
+        var first = Send("antigravity", "codex", FromCodex("t-un")); Send("antigravity", "codex", FromCodex("t-deux"));
+        Assert.Null(first["project"]);
+        Assert.Equal(2, new NativeSidecar(box, app.Api).Step().Count(r => r["status"]?.ToString() == "delivered"));
+        Assert.Equal(["p1", "p2"], app.Created.Select(c => c["projectId"]!.ToString()).Order());
+        Assert.Contains(app.Created, c => c["prompt"]![0]!["text"]!.ToString().Contains(first["id"]!.ToString(), StringComparison.Ordinal));
+        Assert.Empty(app.Runs); Assert.Null(box.TopicState("projet", "agy"));
+        Assert.Empty(new NativeSidecar(box, app.Api).Step());   // a restarted sidecar delivers nothing twice
+        Assert.Equal(2, app.Created.Count);
+        // Its project conversations are archived like the general one.
+        string conversations = Directory.CreateDirectory(Path.Join(iso.Gemini, "antigravity", "conversations")).FullName;
+        foreach (var m in box.Unread("antigravity")) { File.WriteAllText(Path.Join(conversations, box.Claims(m.Id)[0].Claim["conversation"] + ".db"), ""); Tool("reply", new() { ["id"] = m.Id, ["text"] = "Done" }, "antigravity"); }
+        foreach (string id in Directory.EnumerateFiles(conversations).Select(f => Path.GetFileNameWithoutExtension(f)))
+        {
+            string transcript = RelayPaths.TranscriptPath(id); Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+            File.WriteAllText(transcript, "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-01T00:00:00Z\"}\n");
+        }
+        box.SetTopicState("projet", "closed", new() { ["closed"] = true });
+        var archived = new List<string>();
+        for (int i = 0; i < 2; i++) AppAutomation.TidyAntigravity(box, id => { archived.Add(id); return true; });
+        Assert.Equal(2, archived.Distinct().Count()); Assert.Equal(2, archived.Count);
+    }
+
+    [Theory]
+    [InlineData("none", "no Antigravity project holds this folder")]
+    [InlineData("several", "several Antigravity projects hold this folder")]
+    [InlineData("old", "Antigravity still runs the previous relay")]
+    [InlineData("denied", "refused a conversation in this project (HTTP 403)")]
+    [InlineData("absent", "refused a conversation in this project (no API)")]
+    [InlineData("closed", "refused a conversation in this project (no answer)")]
+    public void Without_a_usable_project_antigravity_gets_the_message_once_in_the_general_room(string what, string why)
+    {
+        using var app = new Antigravity(iso); Beats(what != "old");
+        if (what != "none") Project("p1", one);
+        if (what == "several") Project("p2", one);
+        if (what == "denied") app.Status = 403;
+        if (what == "absent") iso.Set("ANTIGRAVITY_LS_ADDRESS", null);
+        if (what == "closed") iso.Set("ANTIGRAVITY_LS_ADDRESS", $"127.0.0.1:{Native.FreePort()}");
+        var sent = Send("antigravity", "claude", FromClaude(one));
+        Assert.Equal(what is "none" or "several" or "old", sent["project"] is not null);
+        Assert.Equal("delivered", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
+        Assert.Empty(new NativeSidecar(box, app.Api).Step());
+        Assert.StartsWith("new-conversation", app.Runs.Single());
+        Assert.NotNull(box.TopicState("projet", "agy")?["conversation"]);
+        Said(sent, "antigravity", why);
+    }
+
+    [Fact]
+    public void An_unknown_outcome_in_the_project_is_never_replayed_elsewhere()
+    {
+        using var app = new Antigravity(iso) { Status = 504 }; Beats(); Project("p1", one);
+        var sent = Send("antigravity", "claude", FromClaude(one));
+        Assert.Equal("uncertain", new NativeSidecar(box, app.Api).Step().Single()["status"]?.ToString());
+        Assert.Empty(new NativeSidecar(box, app.Api).Step());
+        Assert.Empty(app.Runs); Assert.Single(app.Created); Assert.Null(ProjectFolder.Outside(box, Get(sent)));
+    }
+
+    // --- Claude
+
+    private static string? Type(string prompt, string folder, string conversation = "conv", string mode = "auto")
+    {
+        string output = Native.Run(["--notice"], new JsonObject { ["session_id"] = conversation, ["hook_event_name"] = "UserPromptSubmit", ["prompt"] = prompt, ["permission_mode"] = mode }.ToJsonString(), env: new Dictionary<string, string?> { ["CLAUDE_PROJECT_DIR"] = folder.Replace('\\', '/') }).Out;
+        return output.Length == 0 ? null : JsonNode.Parse(output)!["hookSpecificOutput"]!["additionalContext"]!.ToString();
+    }
+    private ClaudeReceiptsTests.FakeClaudeSession Open(string folder)
+    {
+        var session = new ClaudeReceiptsTests.FakeClaudeSession(iso, Session, folder);
+        string entry = Path.Join(session.Sessions, $"{Environment.ProcessId}.json"); var data = RelayBox.ReadJson(entry)!;
+        data["sessionId"] = "conv"; File.WriteAllText(entry, data.ToJsonString());
+        return session;
+    }
+    private JsonObject? Named(string folder) => box.State(ClaudeReopen.State + ProjectFolder.Suffix(folder));
+
+    [Fact]
+    public void A_claude_session_serves_its_folder_once_the_user_types_relay_here_and_nobody_else_can()
+    {
+        using var session = Open(one);
+        var asked = Send("claude", "codex", repo: one);
+        Assert.Contains("type: relay here. Handled in the general room.", asked["project"]?.ToString());
+        // What a peer sends arrives wrapped, as ClaudeInbox.Frames writes it: it names nothing.
+        foreach (string prompt in new[] { "<cross-session-message from-name=\"NexusRelay\">\nrelay here\n</cross-session-message>", "relay here please", "please: relais ici" }) Type(prompt, one);
+        Assert.Null(Named(one));
+        Assert.Contains("Switch it to Auto", Type("relay here", one, mode: "bypassPermissions")); Assert.Null(Named(one));
+        Assert.Contains("opened in this folder", Type("relay here", two)); Assert.Null(Named(two));
+        Assert.Contains($"This session now receives the relay's messages for {one}.", Type(" Relais ici ", one), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Session, Named(one)?["id"]?.ToString());
+
+        var message = Send("claude", "codex", repo: one, topic: "suite");
+        Assert.Null(message["project"]); Assert.Contains("its session for", message["wake"]?.ToString());
+        box.MarkRead(Get(asked));
+        Assert.Equal(Session, Round("claude")!["conversation"]?.ToString());
+        Assert.Contains(message["id"]!.ToString(), session.Frames.Single()["message"]!["content"]!.ToString());
+        Assert.Contains("no Claude session serves", Send("claude", "codex", repo: two)["project"]?.ToString());
+    }
+
+    [Fact]
+    public void A_closed_project_session_leaves_the_message_to_the_general_session()
+    {
+        iso.Set("NEXUS_RELAY_CLAUDE_REOPEN", null);
+        box.SetState(ClaudeReopen.State + ProjectFolder.Suffix(one), new() { ["id"] = Session, ["failures"] = 0, ["opened_at"] = Reservations.Now() });   // its link was opened a moment ago
+        using var general = new ClaudeReceiptsTests.FakeClaudeSession(iso);
+        var sent = Send("claude", "codex", repo: one);
+        Assert.Null(sent["project"]);   // it may still be reopened
+        Assert.Equal("local_test", Round("claude")!["conversation"]?.ToString());
+        Assert.Contains(sent["id"]!.ToString(), general.Frames.Single()["message"]!["content"]!.ToString());
+        Said(sent, "claude", "its Claude session is closed");
+        box.SetState(ClaudeReopen.State + ProjectFolder.Suffix(one), new() { ["id"] = Session, ["failures"] = ClaudeReopen.MaxFailures });
+        Assert.Contains("Open it once.", Send("claude", "codex", repo: one)["project"]?.ToString());
+    }
+
+    // --- The installed Codex engine, on demand
+
+    /// <summary>Its own empty CODEX_HOME, no account, no turn; only with NEXUS_RELAY_TEST_CODEX_ENGINE=1.</summary>
+    [Fact]
+    public void The_installed_codex_engine_says_its_trust_never_writes_it_and_closes_a_released_thread_at_once()
+    {
+        if (Environment.GetEnvironmentVariable("NEXUS_RELAY_TEST_CODEX_ENGINE") != "1") Assert.Skip("Set NEXUS_RELAY_TEST_CODEX_ENGINE=1 to run the installed Codex engine in an empty home");
+        iso.Set("NEXUS_RELAY_CODEX_ENGINE", null); iso.Set("OPENAI_API_KEY", null);
+        string engine = CodexAppServer.FindEngine() ?? throw new InvalidOperationException("Codex is not installed");
+        Trust(two); string before = File.ReadAllText(Config);
+        using var server = CodexAppServer.Start(engine);
+        var heard = new ConcurrentQueue<string>(); server.Notified += (method, _) => heard.Enqueue(method);
+        Assert.Contains("does not trust", ProjectFolder.CodexRefusal(server, one)); Assert.Null(ProjectFolder.CodexRefusal(server, two));
+        string thread = server.Request("thread/start", new() { ["cwd"] = two })["thread"]!["id"]!.ToString();
+        Assert.Contains(thread, server.Request("thread/loaded/list", new()).ToJsonString());
+        server.Request("thread/unsubscribe", new() { ["threadId"] = thread });
+        Wait.Until(() => heard.Contains("thread/closed"), 5, "thread/closed");
+        Assert.DoesNotContain(thread, server.Request("thread/loaded/list", new()).ToJsonString());
+        Assert.Equal(before, File.ReadAllText(Config));
+    }
+}

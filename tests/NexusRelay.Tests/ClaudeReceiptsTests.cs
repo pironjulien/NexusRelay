@@ -17,7 +17,7 @@ public sealed class ClaudeReceiptsTests : IDisposable
     /// <summary>A Claude Code session's inbox: registry entry, peer key, pipe. It answers a wake whose text names a
     /// message listed in <see cref="Verdicts"/> the way Claude Code does: it finds the sender's key by the hash of the
     /// reply pipe, then writes the auth line and one peer_message_status line there.</summary>
-    private sealed class FakeClaudeSession : IDisposable
+    internal sealed class FakeClaudeSession : IDisposable
     {
         public string Sessions { get; }
         public ConcurrentDictionary<string, string> Verdicts { get; } = new();
@@ -26,13 +26,13 @@ public sealed class ClaudeReceiptsTests : IDisposable
         private readonly CancellationTokenSource stop = new();
         private readonly Task loop;
 
-        public FakeClaudeSession(Isolation iso)
+        public FakeClaudeSession(Isolation iso, string host = "local_test", string? folder = null)
         {
             Sessions = Path.Join(iso.Root, "claude-sessions"); string project = Path.Join(iso.Root, "claude-projet");
             Directory.CreateDirectory(Sessions); Directory.CreateDirectory(project);
             iso.Set("NEXUS_RELAY_CLAUDE_SESSIONS", Sessions); iso.Set("NEXUS_RELAY_CLAUDE_PROJECT", project);
             int pid = Environment.ProcessId;
-            File.WriteAllText(Path.Join(Sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = project, ["procStart"] = Native.ProcStart(), ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = "local_test", ["updatedAt"] = 1 }.ToJsonString());
+            File.WriteAllText(Path.Join(Sessions, $"{pid}.json"), new JsonObject { ["pid"] = pid, ["cwd"] = folder ?? project, ["procStart"] = Native.ProcStart(), ["messagingSocketPath"] = @"\\.\pipe\" + pipe, ["hostSessionId"] = host, ["updatedAt"] = 1 }.ToJsonString());
             File.WriteAllText(Path.Join(Sessions, ClaudeReceipts.KeyFileName(pid, pipe)), new JsonObject { ["peerToken"] = token, ["procStartFt"] = Native.ProcStart() }.ToJsonString());
             loop = Task.Run(Serve);
         }

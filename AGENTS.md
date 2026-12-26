@@ -87,6 +87,15 @@ These rules apply to Claude, Codex and Antigravity alike.
   `updatedInput` was not used: auto mode can deny a call changed without a permission decision.
 - A wake that breaks after an app update: read first what two comparable projects found, `open-cross-session`
   (leeguooooo) and `agmsg` (fujibee); they meet the same undocumented changes of Claude Code's and Codex's channels.
+- Project folders (`ProjectFolder.cs`): a message keeps the folder it was sent from (`extra.folder`); `Place` alone decides
+  between the project and the general room, and a message once said outside its project (`extra.outside`, event `hors
+  projet`) stays there, or two conversations would do it. Never refuse or hold a message for its project. An answer
+  follows `extra.asked_from`, noted only when the relay's own project conversation asked. Codex: `thread/start` in a folder
+  without a decision writes the trust itself, hence `config/read` first (`NEXUS_RELAY_TEST_CODEX_ENGINE=1` checks it on the
+  installed engine, empty home, no account). Claude: a hook's input is the same for a typed prompt and for one a local
+  program writes to the session's pipe without the `<cross-session-message>` wrapper (seen on 2.1.358): only the
+  wrapper tells "relay here" from a peer's text. Not tried in the real apps: any of the three project wakes, the
+  form of Antigravity's `workspace_paths`, its sidecar creating a conversation in another project.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.

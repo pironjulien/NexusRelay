@@ -84,6 +84,8 @@ public sealed class ClaudeFormatTests : IDisposable
         var held = Reservations.Active(iso.Box());
         Assert.True(held.Count == 1, $"no reservation: exit {ran.Code} {ran.Out} {ran.Err}");
         Assert.Equal(session, held[0]["session"]?.ToString());
+        // The same note says which folder the conversation was opened in (ProjectFolder).
+        Assert.True(ProjectFolder.SameFolder(work, ToolCaller.FolderOf(iso.Box(), new JsonObject { [ToolCaller.MetaKey] = "toolu_fixture01" })));
     }
 
     [Fact]
