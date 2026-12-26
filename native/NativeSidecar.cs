@@ -83,17 +83,24 @@ public sealed class NativeAgentApi
 
 public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
 {
-    private readonly Dictionary<string, double> failures = new();
+    private readonly Dictionary<string, (double At, int Count)> failures = new();
     public RelayBox Box => box;
     private bool recovered;
     private double loopBeat;
     public static string Prompt(IReadOnlyList<RelayMessage> messages)
     {
-        string asks = AppAutomation.WakeText(messages.Where(m => !m.Info).Select(m => m.Id));
+        string asks = AppAutomation.WakeText(messages.Where(m => !m.Info));
         string infos = string.Join(", ", messages.Where(m => m.Info).Select(m => $"read(id=\"{m.Id}\")"));
         return asks + (infos.Length == 0 ? "" : RelayPaths.Tr($" For information (no reply): {infos}.", $" Pour info (sans réponse) : {infos}.")) + RelayPaths.Tr(" Server: nexus-relay.", " Serveur nexus-relay.");
     }
     public static int Attempt(RelayBox box, RelayMessage message) => Math.Max(1, box.RingState(message.Id)?["attempt"]?.GetValue<int>() ?? 0);
+    /// <summary>The conversation that refused this answer, while it is there: the answer waits for it, never handed to another.</summary>
+    public static string? RefusedBy(RelayBox box, RelayMessage message)
+        => message.IsAnswer && LastFailure(box, message)?["refused_by"]?.ToString() is string conversation && RelayPaths.ConversationAlive(conversation) ? conversation : null;
+    private static JsonObject? LastFailure(RelayBox box, RelayMessage message) => box.Events(message.Id).LastOrDefault(e => e["kind"]?.ToString() == "livraison ratée");
+    /// <summary>A failed delivery is tried again after 20 s; an answer, which never expires, waits longer each time, up to five minutes.</summary>
+    private bool TooSoon(RelayMessage message)
+        => failures.TryGetValue(message.Id, out var failed) && Reservations.Now() - failed.At < (message.IsAnswer ? Math.Min(300, 20 * Math.Pow(1.618, failed.Count - 1)) : 20);
     public List<JsonObject> Step()
     {
         if (!recovered)
@@ -119,14 +126,15 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
                 if (RelayBox.ClaimLabel(claim) is "uncertain" or "submitting") return false;
                 box.RecoverDeadClaim(m.Id, attempt);
             }
+            if (RelayRuntime.BeingWaitedFor(box, m) || box.IsRead(m)) return false; // A wait_reply takes it, or has just taken it.
             // A stale request is expired, never delivered late into a new conversation.
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
             return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
-        }).GroupBy(m => m.Topic);
+        }).GroupBy(m => (m.Topic, RefusedBy: RefusedBy(box, m)));
         var results = new List<JsonObject>();
-        foreach (var topic in pending.Where(t => !(!t.Any(m => !m.Info) || t.Any(m => failures.TryGetValue(m.Id, out double at) && Reservations.Now() - at < 20))))
+        foreach (var topic in pending.Where(t => !(!t.Any(m => !m.Info) || t.Any(TooSoon))))
         {
-            results.Add(Deliver(topic.Key, topic.ToList()));
+            results.Add(Deliver(topic.Key.Topic, topic.ToList()));
         }
         WatchErrors();
         return results;
@@ -145,19 +153,24 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             foreach (var item in owned) box.Release(item.Message.Id, item.Attempt, "sidecar");
             return AppTransport.Result("skipped", "A previous delivery is uncertain");
         }
-        string? conversation = box.TopicState(topic, "agy")?["conversation"]?.ToString();
-        string? old = conversation;
+        string? old = box.TopicState(topic, "agy")?["conversation"]?.ToString();
+        string? conversation = RefusedBy(box, messages[0]) is string refusing && Usable(refusing) ? refusing : old;
+        string? refusedBy = null;
         try
         {
             foreach (var item in owned) box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "submitting", new() { ["submitted"] = RelayBox.NowIso() });
-            if (conversation is not null && (!RelayPaths.ConversationAlive(conversation) || AppSessions.AntigravityError(conversation) is not null || AppSessions.AntigravityTurn(conversation).Error is not null)) conversation = null;
-            if (conversation is not null && AppSessions.AntigravityTurn(conversation) is { Finished: false, At: not null } stalled && Reservations.Now() - stalled.At > 30 * 60) conversation = null;
+            if (conversation is not null && !Usable(conversation)) conversation = null;
             string prompt = Prompt(owned.Select(item => item.Message).ToList());
             string title = $"{messages[0].Sender} : {messages[0].Text.Split('\n')[0]}";
             if (conversation is not null)
             {
                 try { api.Send(conversation, prompt, title); }
-                catch (AgentApiFailure e) when (!e.Uncertain) { conversation = null; }
+                catch (AgentApiFailure e) when (!e.Uncertain)
+                {
+                    // A request may start again in a new conversation; an answer means nothing to one that asked nothing.
+                    if (owned.Any(item => item.Message.IsAnswer)) { refusedBy = conversation; throw; }
+                    conversation = null;
+                }
             }
             if (conversation is null)
             {
@@ -181,17 +194,26 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         {
             // Boundary: every failure after the claim is recorded on the claim, never lost.
             // Only a known API rejection is replayable. Unexpected failures after the claim remain uncertain.
-            bool uncertain = exception is not AgentApiFailure failure || failure.Uncertain;
+            bool uncertain = exception is not AgentApiFailure failure || failure.Uncertain, said = true;
             foreach (var item in owned)
             {
                 if (uncertain) box.SetClaim(item.Message.Id, item.Attempt, "sidecar", "uncertain", new() { ["reason"] = exception.Message });
-                else { box.Release(item.Message.Id, item.Attempt, "sidecar"); failures[item.Message.Id] = Reservations.Now(); }
-                box.Event(item.Message.Id, uncertain ? "livraison incertaine" : "livraison ratée", new() { ["via"] = "sidecar", ["attempt"] = item.Attempt, ["reason"] = exception.Message });
+                else { box.Release(item.Message.Id, item.Attempt, "sidecar"); failures[item.Message.Id] = (Reservations.Now(), failures.GetValueOrDefault(item.Message.Id).Count + 1); }
+                // The same refusal of an answer, every five minutes for as long as it lasts, is said once.
+                if (item.Message.IsAnswer && !uncertain && LastFailure(box, item.Message) is { } last && last["reason"]?.ToString() == exception.Message && last["refused_by"]?.ToString() == refusedBy) continue;
+                said = false;
+                var told = new JsonObject { ["via"] = "sidecar", ["attempt"] = item.Attempt, ["reason"] = exception.Message };
+                if (refusedBy is not null && item.Message.IsAnswer) told["refused_by"] = refusedBy;
+                box.Event(item.Message.Id, uncertain ? "livraison incertaine" : "livraison ratée", told);
             }
-            Journal.Note(messages[0].Sender, "livraison", "antigravity", uncertain ? "~" : "✗", (Reservations.Now() - started) * 1000, exception.Message, messages[0].Id, "sidecar");
+            if (!said) Journal.Note(messages[0].Sender, "livraison", "antigravity", uncertain ? "~" : "✗", (Reservations.Now() - started) * 1000, exception.Message, messages[0].Id, "sidecar");
             return AppTransport.Result(uncertain ? "uncertain" : "failed", exception.Message);
         }
     }
+    /// <summary>A conversation that can still work: there, not archived, its last turn neither failed nor stopped for half an hour.</summary>
+    private static bool Usable(string conversation)
+        => RelayPaths.ConversationAlive(conversation) && AppSessions.AntigravityError(conversation) is null && AppSessions.AntigravityTurn(conversation) is var turn && turn.Error is null
+            && !(turn is { Finished: false, At: double at } && Reservations.Now() - at > 30 * 60);
     // Deliveries whose watch is over (answered, stopped on error, too old): never read again.
     // The loop runs every second, so re-reading the whole delivery history kept a core busy.
     private readonly HashSet<(string Id, int Attempt)> watched = new();

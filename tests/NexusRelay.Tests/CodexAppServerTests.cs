@@ -190,6 +190,31 @@ public sealed class CodexAppServerTests : IDisposable
         Assert.Null(runtime.Step("codex"));
         Assert.Single(fake.Calls("turn/start"));
     }
+
+    [Fact]
+    public void A_failed_turn_leaves_an_answer_to_be_brought_again_in_the_same_chat_then_says_why()
+    {
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        using var runtime = new RelayRuntime(box);
+        var ask = box.Post("codex", "claude", "Question", "app-server-answer");
+        var answer = box.Post("claude", "codex", "Réponse", "app-server-answer", replyTo: ask.Id);
+        Assert.True(runtime.Ring(answer));
+        for (int turn = 1; turn <= 3; turn++)
+        {
+            Assert.True(AppTransport.Wait(() => runtime.Step("codex") is not null, 10));
+            fake.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = "thread-1", ["turn"] = new JsonObject { ["id"] = $"turn-{turn}", ["status"] = "failed", ["error"] = new JsonObject { ["message"] = "Not signed in" } } } });
+            Assert.True(AppTransport.Wait(() => { runtime.Step("codex"); return box.RingState(answer.Id)?["failure"] is not null; }, 10));
+            Assert.Null(McpServer.HaltedReason(box, answer));
+            Assert.NotNull(box.TopicState("app-server-answer", "codex")?["conversation"]);
+            box.SetRingState(answer.Id, With(box.RingState(answer.Id)!, "recheck_at", 0));
+        }
+        Assert.Null(runtime.Step("codex"));
+        Assert.Equal(3, fake.Calls("turn/start").Count);
+        Assert.False(box.IsRead(answer));
+        Assert.Contains("Not signed in", box.RingState(answer.Id)?["incident"]?.ToString());
+    }
+
     [Fact]
     public void A_turn_that_stops_talking_is_interrupted_and_frees_its_topic()
     {

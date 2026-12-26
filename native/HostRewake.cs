@@ -100,9 +100,12 @@ public static partial class HostRewake
             {
                 if (Superseded())
                     return 0;
-                var answered = pending.Where(m => AnswerOf(box, m) is not null).ToList();
+                var replies = pending.ToDictionary(m => m, m => RepliesTo(box, m));
+                var answered = pending.Where(m => replies[m].Count > 0).ToList();
+                // Read once: what is brought, marked read and noted below is the same list.
+                var answers = answered.SelectMany(m => replies[m].Where(r => !r.Info).Select(r => (Ask: m, Answer: r))).ToList();
                 var closed = pending.Where(m => !answered.Contains(m) && (box.HasEvent(m.Id, McpServer.CancelledKind) || box.HasEvent(m.Id, RelayExpiry.Kind) || McpServer.GivenUpReason(box, m) is not null)).ToList();
-                if (answered.Any(m => !AnswerOf(box, m)!.Info))
+                if (answers.Count > 0)
                     firstAnswer ??= Reservations.Now();   // an info answer closes its request silently: no partial wake
                 double now = Reservations.Now();
                 bool all = answered.Count + closed.Count == pending.Count;
@@ -116,17 +119,17 @@ public static partial class HostRewake
                         return 0;   // a newer turn end took the wait over while the transcript was read
                     if (ToolCallSince(transcript, offset) || PromptSince(box, session, wokenAt))
                         streak = 0;
-                    if (streak >= WakesInARow() && WouldWake(box, answered, closed, timeout, known))
+                    if (streak >= WakesInARow() && WouldWake(answers, closed, timeout, known))
                     {
-                        Capped(box, me, session, streak, pending, answered, closed);
+                        Capped(box, me, session, streak, pending, answers, closed);
                         return 0;   // the answers stay unread: inbox() and the next prompt's notice bring them
                     }
-                    int code = Wake(box, me, pending, answered, closed, timeout, known);
+                    int code = Wake(box, me, pending, answered, answers, closed, timeout, known);
                     if (code == 2 && !Superseded())
                     {
                         AfterWake(me, () =>
                         {
-                            delivered.UnionWith(answered.Select(m => AnswerOf(box, m)!.Id));
+                            delivered.UnionWith(answers.Select(a => a.Answer.Id));
                             streak++; offset = new FileInfo(transcript).Exists ? new FileInfo(transcript).Length : 0; wokenAt = Reservations.Now();
                             RelayBox.WriteState(lease, Lease(new JsonObject()));
                         });
@@ -222,25 +225,25 @@ public static partial class HostRewake
         return File.Exists(mark) && new DateTimeOffset(File.GetLastWriteTimeUtc(mark)).ToUnixTimeMilliseconds() / 1000.0 > wokenAt;
     }
 
-    private static bool WouldWake(RelayBox box, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
-        => timeout || closed.Count > 0 || answered.Any(m => AnswerOf(box, m) is { Info: false } answer && !seen.Contains(answer.Id));
+    private static bool WouldWake(List<(RelayMessage Ask, RelayMessage Answer)> answers, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
+        => timeout || closed.Count > 0 || answers.Any(a => !seen.Contains(a.Answer.Id));
 
-    private static void Capped(RelayBox box, string me, string session, int streak, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed)
+    private static void Capped(RelayBox box, string me, string session, int streak, List<RelayMessage> pending, List<(RelayMessage Ask, RelayMessage Answer)> answers, List<RelayMessage> closed)
     {
-        var answers = answered.Select(m => AnswerOf(box, m)!).Where(a => !a.Info).Select(a => (JsonNode)a.Id).ToArray();
         string reason = $"Claude Code ends a turn after {BlockCap()} stop-hook wakes in a row without a tool call (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP): after {streak} wakes, these answers were left unread in the inbox instead of being dropped.";
         box.SetState(CappedState, new JsonObject
         {
             ["session"] = session, ["at"] = RelayBox.NowIso(), ["wakes_in_a_row"] = streak, ["cap"] = BlockCap(),
-            ["answers"] = new JsonArray(answers), ["requests"] = new JsonArray(pending.Select(m => (JsonNode)m.Id).ToArray()),
+            ["answers"] = new JsonArray(answers.Select(a => (JsonNode)a.Answer.Id).ToArray()), ["requests"] = new JsonArray(pending.Select(m => (JsonNode)m.Id).ToArray()),
             ["closed"] = new JsonArray(closed.Select(m => (JsonNode)m.Id).ToArray()), ["reason"] = reason,
             ["hint"] = "inbox() lists them; the next user prompt's notice names them; a tool call or a prompt in that conversation lets the Stop hook wake it again.",
         });
         Journal.Note(me, "await_replies", null, "✗", null, "rewake cap reached: answers left in the inbox");
     }
 
-    private static RelayMessage? AnswerOf(RelayBox box, RelayMessage ask)
-        => box.Replies(ask.Id).LastOrDefault(r => r.Sender == ask.To && r.To == ask.Sender);
+    /// <summary>All the peer's replies, information notes included: a note closes the request, and never hides an answer.</summary>
+    private static List<RelayMessage> RepliesTo(RelayBox box, RelayMessage ask)
+        => box.Replies(ask.Id).Where(r => r.Sender == ask.To && r.To == ask.Sender).ToList();
 
     /// <summary>Recent requests of this host still waiting for their answer, minus those already given up on.</summary>
     public static List<RelayMessage> Pending(RelayBox box, string me, IEnumerable<string> ids, IReadOnlySet<string> seen)
@@ -248,11 +251,11 @@ public static partial class HostRewake
         double now = Reservations.Now();
         // Given up on: said once, never waited for again; an answer that comes after all is still brought.
         return ids.Select(box.Get).OfType<RelayMessage>()
-            .Where(m => !box.Marked(RelayBox.GivenUp, m.Id) || AnswerOf(box, m) is { Info: false })
+            .Where(m => !box.Marked(RelayBox.GivenUp, m.Id) || RepliesTo(box, m).Any(r => !r.Info))
             .Where(m => m.Sender == me && !m.Info && m.To != me && m.Topic != "selftest")
             .Where(m => now - ParseEpoch(m.Created) <= MaxAgeSeconds)
             .Where(m => !box.HasEvent(m.Id, McpServer.CancelledKind))
-            .Where(m => AnswerOf(box, m) is not { } answer || (!answer.Info && !seen.Contains(answer.Id)))
+            .Where(m => RepliesTo(box, m) is var replies && (replies.Count == 0 || replies.Any(r => !r.Info && !seen.Contains(r.Id))))
             .ToList();
     }
 
@@ -267,9 +270,9 @@ public static partial class HostRewake
         catch (Exception e) /* a message file held at that moment reads as missing, too */ { Journal.Note(me, "await_replies", null, "✗", null, "woken, not noted: " + e.GetType().Name); }
     }
 
-    private static int Wake(RelayBox box, string me, List<RelayMessage> pending, List<RelayMessage> answered, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
+    private static int Wake(RelayBox box, string me, List<RelayMessage> pending, List<RelayMessage> answered, List<(RelayMessage Ask, RelayMessage Answer)> answers, List<RelayMessage> closed, bool timeout, HashSet<string> seen)
     {
-        var unread = answered.Select(m => (Ask: m, Answer: AnswerOf(box, m)!)).Where(p => !p.Answer.Info && !seen.Contains(p.Answer.Id)).ToList();   // info: closes the request, wakes nobody
+        var unread = answers.Where(p => !seen.Contains(p.Answer.Id)).ToList();   // info: closes the request, wakes nobody
         var waiting = pending.Except(answered).Except(closed).ToList();
         if (unread.Count == 0 && closed.Count == 0 && !timeout)
             return 0;   // read meanwhile (wait_reply, inbox): nothing to wake for

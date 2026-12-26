@@ -84,7 +84,7 @@ public sealed class RelayRuntime : IDisposable
     public int Recover()
     {
         int count = 0;
-        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null || !NeedsWake(m) || box.RingState(m.Id)?["incident"] is not null)))
+        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null || !CanWake(m) || box.RingState(m.Id)?["incident"] is not null)))
         {
             RecoverDelivery(message);
             pending.TryAdd(message.Id, Reservations.Now() - 2); count++;
@@ -146,18 +146,21 @@ public sealed class RelayRuntime : IDisposable
         return false;
     }
     private static readonly string[] Workers = ["codex", "antigravity", "claude", "rangement"];
-    public static bool NeedsWake(RelayMessage message)
+    /// <summary>Whether this message is to be woken now: one its asker waits for is queued, and looked at again at each step.</summary>
+    public static bool NeedsWake(RelayMessage message) => CanWake(message) && !BeingWaitedFor(new RelayBox(), message);
+    /// <summary>False for what no wake ever carries: information, the host's messages, an answer to Claude.</summary>
+    public static bool CanWake(RelayMessage message)
     {
         if (message.To is not ("codex" or "antigravity" or "claude") || message.Info || message.Sender == message.To || message.To == RelayPaths.RelayHost() || InstalledApps.Absent().Contains(message.To)) return false;
         if ((RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) || !CodexSpace.AcceptsCreated(message.Created)) return false;
-        if (message.ReplyTo is null) return true;
-        if (message.To == "claude") return false; // A reply goes back to the Claude conversation that asked: its Stop hook (HostRewake) wakes it.
-        var waited = new RelayBox().State("waited");
-        return waited?[message.ReplyTo] is not JsonValue expiry || !expiry.TryGetValue<double>(out double until) || until <= Reservations.Now();
+        return message.ReplyTo is null || message.To != "claude"; // A reply goes back to the Claude conversation that asked: its Stop hook (HostRewake) wakes it.
     }
+    /// <summary>An answer a wait_reply is waiting for. That wait marks it read before it ends: test this first, then IsRead.</summary>
+    public static bool BeingWaitedFor(RelayBox box, RelayMessage message)
+        => message.ReplyTo is string request && box.State("waited")?[request] is JsonValue expiry && expiry.TryGetValue<double>(out double until) && until > Reservations.Now();
     public bool Ring(RelayMessage message)
     {
-        if (!NeedsWake(message)) return false;
+        if (!CanWake(message)) return false;
         pending.TryAdd(message.Id, Reservations.Now()); return true;
     }
     private async Task Run(string name)
@@ -250,6 +253,7 @@ public sealed class RelayRuntime : IDisposable
             if (message is null && box.Exists(pair.Key)) continue; // Held by another program for a moment: looked at again at the next step.
             if (message is null || box.IsRead(message)) { pending.TryRemove(pair.Key, out _); continue; }
             if (message.To != agent || now - pair.Value < 2 || !NeedsWake(message)) continue;
+            if (box.IsRead(message)) { pending.TryRemove(pair.Key, out _); continue; } // Taken by a wait_reply that has just ended.
             if (RelayExpiry.Reason(message, now) is not null) { RelayExpiry.Expire(box, message, now); pending.TryRemove(message.Id, out _); continue; }
             if (agent == "codex") RecoverDelivery(message);
             var ring = box.RingState(message.Id);
@@ -259,7 +263,7 @@ public sealed class RelayRuntime : IDisposable
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
             if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
             {
-                var incident = ring ?? new(); incident["incident"] = attempt >= 3 ? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
+                var incident = ring ?? new(); incident["incident"] = attempt >= 3 ? ring?["failure"]?.ToString() ?? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
                 box.SetRingState(message.Id, incident); box.Event(message.Id, "incident", new() { ["reason"] = incident["incident"]!.DeepClone() }); pending.TryRemove(message.Id, out _); continue;
             }
             ready.Add(message);
@@ -481,8 +485,17 @@ public sealed class RelayRuntime : IDisposable
     private void HaltFailedCodexTurns()
     {
         foreach (var (thread, ids, reason) in AppAutomation.TakeFailedCodexTurns())
-            foreach (var message in ids.Select(box.Get).OfType<RelayMessage>().Where(m => !m.Info && !box.Replies(m.Id).Any(r => r.Sender == "codex") && !box.HasEvent(m.Id, McpServer.CancelledKind) && McpServer.HaltedReason(box, m) is null))
+        {
+            var messages = ids.Select(box.Get).OfType<RelayMessage>().ToList();
+            // Nothing is owed after an answer: the topic keeps its chat, and an unread one is woken again, three times at most.
+            foreach (var answer in messages.Where(m => m.IsAnswer && !box.IsRead(m)))
+            {
+                var ring = box.RingState(answer.Id) ?? new(); ring["failure"] = reason; box.SetRingState(answer.Id, ring);
+                Journal.Note(answer.Sender, "tour", "codex", "✗", null, reason, answer.Id, "app-server");
+            }
+            foreach (var message in messages.Where(m => !m.Info && m.ReplyTo is null && !box.Replies(m.Id).Any(r => r.Sender == "codex") && !box.HasEvent(m.Id, McpServer.CancelledKind) && McpServer.HaltedReason(box, m) is null))
                 HaltCodex(message, thread, reason, "app-server", dropChat: true);
+        }
     }
     private void HaltCodex(RelayMessage message, string? id, string reason, string via, bool dropChat)
     {
@@ -497,7 +510,8 @@ public sealed class RelayRuntime : IDisposable
         var chats = AppSessions.CodexChats();
         var recent = box.AddressedTo("codex", Reservations.Now() - 6 * 3600).Where(m => CodexSpace.AcceptsCreated(m.Created) && (RelayPaths.RelayHost() == "all" || m.Sender == RelayPaths.RelayHost())).ToList();
         var latest = recent.SelectMany(m => box.Events(m.Id)).Where(e => e["kind"]?.ToString() == "réveil" && e["conversation"] is not null).GroupBy(e => e["conversation"]!.ToString()).ToDictionary(g => g.Key, g => g.Max(e => e["tried_at"]?.GetValue<double>() ?? AppSessions.Epoch(e["at"]?.ToString()) ?? 0));
-        foreach (var message in recent.Where(m => !m.Info && !box.Replies(m.Id).Any(r => r.Sender == "codex") && McpServer.HaltedReason(box, m) is null))
+        // Only a request is owed a reply: a turn that read an answer and ended is complete, and its topic keeps its chat.
+        foreach (var message in recent.Where(m => !m.Info && m.ReplyTo is null && !box.Replies(m.Id).Any(r => r.Sender == "codex") && McpServer.HaltedReason(box, m) is null))
         {
             var events = box.Events(message.Id);
             if (!box.IsRead(message) && !events.Any(e => e["kind"]?.ToString() == "en cours")) continue;

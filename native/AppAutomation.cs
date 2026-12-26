@@ -11,6 +11,13 @@ namespace NexusRelay;
 /// </summary>
 public static partial class AppAutomation
 {
+    public static string WakeText(IEnumerable<RelayMessage> messages)
+    {
+        var all = messages.ToList();
+        string text = WakeText(all.Select(m => m.Id)), answers = string.Join(", ", all.Where(m => m.IsAnswer).Select(m => m.Id));
+        // The relay refuses a reply to an answer.
+        return answers.Length == 0 ? text : text + RelayPaths.Tr($" Answer to a request of yours, not to be replied to: {answers}.", $" Réponse à une demande de ta part, à laquelle on ne répond pas : {answers}.");
+    }
     public static string WakeText(IEnumerable<string> ids)
     {
         string target = string.Join(", ", ids.Select(id => $"read(id=\"{id}\")"));
@@ -142,7 +149,7 @@ public static partial class AppAutomation
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
             var space = CodexSpace.Configured();
             string workspace = space["path"]!.ToString();
-            string text = WakeText(messages.Select(m => m.Id));
+            string text = WakeText(messages);
             string? topic = messages.FirstOrDefault()?.Topic;
             string? existing = topic is null ? null : box.TopicState(topic, "codex")?["conversation"]?.ToString();
             if (existing is not null && CodexTurnRunning(existing)) return AppTransport.Result("deferred", "Topic chat is still working");
@@ -196,6 +203,17 @@ public static partial class AppAutomation
         finally { AppTransport.Locks["codex"].Release(); }
     }
 
+    /// <summary>How long a topic's chat is kept for something still to come: a request its peer read and never answered
+    /// must not keep it for good.</summary>
+    public const double ExpectingSeconds = 72 * 3600.0;
+    /// <summary>Whether the topic's chat still has a message to receive, or a request of its own without an answer: archived,
+    /// the answer opened an empty chat that knew nothing of the question.</summary>
+    private static bool CodexExpects(RelayBox box, string topic, double now)
+        => box.TopicMessages(topic).Any(m => !m.Info && now - (AppSessions.Epoch(m.Created) ?? 0) < ExpectingSeconds && (m.To == "codex"
+            ? !box.IsRead(m) && RelayRuntime.CanWake(m) && box.RingState(m.Id)?["incident"] is null
+            : m.Sender == "codex" && m.ReplyTo is null && !box.HasEvent(m.Id, McpServer.CancelledKind) && RelayExpiry.Event(box, m) is null
+                && McpServer.GivenUpReason(box, m) is null && !box.Replies(m.Id).Any(r => r.Sender == m.To)));
+
     /// <summary>
     /// Archives the relay's finished Codex chats (topic idle for 12 h, last turn completed) through the app server's
     /// <c>thread/archive</c>. Only conversations this mailbox owns; <paramref name="archive"/> replaces the server in tests.
@@ -215,6 +233,7 @@ public static partial class AppAutomation
                 if (topic is null) continue; // Only conversations owned by this mailbox may be archived.
                 if (CodexTurnRunning(chat.Id) || !box.TopicIdle(topic, Reservations.Now(), 12 * 3600)) continue;
                 if (AppSessions.CodexTurn(AppSessions.CodexJournal(chat.Path) ?? chat.Path) is not { Finished: true, At: double at } || Reservations.Now() - at < 10) continue;
+                if (box.TopicState(topic, "codex")?["conversation"]?.ToString() == chat.Id && CodexExpects(box, topic, Reservations.Now())) continue;
                 due.Add(chat);
             }
             if (due.Count == 0) return AppTransport.Result("nothing");
@@ -276,7 +295,7 @@ public static partial class AppAutomation
                 var left = new JsonArray();
                 foreach (string old in retired.Select(n => n?.ToString()).OfType<string>().Distinct().Where(o => RelayPaths.IsConversationId(o) && RelayPaths.ConversationAlive(o)))
                 {
-                    if (old == id) { left.Add((JsonNode?)old); continue; }
+                    if (old == id || box.Unread("antigravity").Any(m => NativeSidecar.RefusedBy(box, m) == old)) { left.Add((JsonNode?)old); continue; }
                     bool Ready() => AntigravityTidyReady(box, topic, true, AppSessions.AntigravityTurn(old), Reservations.Now());
                     if (ArchiveAntigravity(old, Ready, archive) == "archived") archived++;
                     else left.Add((JsonNode?)old);

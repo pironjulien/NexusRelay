@@ -25,6 +25,8 @@ public sealed record RelayMessage(
     JsonObject? Extra = null)
 {
     public JsonObject ExtraObj => Extra ?? new JsonObject();
+    /// <summary>What a peer answered to a request; an information note is not one, even when it names the request.</summary>
+    public bool IsAnswer => ReplyTo is not null && !Info;
 
     public JsonObject ToJson()
     {
@@ -129,7 +131,7 @@ public sealed partial class RelayBox
             throw new RelayError(RelayPaths.Tr($"{name} already exists", $"{name} existe déjà"));
         }
         var tmp = Path.Join(dir, $".{Path.GetFileName(path)}.{RandomHex(4)}.tmp");
-        File.WriteAllText(tmp, data.ToJsonString(JsonOptions), Utf8NoBom);
+        WriteFlushed(tmp, data);
         MoveIntoPlace(tmp, path, overwrite: false);
     }
 
@@ -163,12 +165,16 @@ public sealed partial class RelayBox
         var dir = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(dir);
         var tmp = Path.Join(dir, $".{Path.GetFileName(path)}.{RandomHex(4)}.tmp");
-        using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            stream.Write(Utf8NoBom.GetBytes(data.ToJsonString(JsonOptions)));
-            stream.Flush(flushToDisk: true);
-        }
+        WriteFlushed(tmp, data);
         MoveIntoPlace(tmp, path, overwrite: true);
+    }
+
+    /// <summary>On the disk before it is renamed: after a power cut, the new name could otherwise hold an empty file.</summary>
+    private static void WriteFlushed(string tmp, JsonNode data)
+    {
+        using var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(Utf8NoBom.GetBytes(data.ToJsonString(JsonOptions)));
+        stream.Flush(flushToDisk: true);
     }
 
     /// <summary>The file's JSON object; null when there is no such file or it cannot be read. A file held for a moment by
