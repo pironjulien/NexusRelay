@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.6] - 2026-12-26
+
 ### Fixed
 - A client that broke its connection before the daemon had accepted it ended the whole daemon, and with it every wait in
   progress. Only that connection is dropped now.
@@ -1486,7 +1488,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...HEAD
+[1.23.6]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...v1.23.6
 [1.23.5]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...v1.23.5
 [1.23.4]: https://github.com/pironjulien/NexusRelay/compare/v1.23.3...v1.23.4
 [1.23.3]: https://github.com/pironjulien/NexusRelay/compare/v1.23.2...v1.23.3
