@@ -964,8 +964,8 @@ public sealed partial class McpServer
         {
             string ids = string.Join(", ", owed.TakeLast(10));
             res["hidden"] = string.Join(" ; ", new[] { res["hidden"]?.ToString(), RelayPaths.Tr(
-                $"{owed.Count} reply(ies) kept for the conversation that asked: {ids} (read(id) shows one)",
-                $"{owed.Count} réponse(s) gardée(s) pour la conversation qui a demandé : {ids} (read(id) en montre une)") }.OfType<string>());
+                $"{owed.Count} reply(ies) kept for the conversation that asked: {ids} (read(id) shows one; read by a sub-agent, it no longer goes to its conversation)",
+                $"{owed.Count} réponse(s) gardée(s) pour la conversation qui a demandé : {ids} (read(id) en montre une ; lue par une sous-tâche, elle ne va plus à sa conversation)") }.OfType<string>());
         }
         return res;
     }
