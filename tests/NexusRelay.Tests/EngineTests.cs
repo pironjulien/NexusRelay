@@ -491,11 +491,11 @@ public sealed class EngineTests : IDisposable
         var unfinished = box.Post("claude", "antigravity", "Await reply before archiving", "tidy-proof");
         box.SetTopicState(unfinished.Topic, "closed", new() { ["closed"] = true });
         double now = Reservations.Now();
-        Assert.False(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, false, new(true, now - 20), now));
+        Assert.False(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, false, new(true, now - 20), now, "chat"));
         box.MarkRead(unfinished); box.Post("antigravity", "claude", "Reply", unfinished.Topic, replyTo: unfinished.Id);
-        Assert.True(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, false, new(true, now - 20), now));
-        Assert.False(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 20), now));
-        Assert.True(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 7201), now));
+        Assert.True(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, false, new(true, now - 20), now, "chat"));
+        Assert.False(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 20), now, "chat"));
+        Assert.True(AppAutomation.AntigravityTidyReady(box, unfinished.Topic, true, new(false, now - 7201), now, "chat"));
         string temp = iso.Root;
         box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["relay"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["child"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["parent"] = new JsonObject { ["verified"] = true, ["workspace"] = temp } } });
         Assert.True(CodexSpace.Owns(new("relay", "", temp, false, false), box));

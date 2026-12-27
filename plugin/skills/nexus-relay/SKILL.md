@@ -60,8 +60,8 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
 - One conversation per topic in Codex and Antigravity, kept from one request to the next (context, cache). A topic is
   a PROJECT (`relay` for NexusRelay, `nexuswindows` for the NexusWindows tools…), never a subtask, a trial or a
   review: same project, same `topic`, like your conversation with the user; a new `topic` only when the project really
-  changes. `close(topic)` closes a finished topic (its conversations are archived); without close, they are archived
-  after 12 h without messages; a `send` reopens it.
+  changes. `close(topic)` closes a finished topic (its conversations are archived); without close, one that only brought
+  answers goes once they are read, one that was asked something an hour after its last turn; a `send` opens another.
 - `status()`: unread messages, recent wake-ups, doorbell threads (stuck?), Codex link (its app server), Antigravity sidecar; `failures`:
   the last 20 failed wakes and worker errors (kept when the next wake succeeds); `logs`: the paths of the logs that exist
   (daemon output, journal, hook lines that could not start the engine). Look there first when something went wrong.

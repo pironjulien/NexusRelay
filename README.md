@@ -130,8 +130,9 @@ flowchart LR
 2. The daemon rings the recipient with a short note that only cites the message id, never its content: Codex gets a
    chat in its explicitly configured execution workspace, Antigravity gets it through the relay's sidecar.
 3. The recipient calls `read(id)` and answers with `reply(id, text)`. Claude waits with `wait_reply(id)`.
-4. Once the exchange is over and the agent's turn has been finished for 10 s, its conversation is archived (never
-   deleted).
+4. The conversation is archived (never deleted) by itself: 10 s after its turn when it only brought answers, now read; an
+   hour after its last turn when it was asked something, so that a follow-up finds it; 12 hours when a message it sent
+   may still be answered.
 
 The default `host` is `all`: Claude, Codex and Antigravity are equal and each can initiate exchanges and receive
 peer requests. The installer selects `all` when at least two AI apps are present. An explicitly configured
@@ -361,8 +362,8 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 - Codex is never restarted and its window never touched: a wake is a turn the relay starts in its own Codex thread
   through Codex's app server, run by the engine of the installed Codex app (Microsoft Store package only), with your
   usual Codex settings. Nobody answers there: an approval Codex would ask is declined, a question gets no answer.
-- Only conversations the relay started in its own workspace are archived (through the app server), only once the
-  agent's turn has been over for 10 s.
+- Only conversations the relay started in its own workspace are archived (through the app server), never
+  during a turn.
 - An uncertain delivery to Antigravity is reported as such and never replayed.
 - Antigravity needs no debugging port: messages go through its official `agentapi`, and finished relay conversations
   are archived through its official Conversation API (`ConversationService`, Antigravity 2.35.0 and later) by the

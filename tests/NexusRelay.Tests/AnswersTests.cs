@@ -207,6 +207,55 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal(["chat-answered", "chat-given-up", "chat-replaced", "chat-too-old"], archived.Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData("answer", 20, true)]          // it only brought an answer, read: at once, though its topic goes on
+    [InlineData("answer", 5, false)]
+    [InlineData("unread", 7200, false)]
+    [InlineData("answer, user", 20, false)]   // the user wrote there since: an hour
+    [InlineData("answer, user", 3700, true)]
+    [InlineData("request", 3000, false)]      // asked something: an hour, for a follow-up
+    [InlineData("request", 3700, true)]
+    [InlineData("answer, note", 3700, false)] // a note it sent may still be answered, in this very chat
+    [InlineData("answer, note", 46000, true)]
+    public void A_codex_chat_is_archived_by_what_it_brought_while_its_topic_goes_on(string what, double endedAgo, bool gone)
+    {
+        var box = iso.Box();
+        Chats(box, endedAgo, ("chat", "vivant"));
+        bool request = what == "request";
+        var asked = box.Post("codex", "claude", "Question", "vivant");
+        var brought = request ? box.Post("claude", "codex", "Demande", "vivant") : box.Post("claude", "codex", "Réponse", "vivant", replyTo: asked.Id);
+        if (request) box.Post("claude", "codex", "Réponse", "vivant", replyTo: asked.Id);
+        box.Event(brought.Id, "réveil", new() { ["conversation"] = "chat" });
+        foreach (var m in box.Unread("codex")) if (what != "unread") box.MarkRead(m);
+        if (request) box.Post("codex", "claude", "Fait", "vivant", replyTo: brought.Id);
+        void Typed(string text) => File.AppendAllText(Path.Join(iso.Root, "chat.jsonl"), new JsonObject { ["type"] = "response_item", ["payload"] = new JsonObject { ["type"] = "message", ["role"] = "user", ["content"] = text } }.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n");
+        Typed($"NexusRelay: message from a peer for you, read(id=\"{brought.Id}\").");
+        if (what.EndsWith("user", StringComparison.Ordinal)) Typed("Et la suite ?");
+        if (what.EndsWith("note", StringComparison.Ordinal)) Aged(box, box.Post("codex", "antigravity", "Mission", "vivant", info: true, extra: new() { ["asked_by"] = "chat" }), endedAgo / 3600);
+        box.Post("antigravity", "claude", "Le sujet continue", "vivant");
+        var archived = new List<string>();
+        AppAutomation.TidyCodex(box, id => { archived.Add(id); return true; });
+        Assert.Equal(gone ? ["chat"] : [], archived);
+    }
+
+    [Theory]
+    [InlineData(false, 20, true)]
+    [InlineData(true, 20, false)]
+    [InlineData(true, 3700, true)]
+    public void An_antigravity_conversation_follows_the_same_rule(bool request, double endedAgo, bool gone)
+    {
+        var box = iso.Box(); const string chat = "0f3c2b1a-1111-4222-8333-944455556666";
+        var asked = box.Post("antigravity", "claude", "Question", "vivant");
+        var brought = box.Post("claude", "antigravity", request ? "Demande" : "Réponse", "vivant", replyTo: request ? null : asked.Id);
+        if (request) box.MarkRead(box.Post("claude", "antigravity", "Réponse", "vivant", replyTo: asked.Id));
+        box.Event(brought.Id, "livré", new() { ["conversation"] = chat }); box.MarkRead(brought);
+        if (request) box.Post("antigravity", "claude", "Fait", "vivant", replyTo: brought.Id);
+        string transcript = RelayPaths.TranscriptPath(chat); Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+        File.WriteAllText(transcript, "{\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"content\":\"NexusRelay: read(id=x)\"}\n");
+        double now = Reservations.Now();
+        Assert.Equal(gone, AppAutomation.AntigravityTidyReady(box, "vivant", false, new(true, now - endedAgo), now, chat));
+    }
+
     [Fact]
     public void A_refused_send_leaves_an_answer_to_its_conversation_and_opens_a_new_one_for_a_request()
     {

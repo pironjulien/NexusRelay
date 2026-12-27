@@ -870,14 +870,6 @@ public sealed partial class RelayBox
     public bool TopicClosed(string topic)
         => TopicState(topic, "closed")?["closed"]?.GetValue<bool>() == true;
 
-    public bool TopicIdle(string topic, double nowEpoch, double idleS)
-    {
-        if (TopicClosed(topic))
-            return true;
-        var last = TopicLastAt(topic);
-        return last is not null && (nowEpoch - last.Value) >= idleS;
-    }
-
     public bool TopicFinishedFor(string agent, string topic)
     {
         var agentNorm = RelayPaths.NormalizeParty(agent);

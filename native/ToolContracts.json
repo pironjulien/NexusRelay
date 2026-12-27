@@ -110,7 +110,7 @@
   },
   {
     "name": "close",
-    "description": "Close a topic (host only): its Codex and Antigravity conversations are archived (never deleted) once their\nturn is over and the user is out of the app; its open incidents leave status (track keeps them). A new send on\nthis topic reopens it in a fresh conversation. Without close, a topic conversation is archived after 12 h\nwithout messages.\n\nArgs:\n    topic: the topic to close.\n",
+    "description": "Close a topic (host only): its Codex and Antigravity conversations are archived (never deleted) once their\nturn is over and the user is out of the app; its open incidents leave status (track keeps them). A new send on\nthis topic reopens it in a fresh conversation. Without close, a conversation is archived once\nthe answers it brought are read, or an hour after its last turn when it was asked something.\n\nArgs:\n    topic: the topic to close.\n",
     "inputSchema": {
       "properties": {
         "topic": {

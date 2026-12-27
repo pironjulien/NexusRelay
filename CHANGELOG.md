@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.1] - 2026-12-27
+
+### Changed
+- The relay's chats in Codex and Antigravity put themselves away much sooner, each on its own, even while its topic goes on
+  (it was 12 hours after the topic's last message, so a busy topic kept them all day):
+  - one that only brought answers: archived 10 s after its turn, once they are read;
+  - one that was asked something: an hour after its last turn, so that a follow-up finds it with its memory;
+  - one that sent a message which may still be answered: 12 hours, since the answer comes back to that very chat.
+  Archived, never deleted. A chat you wrote in yourself is kept an hour after its last turn.
+
 ## [1.24.0] - 2026-12-27
 
 ### Added
@@ -1548,7 +1558,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...HEAD
+[1.24.1]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...v1.24.1
 [1.24.0]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...v1.24.0
 [1.23.7]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...v1.23.7
 [1.23.6]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...v1.23.6

@@ -218,6 +218,18 @@ public static partial class AppSessions
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
+    /// <summary>Whether the last message typed in a chat is the relay's: false when the user wrote there since, or when nothing tells.</summary>
+    public static bool RelayWroteLast(string journal, string typed)
+    {
+        try
+        {
+            using var reader = OpenJournal(journal);
+            string? last = null;
+            while (reader.ReadLine() is string line) if (line.Contains(typed, StringComparison.Ordinal)) last = line;
+            return last?.Contains("NexusRelay", StringComparison.Ordinal) == true && last.Contains("read(id=", StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
     public static AppTurn AntigravityTurn(string conversation)
     {
         if (!RelayPaths.IsConversationId(conversation)) return new(false, null);

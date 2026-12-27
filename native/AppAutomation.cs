@@ -370,8 +370,20 @@ public static partial class AppAutomation
                 ? !box.IsRead(m) && RelayRuntime.CanWake(m) && box.RingState(m.Id)?["incident"] is null
                 : m.Sender == "codex" && m.AskedBy is null && AnswerReturn.Open(box, m)));
 
+    /// <summary>Seconds a relay chat is kept after its last turn, whatever else its topic does. It only brought answers, now read: 10 s.
+    /// It was asked something: an hour, so that a follow-up finds it with its memory. It sent a message, a note included, that may
+    /// still be answered: 12 h, since that answer comes back to this very chat and an archived one could not take it.</summary>
+    public static double KeptSeconds(RelayBox box, string agent, string topic, string chat, Func<bool> relayWroteLast, double now)
+    {
+        if (box.TopicClosed(topic)) return 10;
+        if (box.SentBy(agent, now - RelayExpiry.MaxAgeSeconds).Any(m => m.ReplyTo is null && (m.AskedBy ?? (m.Topic == topic ? chat : null)) == chat && !box.Replies(m.Id).Any(r => r.Sender == m.To)))
+            return RelayExpiry.MaxAgeSeconds;
+        var brought = box.TopicMessages(topic).Where(m => m.To == agent && box.Events(m.Id).Any(e => e["conversation"]?.ToString() == chat)).ToList();
+        return brought.Count > 0 && brought.All(m => m.IsAnswer && box.IsRead(m)) && relayWroteLast() ? 10 : 3600;
+    }
+
     /// <summary>
-    /// Archives the relay's finished Codex chats (topic idle for 12 h, last turn completed) through the app server's
+    /// Archives the relay's finished Codex chats (<see cref="KeptSeconds"/> after their last completed turn) through the app server's
     /// <c>thread/archive</c>. Only conversations this mailbox owns; <paramref name="archive"/> replaces the server in tests.
     /// </summary>
     public static JsonObject TidyCodex(RelayBox box, Func<string, bool>? archive = null)
@@ -387,8 +399,11 @@ public static partial class AppAutomation
             {
                 string? topic = box.State("codex-owned")?["threads"]?[chat.Id]?["topic"]?.ToString() ?? box.All().Select(m => m.Topic).Distinct().FirstOrDefault(t => CodexSlots(box, t).Any(s => box.TopicState(t, s)?["conversation"]?.ToString() == chat.Id));
                 if (topic is null) continue; // Only conversations owned by this mailbox may be archived.
-                if (CodexTurnRunning(chat.Id) || !box.TopicIdle(topic, Reservations.Now(), 12 * 3600)) continue;
-                if (AppSessions.CodexTurn(AppSessions.CodexJournal(chat.Path) ?? chat.Path) is not { Finished: true, At: double at } || Reservations.Now() - at < 10) continue;
+                if (CodexTurnRunning(chat.Id)) continue;
+                string journal = AppSessions.CodexJournal(chat.Path) ?? chat.Path;
+                double now = Reservations.Now();
+                if (AppSessions.CodexTurn(journal) is not { Finished: true, At: double at } || now - at < 10) continue; // The cheap test first.
+                if (now - at < KeptSeconds(box, "codex", topic, chat.Id, () => AppSessions.RelayWroteLast(journal, "\"role\":\"user\""), now)) continue;
                 if (CodexSlots(box, topic).Any(s => box.TopicState(topic, s)?["conversation"]?.ToString() == chat.Id && CodexExpects(box, topic, s, Reservations.Now()))) continue;
                 due.Add(chat);
             }
@@ -419,11 +434,11 @@ public static partial class AppAutomation
         if (box.State("codex-tidy")?["reason"]?.ToString() != reason) Console.Error.WriteLine($"codex tidy-up: {reason}");
         return AppTransport.Result("failed", reason);
     }
-    public static bool AntigravityTidyReady(RelayBox box, string topic, bool retired, AppTurn turn, double now)
+    public static bool AntigravityTidyReady(RelayBox box, string topic, bool retired, AppTurn turn, double now, string chat)
     {
         if (retired) return turn.Finished || turn.At is null || now - turn.At >= 7200;
-        if (!box.TopicIdle(topic, now, 12 * 3600) || !box.TopicFinishedFor("antigravity", topic)) return false; // The cheap test first.
-        return turn.At is not null && (now - turn.At >= 7200 || turn.Finished && now - turn.At >= 10);
+        if (turn.At is not double at || now - at < (turn.Finished ? 10 : 7200) || !box.TopicFinishedFor("antigravity", topic)) return false; // The cheap tests first.
+        return now - at >= KeptSeconds(box, "antigravity", topic, chat, () => AppSessions.RelayWroteLast(RelayPaths.TranscriptPath(chat), "\"type\":\"USER_INPUT\""), now);
     }
     // Archiving goes through Antigravity's official Conversation API, never its interface: nothing is clicked, so the
     // user's own use of Antigravity no longer postpones it.
@@ -454,7 +469,7 @@ public static partial class AppAutomation
                 foreach (string old in retired.Select(n => n?.ToString()).OfType<string>().Distinct().Where(o => RelayPaths.IsConversationId(o) && RelayPaths.ConversationAlive(o)))
                 {
                     if (current.Any(c => c.Id == old) || box.Unread("antigravity").Any(m => NativeSidecar.RefusedBy(box, m) == old) || AnswerReturn.Expects(box, "antigravity", old, Reservations.Now())) { left.Add((JsonNode?)old); continue; }
-                    bool Ready() => AntigravityTidyReady(box, topic, true, AppSessions.AntigravityTurn(old), Reservations.Now());
+                    bool Ready() => AntigravityTidyReady(box, topic, true, AppSessions.AntigravityTurn(old), Reservations.Now(), old);
                     if (ArchiveAntigravity(old, Ready, archive) == "archived") archived++;
                     else left.Add((JsonNode?)old);
                 }
@@ -463,7 +478,7 @@ public static partial class AppAutomation
                 {
                     if (id is null || !RelayPaths.IsConversationId(id) || !RelayPaths.ConversationAlive(id)) continue;
                     if (box.TopicState(topic, "agy_archived" + suffix)?["conversation"]?.ToString() == id) continue;
-                    bool Eligible() => AntigravityTidyReady(box, topic, false, AppSessions.AntigravityTurn(id), Reservations.Now());
+                    bool Eligible() => AntigravityTidyReady(box, topic, false, AppSessions.AntigravityTurn(id), Reservations.Now(), id);
                     if (!Eligible() || AnswerReturn.Expects(box, "antigravity", id, Reservations.Now())) continue;
                     string outcome = ArchiveAntigravity(id, Eligible, archive);
                     if (outcome == "archived") { archived++; box.SetTopicState(topic, "agy_archived" + suffix, new() { ["conversation"] = id, ["at"] = RelayBox.NowIso(), ["status"] = "archived" }); }
