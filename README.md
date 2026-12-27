@@ -165,7 +165,8 @@ the effective setting.
 **Where an answer goes.** Back to the conversation that asked, or it stays unread and visible: never to another one.
 Claude: through its Stop hook, up to 12 hours after the turn, as long as Claude stays open. Codex: through Codex's own message queue, once the turn is
 over; a closed conversation gets it when you open it. Antigravity: through the relay's sidecar, for your own conversations
-only once `antigravity_return` is on. `track(id)` and `status()` say where an answer waits; the conversation that asked
+only once `antigravity_return` is on. Eight such automatic returns an hour at most to one Codex
+or Antigravity conversation; new requests are not limited. `track(id)` and `status()` say where an answer waits; the conversation that asked
 also gets it at its next relay call (not a Codex or Claude sub-agent's, which must name it). An app that does not say which conversation calls (`conversation_ids` in `status()`)
 keeps the topic's room, and `send` says so. Tried in the three real apps on 27/12/2026 (Codex to Antigravity,
 Antigravity to Codex, Claude to Codex). **Not tried there**: Claude closed while it waits, and an answer that arrives while a Codex sub-agent works.

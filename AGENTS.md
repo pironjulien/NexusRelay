@@ -102,7 +102,7 @@ These rules apply to Claude, Codex and Antigravity alike.
   `sessionId` with each MCP call (a sub-agent's is its root conversation, a fork's its own: measured on 0.180.0-alpha.5.1);
   Claude's comes from the PreToolUse note, so the plugin's matcher covers every relay tool; a sub-agent (Codex: `threadId`
   other than `sessionId`; Claude: `agent_id` in the hook's input) is handed no answer it did not name. Claude Code gives its
-  hooks its pid (`CLAUDE_PID`, undocumented, like the rest checked by `ClaudeFormatTests` on 2.1.358): the 12-hour Stop hook
+  hooks its pid (`CLAUDE_PID`, documented; it and the rest are checked by `ClaudeFormatTests` on 2.1.358): the 12-hour Stop hook
   ends with it, since writing to a closed Claude raises no error. Antigravity's
   `root_conversation_id` arrives from the app and names the conversation that calls (27/12/2026, the user's own one).
   On a user's Codex conversation the relay calls `thread/queue/add`, `update`, `list` and `delete` only, never `thread/resume`,
@@ -112,6 +112,11 @@ These rules apply to Claude, Codex and Antigravity alike.
   Claude closed while it waits, an answer that arrives while a Codex sub-agent works.
 - `test.ps1` runs the engine without Native AOT: a collection expression into a `JsonArray` (`[new JsonObject …]`) passed all
   tests and failed the release build (27/12/2026). Before a release, `install.ps1 -PrepareOnly` builds it and changes nothing.
+- Codex's message queue (`thread/queue`) is experimental in its app server: before a release, run `test.ps1` with
+  `NEXUS_RELAY_TEST_CODEX_ENGINE=1`, or its two checks on the installed engine are skipped (empty home, no account).
+- Compared on 27/12/2026 with what exists (cross-agent, agmsg, agent-bus, Swarm Bridge, Agent Msg Delivery, session-dial, Codex's
+  plugin for Claude Code, A2A, ACP): nothing covers the three desktop apps without headless CLIs. What would replace a part:
+  MCP events in the Claude app and in Bypass; `codex queue --resume` once it works with the Codex app.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.

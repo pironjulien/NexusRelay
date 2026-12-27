@@ -40,6 +40,13 @@ public static partial class AppSessions
             if (pause is null) Thread.Sleep(100); else pause();
         }
     }
+    /// <summary>Codex's database under another name reads as no chat at all, which is no error: said here, as a warning.</summary>
+    public static void CheckCodexDatabase()
+    {
+        if (!Directory.Exists(CodexHome) || File.Exists(System.IO.Path.Join(CodexHome, "state_5.sqlite"))) return;
+        if (Directory.EnumerateFiles(CodexHome, "state_*.sqlite").Select(System.IO.Path.GetFileName).Max(StringComparer.Ordinal) is string other)
+            throw new RelayError($"Codex keeps its chats in {other}, which this relay does not read: its chats are neither found again nor archived. Update NexusRelay.");
+    }
     private sealed class PassingSqliteError(string message) : Exception(message);
     /// <summary>The error of a failed SQLite call: a passing one (5 BUSY, 6 LOCKED, 10 IOERR, extended codes included) or a refusal saying what failed.</summary>
     private static Exception Failed(nint handle, int code, string what)

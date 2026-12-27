@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.2] - 2026-12-27
+
+### Fixed
+- Codex asked something, which itself asks another agent and ends its turn to wait, is no longer declared failed five seconds
+  later ("Turn ended without a Relay reply"): the answer starts it again and its own reply still counts. A turn that really
+  fails is closed at once as before, and a question left without an answer holds this for 12 hours at most.
+- An Antigravity conversation in a state the relay does not know was taken for a busy one, for good and without a word: its
+  answer now says why it waits (`track`) and is tried again.
+- When a Codex update keeps its chats in a database of another name, the relay found no chat at all and said nothing: `status`
+  and health now warn of it. Nothing stops for it.
+
 ## [1.24.1] - 2026-12-27
 
 ### Changed
@@ -1558,7 +1569,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...HEAD
+[1.24.2]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...v1.24.2
 [1.24.1]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...v1.24.1
 [1.24.0]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...v1.24.0
 [1.23.7]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...v1.23.7

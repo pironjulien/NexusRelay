@@ -66,6 +66,52 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Null(box.TopicState("asked", "codex")?["conversation"]);
     }
 
+    [Theory]
+    [InlineData("waiting", false)]    // Codex asked Antigravity, then ended its turn to wait
+    [InlineData("answered", false)]   // the answer is there and is about to start it again
+    [InlineData("done", true)]        // answer read, and still no reply: closed
+    [InlineData("forgotten", true)]   // asked, read, and nothing for 13 hours
+    [InlineData("failed", true)]      // the turn failed: closed with Codex's reason, whatever it waits for
+    public void A_codex_that_waits_for_another_agent_is_not_said_to_have_failed(string what, bool halted)
+    {
+        var box = iso.Box();
+        Chats(box, 30, ("chat", "delegue"));
+        var request = box.Post("claude", "codex", "Demande", "delegue");
+        box.Event(request.Id, "réveil", new() { ["status"] = "started", ["conversation"] = "chat", ["tried_at"] = Reservations.Now() - 40 }); box.MarkRead(request);
+        var asked = box.Post("codex", "antigravity", "Sous-question", "delegue", extra: new() { ["asked_by"] = "chat" }); box.MarkRead(asked);
+        if (what == "forgotten")   // the age of a sent message is read from its file's name
+        {
+            string file = Directory.EnumerateFiles(Path.Join(box.Root, "messages"), asked.Id + ".*.json").Single(), old = DateTime.UtcNow.AddHours(-13).ToString("yyyyMMddTHHmmssfff", System.Globalization.CultureInfo.InvariantCulture) + asked.Id[18..];
+            File.WriteAllText(file.Replace(asked.Id, old, StringComparison.Ordinal), File.ReadAllText(file).Replace(asked.Id, old, StringComparison.Ordinal)); File.Delete(file);
+        }
+        if (what is "answered" or "done")
+        {
+            var answer = box.Post("antigravity", "codex", "Réponse", "delegue", replyTo: asked.Id, extra: new() { ["asked_by"] = "chat" });
+            if (what == "done") box.MarkRead(answer);
+        }
+        string journal = Path.Join(iso.Root, "chat.jsonl");
+        if (what == "failed") File.WriteAllText(journal, File.ReadAllText(journal).Replace("\"task_complete\"", "\"task_complete\",\"error\":{\"message\":\"quota\"}", StringComparison.Ordinal));
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated"), () => { });
+        runtime.Housekeep();
+        Assert.Equal(halted, McpServer.HaltedReason(box, request) is not null);
+        Assert.Equal(halted ? null : "chat", box.TopicState("delegue", "codex")?["conversation"]?.ToString());
+    }
+
+    [Fact]
+    public void A_codex_database_under_another_name_is_said_and_stops_nothing()
+    {
+        var box = iso.Box(); Directory.CreateDirectory(iso.CodexHome);
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("deferred", "isolated"), () => { });
+        runtime.Housekeep();
+        Assert.Null(runtime.Health()["warnings"]);   // Codex never opened: nothing to say
+        File.WriteAllText(Path.Join(iso.CodexHome, "state_6.sqlite"), "");
+        runtime.Housekeep();
+        Assert.Contains("state_6.sqlite", runtime.Health()["warnings"]!["codex database"]!.ToString(), StringComparison.Ordinal);
+        File.WriteAllText(Path.Join(iso.CodexHome, "state_5.sqlite"), "");
+        try { runtime.Housekeep(); } finally { File.Delete(Path.Join(iso.CodexHome, "state_5.sqlite")); }
+        Assert.Null(runtime.Health()["warnings"]?["codex database"]);
+    }
+
     [Fact]
     public void An_answer_never_expires()
     {

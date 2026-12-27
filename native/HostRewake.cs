@@ -31,8 +31,8 @@ public static partial class HostRewake
     /// <summary>The user's prompt resets the count: the notice hook (UserPromptSubmit) leaves this mark.</summary>
     public static string PromptMark(RelayBox box, string session) => Path.Join(box.Root, "rewake", session + ".prompt");
 
-    /// <summary>Whether the Claude Code process that started this hook has ended (CLAUDE_PID, which it gives its hooks:
-    /// undocumented, checked by ClaudeFormatTests). The hook outlives it and its output then reaches nobody, without an error.
+    /// <summary>Whether the Claude Code process that started this hook has ended (CLAUDE_PID, which it gives its hooks,
+    /// checked by ClaudeFormatTests too). The hook outlives it and its output then reaches nobody, without an error.
     /// Without the variable, never.</summary>
     private static Func<bool> ClaudeClosed()
     {

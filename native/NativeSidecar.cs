@@ -159,7 +159,9 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         {
             var (archived, run) = AntigravityConversations.Look(asker);
             if (archived) return Kept("the Antigravity conversation that asked is archived");
-            if (run != "RUN_STATE_IDLE") { busy[asker] = now; return null; }
+            if (run is "RUN_STATE_RUNNING" or "RUN_STATE_CANCELLING") { busy[asker] = now; return null; }
+            // Another name would read as busy for good, without a word.
+            if (run != "RUN_STATE_IDLE") return Kept($"Antigravity gives this conversation a state the relay does not know ({run ?? "none"})");
         }
         catch (AntigravityRefusal e) when (e.Absent)
         {

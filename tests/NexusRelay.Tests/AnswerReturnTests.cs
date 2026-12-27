@@ -441,6 +441,8 @@ public sealed class AnswerReturnTests : IDisposable
         Assert.True(app.Looked.Count <= 1); Assert.Empty(app.Runs); Assert.Empty(app.Created); Assert.False(box.IsRead(answer));
         Assert.Equal(what == "not found", Asker.Gone(box, answer)); Assert.NotNull(Tracked(ask));
         if (what == "not found") { Sidecar(app).Step(); Assert.Single(app.Looked); }   // said once for all
+        if (what == "unnamed state") Assert.Contains("a state the relay does not know (none)", box.Events(answer.Id).Single()["reason"]!.ToString());
+        if (what is "running" or "cancelling") Assert.Empty(box.Events(answer.Id));
         if (what == "archived") Assert.Contains("is archived", box.Events(answer.Id).Single()["reason"]!.ToString());
         Assert.Equal(what == "not found" ? 1 : 0, Tool("inbox", new(), "antigravity", From("antigravity", B))["unread"]!.AsArray().Count);
     }

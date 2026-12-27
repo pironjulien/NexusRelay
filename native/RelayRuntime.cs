@@ -288,10 +288,11 @@ public sealed class RelayRuntime : IDisposable
         Optional("claude session", () => ClaudeReopen.Remember(box));
         if (!InstalledApps.Absent().Contains("codex"))
         {
+            Optional("codex database", AppSessions.CheckCodexDatabase);
             Optional("codex chats", WatchCodex);
             Optional("codex tidy-up", () => box.SetState("codex-tidy", WithAt(AppAutomation.TidyCodex(box))));
         }
-        else { warnings.TryRemove("codex chats", out _); warnings.TryRemove("codex tidy-up", out _); }
+        else { warnings.TryRemove("codex database", out _); warnings.TryRemove("codex chats", out _); warnings.TryRemove("codex tidy-up", out _); }
         Do(() => { if (awake() - purgedAt >= 3600 || purgedAt == 0) { purgedAt = awake(); box.PurgeWorkFiles(); } });
         Do(() => AppAutomation.InterruptSilentTurns());
         Do(() => NativeUpdater.RefreshDue());
@@ -626,6 +627,8 @@ public sealed class RelayRuntime : IDisposable
             string journal = AppSessions.CodexJournal(chat.Path) ?? chat.Path;
             var turn = AppSessions.CodexTurn(journal, since); double now = Reservations.Now();
             string? reason = turn.Finished && turn.At is double ended && now - ended >= 5 ? turn.Error ?? "Turn ended without a Relay reply" : Silent(turn) ? "Turn silent for twenty minutes" : null;
+            // It asked another agent and ended its turn to wait: that answer starts it again, and its own reply may still come.
+            if (reason is not null && turn is { Finished: true, Error: null } && AnswerReturn.Expects(box, "codex", id!, now, RelayExpiry.MaxAgeSeconds)) continue;
             if (reason is null || box.Events(message.Id).Count != events.Count || box.Replies(message.Id).Any(r => r.Sender == "codex") || AppSessions.CodexTurn(journal, since) != turn) continue;
             HaltCodex(message, id, reason, "journal Codex", dropChat: wake["conversation"]?.ToString() == id && latest.GetValueOrDefault(id!) <= since + 3);
         }
