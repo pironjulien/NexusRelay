@@ -169,7 +169,8 @@ only once `antigravity_return` is on. Eight such automatic returns an hour at mo
 or Antigravity conversation; new requests are not limited. `track(id)` and `status()` say where an answer waits; the conversation that asked
 also gets it at its next relay call (not a Codex or Claude sub-agent's, which must name it). An app that does not say which conversation calls (`conversation_ids` in `status()`)
 keeps the topic's room, and `send` says so. Tried in the three real apps on 27/12/2026 (Codex to Antigravity,
-Antigravity to Codex, Claude to Codex). **Not tried there**: Claude closed while it waits, and an answer that arrives while a Codex sub-agent works.
+Antigravity to Codex, Claude to Codex, a Claude session closed while it waits then
+reopened, an answer that arrives while a Codex sub-agent works), once each.
 
 A reply to Claude never goes to the relay session. Claude Code ends a turn after 8 such wakes in a row without a tool
 call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`

@@ -108,8 +108,10 @@ These rules apply to Claude, Codex and Antigravity alike.
   On a user's Codex conversation the relay calls `thread/queue/add`, `update`, `list` and `delete` only, never `thread/resume`,
   `turn/start` nor `thread/queue/start`: Codex does not remove duplicates, hence one claim per attempt, and an uncertain add
   is settled by the list, then by the journal. On a user's Antigravity conversation, `GetConversation` and one `send-message` only:
-  no transcript nor database. Off by default (`antigravity_return`), tried once in the real app. Not tried in the real apps:
-  Claude closed while it waits, an answer that arrives while a Codex sub-agent works.
+  no transcript nor database. Off by default (`antigravity_return`), tried once in the real app. Also tried once in
+  the real apps (27/12/2026): a Claude session closed while it waits (hook gone in 10 s, answer unread, announced at the next
+  prompt), an answer that arrives while a Codex sub-agent works (given to the parent only). Codex launches a sub-agent only when
+  the user asks for it, never on a peer's word.
 - `test.ps1` runs the engine without Native AOT: a collection expression into a `JsonArray` (`[new JsonObject …]`) passed all
   tests and failed the release build (27/12/2026). Before a release, `install.ps1 -PrepareOnly` builds it and changes nothing.
 - Codex's message queue (`thread/queue`) is experimental in its app server: before a release, run `test.ps1` with
