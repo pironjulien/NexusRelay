@@ -94,8 +94,9 @@ These rules apply to Claude, Codex and Antigravity alike.
   without a decision writes the trust itself, hence `config/read` first (`NEXUS_RELAY_TEST_CODEX_ENGINE=1` checks it on the
   installed engine, empty home, no account). Claude: a hook's input is the same for a typed prompt and for one a local
   program writes to the session's pipe without the `<cross-session-message>` wrapper (seen on 2.1.358): only the
-  wrapper tells "relay here" from a peer's text. Not tried in the real apps: any of the three project wakes, the
-  form of Antigravity's `workspace_paths` and `root_conversation_id`, its sidecar creating a conversation in another project.
+  wrapper tells "relay here" from a peer's text. Tried in the real apps (27/12/2026, `repo` given): Codex's
+  project wake, Antigravity's sidecar creating a conversation in another project. Not tried: Claude's project wake, the form
+  of Antigravity's `workspace_paths`.
 - Who gets an answer (`Asker.cs`, `AnswerReturn.cs`): `extra.asked_by`, the asking conversation's id, copied from the request
   to its replies. Known asker: that conversation or nobody, never a room; unknown: the topic's room. Codex sends
   `sessionId` with each MCP call (a sub-agent's is its root conversation, a fork's its own: measured on 0.180.0-alpha.5.1);
@@ -103,11 +104,14 @@ These rules apply to Claude, Codex and Antigravity alike.
   other than `sessionId`; Claude: `agent_id` in the hook's input) is handed no answer it did not name. Claude Code gives its
   hooks its pid (`CLAUDE_PID`, undocumented, like the rest checked by `ClaudeFormatTests` on 2.1.358): the 12-hour Stop hook
   ends with it, since writing to a closed Claude raises no error. Antigravity's
-  `root_conversation_id` was never seen from the app: read `conversation_ids` in `status()` before trusting it.
+  `root_conversation_id` arrives from the app and names the conversation that calls (27/12/2026, the user's own one).
   On a user's Codex conversation the relay calls `thread/queue/add`, `update`, `list` and `delete` only, never `thread/resume`,
   `turn/start` nor `thread/queue/start`: Codex does not remove duplicates, hence one claim per attempt, and an uncertain add
   is settled by the list, then by the journal. On a user's Antigravity conversation, `GetConversation` and one `send-message` only:
-  no transcript nor database. Off until its trial (`antigravity_return`).
+  no transcript nor database. Off by default (`antigravity_return`), tried once in the real app. Not tried in the real apps:
+  Claude closed while it waits, an answer that arrives while a Codex sub-agent works.
+- `test.ps1` runs the engine without Native AOT: a collection expression into a `JsonArray` (`[new JsonObject …]`) passed all
+  tests and failed the release build (27/12/2026). Before a release, `install.ps1 -PrepareOnly` builds it and changes nothing.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
 - A topic is the project, never a sub-task: each topic keeps one conversation per peer.

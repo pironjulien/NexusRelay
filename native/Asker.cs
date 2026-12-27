@@ -8,7 +8,7 @@ namespace NexusRelay;
 /// (<c>extra.asked_by</c>) and the answer carries it: only that conversation is given the answer, marks it read or holds back
 /// its return. Codex sends its ids with every call (measured on 0.180.0-alpha.5.1: a sub-agent's <c>sessionId</c> is the
 /// conversation it works for, a fork has its own); Claude's hook notes its session (<see cref="ToolCaller"/>); Antigravity
-/// should send its root conversation (never seen from the app: <c>status()</c> says whether it arrives).
+/// sends its root conversation (seen from the app on 27/12/2026; <c>status()</c> says whether it arrives).
 /// </summary>
 public static partial class Asker
 {

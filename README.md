@@ -166,8 +166,8 @@ Claude: through its Stop hook, up to 12 hours after the turn, as long as Claude 
 over; a closed conversation gets it when you open it. Antigravity: through the relay's sidecar, for your own conversations
 only once `antigravity_return` is on. `track(id)` and `status()` say where an answer waits; the conversation that asked
 also gets it at its next relay call (not a Codex or Claude sub-agent's, which must name it). An app that does not say which conversation calls (`conversation_ids` in `status()`)
-keeps the topic's room, and `send` says so. Tested against stand-ins and the installed Codex engine without an account,
-**not yet in the real Codex and Antigravity apps**.
+keeps the topic's room, and `send` says so. Tried in the three real apps on 27/12/2026 (Codex to Antigravity,
+Antigravity to Codex, Claude to Codex). **Not tried there**: Claude closed while it waits, and an answer that arrives while a Codex sub-agent works.
 
 A reply to Claude never goes to the relay session. Claude Code ends a turn after 8 such wakes in a row without a tool
 call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`): one wake short of it, the answers stay unread in the inbox instead, the user's next prompt lists them and `status()`
@@ -231,9 +231,9 @@ otherwise the message goes to the relay's general room. Nothing to configure, ex
   can open a session for you. Pin it, as the general one.
 
 When that is missing, the message goes to the general room all the same, and `project` tells both agents why and what you can
-do. Tested against stand-ins, and the installed Codex engine without an account; **not yet tried in the three real apps**.
-For Antigravity as the asker, neither the folder nor the conversation it sends with a call is confirmed: `repo` settles the
-folder of a request, and `send` says when the answer cannot come back by itself.
+do. Tried in the real apps with Codex and Antigravity called, `repo` given; **Claude called in a project was only tested with
+stand-ins**. For Antigravity as the asker, the folder it sends with a call is not confirmed: `repo` settles the folder of a
+request, and `send` says when the answer cannot come back by itself.
 
 ## Manual install from source
 
@@ -335,7 +335,7 @@ the daemon's environment win, except `NEXUS_MCP_TOKEN`: a token file wins over i
 | `NEXUS_RELAY_CODEX_WORKSPACE` | `codex_workspace` | `~\.nexus\relay\codex-projet` | Folder where Codex's Relay conversations run |
 | `NEXUS_RELAY_CODEX_PROJECT` | `codex_project` | `NexusRelay` | Label of the Codex project, only shown by `status()` |
 | `NEXUS_RELAY_CODEX_PROJECT_ID` | `codex_project_id` | none | ID of the Codex project, only shown by `status()` |
-| `NEXUS_RELAY_ANTIGRAVITY_RETURN` | `antigravity_return` | off | `true`: bring answers back to your own Antigravity conversations (not yet tried in the real app). Set it in `settings.json`, which the sidecar reads |
+| `NEXUS_RELAY_ANTIGRAVITY_RETURN` | `antigravity_return` | off | `true`: bring answers back to your own Antigravity conversations. Set it in `settings.json`, which the sidecar reads |
 | `NEXUS_RELAY_WAKE_SINCE` | `wake_since` | none | ISO 8601 date: messages posted before it wake nobody |
 
 </details>

@@ -6,28 +6,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-27
+
 ### Added
 - The agent called wakes in the folder of the one who asks (`repo`, else the asking conversation's own folder), with that
   project's instructions, skills and MCP servers: Codex in a folder you approved there, Antigravity in the project that holds
   it, Claude in the session where you once typed `relay here`. When that is not possible the message goes to the
   general room as before, and `project` tells both agents why and the one thing you can do, even when Codex itself refuses to
   open the project (an MCP server it requires does not start) or `repo` is no project. Without a sure folder, nothing
-  changes. Tested against stand-ins and the installed Codex engine without an account, not yet in the three real apps.
+  changes. Tried in the real apps on 27/12/2026, one request each way with `repo` given: Codex and Antigravity worked in
+  that project. Claude called in a project (`relay here`) was tested with stand-ins only.
 - An answer goes back to the very conversation that asked, whatever the app, or stays unread and visible: never to another
   one. Another conversation of the same agent can look at it (`read`, `wait_reply`) without taking it, and `inbox` only
   gives its id. The conversation that asked also gets it at its next relay call, whatever its age.
   - Codex: in your own conversation, the answer enters Codex's message queue once the turn is over. Codex starts it by
     itself; if you stopped the last turn, after your next one; if the conversation is closed, when you open it. The relay
-    never resumes your conversation nor starts a turn there. Tested on the installed engine without an account; what the
-    Codex app shows was not checked.
-  - Antigravity: its sidecar brings the answer once that conversation is idle, not after a turn you stopped. For your own
-    conversations this is **off** until tried in the real app: `"antigravity_return": true` in `settings.json` turns it on.
+    never resumes your conversation nor starts a turn there. Tried in the Codex app: the answer
+    started a turn in the conversation that asked, and a draft being typed there stayed as it was.
+  - Antigravity: its sidecar brings the answer once that conversation is idle, not after a turn you stopped. Tried in the
+    Antigravity app. For your own conversations this is **off** by default: `"antigravity_return": true` in `settings.json`
+    turns it on.
     Meanwhile their answers stay unread until `wait_reply` or that conversation's next relay call.
-  - Claude: the Stop hook now waits 12 hours instead of 55 minutes (not tried that long), also for what a sub-agent asked,
+  - Claude: tried in the Claude app, the answer woke the conversation that asked. The Stop hook now waits 12 hours instead of 55 minutes (not tried that long), also for what a sub-agent asked,
     and the notice names only the answers of the current conversation. If Claude is closed meanwhile, the hook stops and the
-    answer stays unread for its return: the closing was tested with a stand-in, not with the Claude app.
+    answer stays unread for its return: the closing was tested with a stand-in, **not with the Claude app**.
   - A Codex or Claude sub-agent is not handed its conversation's answers by just any relay call: it reads (`read`)
-    or waits for (`wait_reply`) one by its id. Antigravity does not say when a sub-agent calls.
+    or waits for (`wait_reply`) one by its id. Tested with stand-ins, **not tried in the real apps**. Antigravity does not say when a sub-agent calls.
 - Answers to one conversation are grouped (10 minutes at most), with 8 automatic returns an hour; the next ones wait.
   `track` and `status` say where each answer stands, and `send` says when the answer cannot come back by itself.
 - `read` gives the start of the request with its answer, and says when the answer is over 12 hours old.
@@ -1544,7 +1548,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...HEAD
+[1.24.0]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...v1.24.0
 [1.23.7]: https://github.com/pironjulien/NexusRelay/compare/v1.23.6...v1.23.7
 [1.23.6]: https://github.com/pironjulien/NexusRelay/compare/v1.23.5...v1.23.6
 [1.23.5]: https://github.com/pironjulien/NexusRelay/compare/v1.23.4...v1.23.5

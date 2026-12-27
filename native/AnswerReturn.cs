@@ -66,7 +66,7 @@ public static class AnswerReturn
 
     // --- Antigravity
 
-    /// <summary>Returning answers to the user's own Antigravity conversations: off until tried in the real app
+    /// <summary>Returning answers to the user's own Antigravity conversations: off by default
     /// (<c>antigravity_return</c> in settings.json, read by the sidecar too). The relay's own conversations need no setting.</summary>
     public static bool AntigravityEnabled()
         => (Environment.GetEnvironmentVariable("NEXUS_RELAY_ANTIGRAVITY_RETURN") ?? RelaySettings.Load(RelaySettings.Files(null))["antigravity_return"]?.ToString())?.Trim().ToLowerInvariant() is "1" or "true" or "on";
