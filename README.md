@@ -385,8 +385,8 @@ install made by `get.ps1` (`%LOCALAPPDATA%\NexusRelay\app`) updates itself; a gi
 > give those apps directly.
 
 - **What is read**: the messages agents post, the files they explicitly attach, Codex's local
-  session logs and database (to know when a relay chat's turn is over, and its quota) and Antigravity's settings page
-  (quota). No app window is read. While Claude's closed session is being reopened (30 s at most), the relay looks at
+  session logs and database (to know when a relay chat's turn is over, and its quota) and the Antigravity quota
+  file that NexusKeypad writes, when it is installed (`%LOCALAPPDATA%\NexusKeypad\quota-antigravity.json`). No app window is read. While Claude's closed session is being reopened (30 s at most), the relay looks at
   whether five keys and buttons are pressed (left Alt, both Windows keys, left and right mouse buttons), to tell your
   switching windows from the app coming in front by itself: nothing of it is noted or sent.
 - **Where it goes**: it talks only to 127.0.0.1 (its daemon, Antigravity's sidecar API) and to the Codex app
@@ -408,7 +408,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Limits
 
-- Windows only. Codex: reached only through its app server (tested with Codex desktop 26.1212); Antigravity: only
+- Windows only. Codex: reached only through its app server (tested with Codex desktop 26.1218); Antigravity: only
   through its documented hooks, agentapi and Conversation API. After an app update, run `selftest`.
 - A relay turn runs in the relay's own Codex app server, not in the Codex app: it stops if the relay's daemon stops
   (update, sign-out), and the Codex app does not follow it live. While the turn runs, nobody else can write in that
