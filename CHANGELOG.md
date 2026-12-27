@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.3] - 2026-12-27
+
+### Changed
+- `send(info=True)` says what it means: nobody is woken and the recipient may never read the message (`track(id)` says whether it did).
+  Work or an answer expected goes without `info`: on a real working day, three missions sent as information were never read.
+
 ## [1.24.2] - 2026-12-27
 
 ### Fixed
@@ -1569,7 +1575,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...HEAD
+[1.24.3]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...v1.24.3
 [1.24.2]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...v1.24.2
 [1.24.1]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...v1.24.1
 [1.24.0]: https://github.com/pironjulien/NexusRelay/compare/v1.23.7...v1.24.0

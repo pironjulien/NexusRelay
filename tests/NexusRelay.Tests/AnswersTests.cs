@@ -137,7 +137,11 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal("error", again["status"]?.ToString());
         Assert.Contains("déjà une réponse", again["error"]!.ToString());
         Assert.Empty(box.Replies(answer));
-        string note = Tool("reply", new() { ["id"] = answer, ["text"] = "Merci", ["info"] = true }, "antigravity")["id"]!.ToString();
+        var thanks = Tool("reply", new() { ["id"] = answer, ["text"] = "Merci", ["info"] = true }, "antigravity");
+        Assert.Equal("pour info : personne n'est réveillé", thanks["wake"]!.ToString());
+        // Work sent as information was never read and its sender did not expect it: a send says so.
+        Assert.EndsWith("Envoie sans info", Tool("send", new() { ["to"] = "codex", ["text"] = "Mission", ["topic"] = "ping-pong", ["info"] = true }, "antigravity")["wake"]!.ToString());
+        string note = thanks["id"]!.ToString();
         Assert.False(RelayRuntime.CanWake(box.Get(note)!));
         Assert.Equal("error", Tool("reply", new() { ["id"] = note, ["text"] = "De rien" }, "codex")["status"]?.ToString());
         // The wake that brings an answer does not ask for the reply the relay refuses.

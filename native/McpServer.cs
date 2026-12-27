@@ -649,7 +649,10 @@ public sealed partial class McpServer
         if (!message.Info && InstalledApps.Absent().Contains(message.To))
             return AbsentReason(message.To);
         if (message.Info)
-            return RelayPaths.Tr("for information: nobody is woken", "pour info : personne n'est réveillé");
+            // A reply can be bound to info (an answer to an answer): only a send can be sent again without it.
+            return RelayPaths.Tr("for information: nobody is woken", "pour info : personne n'est réveillé") + (message.ReplyTo is not null ? "" : RelayPaths.Tr(
+                $"; {message.To} may never read it: track(id) says whether it did. Work or an answer expected? Send it without info",
+                $" ; {message.To} peut ne jamais le lire : track(id) dit s'il l'a lu. Un travail ou une réponse attendus ? Envoie sans info"));
         if (message.To == RelayPaths.RelayHost())
         {
             return RelayPaths.Tr(
