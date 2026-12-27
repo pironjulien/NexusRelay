@@ -289,7 +289,7 @@ public static partial class AppAutomation
         if (retry is not null) result["retry_s"] = retry;
         return result;
     }
-    private static JsonArray Input(string text) => [new JsonObject { ["type"] = "text", ["text"] = text }];
+    private static JsonArray Input(string text) => new(new JsonObject { ["type"] = "text", ["text"] = text }); // Not [...]: it calls Add<JsonObject>, which Native AOT refuses.
     private static bool Missing(RelayError e) => e.Refused?.Contains("no rollout found", StringComparison.Ordinal) == true;
     /// <summary>
     /// Queues the answers in the conversation that asked (<c>thread/queue/add</c>, what <c>codex queue</c> does): whichever
