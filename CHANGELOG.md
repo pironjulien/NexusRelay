@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   five minutes.
 - A Codex conversation replaced by another one on its topic is no longer archived while an answer to its own request is still on its way:
   the answer could no longer be delivered to it, and stayed in the inbox.
-- A follow-up handed to a Claude conversation is followed until it is read. Refused there afterwards, it goes to the relay's room; still
+- A follow-up handed to a Claude conversation is followed until it is read. Refused there, or closed meanwhile, it goes to the relay's room; still
   unread after an hour, its sender is told. It was forgotten at once and could stay unread for twelve hours without a word.
 - A follow-up that ends in a relay room no longer counts as an automatic return to the original conversation (eight an hour).
 

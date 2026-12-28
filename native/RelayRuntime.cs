@@ -536,16 +536,13 @@ public sealed class RelayRuntime : IDisposable
         if (agent == "claude")
         {
             string? folder = ProjectFolder.Place(box, messages[0]);
-            if (folder is not null)
+            if (messages[0].ReturnsTo(box) is not null)
             {
-                if (messages[0].ReturnsTo(box) is not null)
-                {
-                    if (Continuity.Claude(messages[0], folder) is { } live)
-                        return ClaudeInbox.Wake(live.Session, messages, Receipts());
-                    foreach (var m in messages) box.Event(m.Id, "queue-fallback", new()); // That conversation is closed: a room takes it.
-                }
-                folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
+                if (folder is not null && Continuity.Claude(messages[0], folder) is { } live
+                    && ClaudeInbox.Wake(live.Session, messages, Receipts()) is var handed && handed["status"]?.ToString() != "refused") return handed;
+                foreach (var m in messages) box.Event(m.Id, "queue-fallback", new()); // Closed, or it refused at once: a room takes it.
             }
+            if (folder is not null) folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
             var woken = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, folder: folder, stop: stop.Token));
             if (folder is null || woken["status"]?.ToString() != "deferred" || AppTransport.EmergencyStop() || stop.IsCancellationRequested) return woken;
             ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeClosed(folder));   // Nothing was written there: the general session takes it.

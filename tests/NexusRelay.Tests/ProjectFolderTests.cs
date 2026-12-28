@@ -726,6 +726,45 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Single(box.State("returns-claude")!["conv"]!.AsArray());   // the room is no return to it
     }
 
+    /// <summary>Refused at once or closed before the wake: the conversation is not asked again, and the general session takes the request with its usual retries.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_follow_up_its_claude_conversation_cannot_take_goes_to_the_general_session(bool refuses)
+    {
+        using var session = Open(one);
+        iso.Set("CLAUDE_PROJECT_DIR", one);
+        ToolCaller.Remember(box, "call", "conv", auto: true);
+        Send("codex", "claude", new() { [ToolCaller.MetaKey] = "call" }, repo: one);
+        var follow = Get(Send("claude", "codex", repo: one));
+        Assert.Equal("conv", follow.ReturnsTo(box));
+        using var runtime = new RelayRuntime(box, tidy: () => { });
+        runtime.Recover();
+        JsonObject? Step() { box.SetState("wake-claude", new()); return runtime.Step("claude"); }
+        void General()
+        {
+            string entry = Path.Join(session.Sessions, $"{Environment.ProcessId}.json"); var data = RelayBox.ReadJson(entry)!;
+            data["cwd"] = Path.Join(iso.Root, "claude-projet"); data["sessionId"] = "general"; File.WriteAllText(entry, data.ToJsonString());
+        }
+        if (refuses)
+        {
+            session.Verdicts[follow.Id] = "refused";
+            Assert.Equal("deferred", Step()!["status"]!.ToString());   // refused there, and no room is open yet
+            Assert.Null(follow.ReturnsTo(box));
+            Step();
+            Assert.Single(session.Frames);
+            session.Verdicts.Clear();
+        }
+        General();
+        Assert.Equal("started", Step()!["status"]!.ToString());
+        Assert.Null(follow.ReturnsTo(box));
+        Assert.Null(box.State("returns-claude"));
+        int frames = session.Frames.Count;
+        var ring = box.RingState(follow.Id)!; ring["recheck_at"] = 0; box.SetRingState(follow.Id, ring);
+        Assert.Equal("started", Step()!["status"]!.ToString());         // the room's own retries, not the one-hour rule
+        Assert.Equal(frames + 1, session.Frames.Count);
+    }
+
     private static string? Type(string prompt, string folder, string conversation = "conv", string mode = "auto")
     {
         string output = Native.Run(["--notice"], new JsonObject { ["session_id"] = conversation, ["hook_event_name"] = "UserPromptSubmit", ["prompt"] = prompt, ["permission_mode"] = mode }.ToJsonString(), env: new Dictionary<string, string?> { ["CLAUDE_PROJECT_DIR"] = folder.Replace('\\', '/') }).Out;
