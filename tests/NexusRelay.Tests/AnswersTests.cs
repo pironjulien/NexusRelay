@@ -257,6 +257,23 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal(["chat-answered", "chat-given-up", "chat-replaced", "chat-too-old"], archived.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>Its topic moved to another chat, but the answer it asked for goes back to it alone.</summary>
+    [Fact]
+    public void A_replaced_codex_chat_is_kept_until_the_answer_owed_to_it_is_read()
+    {
+        var box = iso.Box();
+        Chats(box, 4000, ("chat-asker", "moved"));
+        var asked = box.Post("codex", "claude", "Question", "moved", extra: new() { ["asked_by"] = "chat-asker" });
+        box.SetTopicState("moved", "codex", new() { ["conversation"] = "another-chat" });
+        var answer = box.Post("claude", "codex", "Réponse", "moved", replyTo: asked.Id, extra: new() { ["asked_by"] = "chat-asker" });
+        var archived = new List<string>(); bool Archive(string id) { archived.Add(id); return true; }
+        AppAutomation.TidyCodex(box, Archive);
+        Assert.Empty(archived);
+        box.MarkRead(answer);
+        AppAutomation.TidyCodex(box, Archive);
+        Assert.Equal(["chat-asker"], archived);
+    }
+
     /// <summary>A chat the Codex app keeps open is refused: the others are archived all the same, and that one is tried again later.</summary>
     [Fact]
     public void A_chat_codex_refuses_to_archive_does_not_keep_the_others()

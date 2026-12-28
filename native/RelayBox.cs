@@ -33,12 +33,14 @@ public sealed record RelayMessage(
     /// <summary>The only conversation this reply is for; null for a request, or when nobody knows who asked.</summary>
     public string? OwedTo => ReplyTo is null ? null : AskedBy;
     public string? Continuation => ReplyTo is null && !Info ? Extra?["continue_in"]?.ToString() : null;
+    /// <summary>The original conversation this request still goes to; null once the relay fell back to a room.</summary>
+    public string? ReturnsTo(RelayBox box) => Continuation is string id && !box.HasEvent(Id, "queue-fallback") ? id : null;
     public string? ContextFolder => Extra?["context_folder"]?.ToString();
     public string? QueueOwner(RelayBox box)
     {
         if (To != "codex") return OwedTo;
         if (OwedTo is string asker && !CodexSpace.Started(box, asker)) return asker;
-        if (Continuation is string id && !box.HasEvent(Id, "queue-fallback")) return id;
+        if (ReturnsTo(box) is string id) return id;
         return box.Claims(Id).LastOrDefault().Claim?["queue_thread"]?.ToString();
     }
 

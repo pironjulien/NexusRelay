@@ -355,9 +355,20 @@ public sealed class RelayRuntime : IDisposable
             var ring = box.RingState(message.Id);
             if (ring?["incident"] is not null) { pending.TryRemove(message.Id, out _); continue; }
             int attempt = ring?["attempt"]?.GetValue<int>() ?? 0;
-            if (message.Continuation is not null && (agent == "claude" && ring?["status"]?.ToString() == "started"
-                || agent == "antigravity" && box.HasEvent(message.Id, "livré"))) { pending.TryRemove(message.Id, out _); continue; }
-            if (agent != "antigravity" && message.Continuation is string prior && AnswerReturn.NotYet(box, agent, prior, now) is not null) continue;
+            if (agent == "antigravity" && message.Continuation is not null && box.HasEvent(message.Id, "livré")) { pending.TryRemove(message.Id, out _); continue; }
+            if (agent == "claude" && message.ReturnsTo(box) is not null)
+            {
+                // Written once to the user's own conversation, never twice. Refused there afterwards, it goes to a room; still unread
+                // after an hour (closed, frozen), the sender is told: it was forgotten at once, and stayed unread without a word.
+                if (ring?["status"]?.ToString() == "refused") box.Event(message.Id, "queue-fallback", new());
+                else if (ring?["status"]?.ToString() == "started")
+                {
+                    if (now - (AppSessions.Epoch(ring["rung_at"]?.ToString()) ?? 0) < ContinuationSeconds) continue;
+                    ring["incident"] = "Unread an hour after it was handed to the Claude conversation that asked"; ring["incident_at"] = RelayBox.NowIso();
+                    box.SetRingState(message.Id, ring); box.Event(message.Id, "incident", new() { ["reason"] = ring["incident"]!.DeepClone() }); pending.TryRemove(message.Id, out _); continue;
+                }
+            }
+            if (agent != "antigravity" && message.ReturnsTo(box) is string prior && AnswerReturn.NotYet(box, agent, prior, now) is not null) continue;
             if (ring?["status"]?.ToString() is "uncertain" or "held" or "handed") continue; // Handed over once. Unknown send outcome is never replayed; neither is a wake Claude holds (each replay would show the user one more held message).
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
             if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
@@ -429,6 +440,8 @@ public sealed class RelayRuntime : IDisposable
         }
         return Record(agent, group.Key, messages, holds, now, result);
     }
+    /// <summary>How long a request handed to the user's own Claude conversation may stay unread before its sender is told.</summary>
+    private const double ContinuationSeconds = 3600.0;
     private const string RecordedKey = "nexus-relay.recorded";
     /// <summary>A topic's wake backoff waits at most 300 s: a hold tried longer ago than this has nothing left to delay
     /// and is dropped at the next wake. 18/12/2026: a hold of late October ("nexus-migration-csharp", 7 failures, a
@@ -493,7 +506,7 @@ public sealed class RelayRuntime : IDisposable
             RememberFailure(box, new JsonObject { ["kind"] = "wake", ["agent"] = agent, ["topic"] = topic, ["status"] = status, ["reason"] = result["reason"]?.DeepClone(), ["via"] = result["via"]?.DeepClone(), ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()) });
         int failed = status is "deferred" or "failed" or "refused" ? (holds[slot]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
         holds[slot] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone(), ["retry_s"] = result["retry_s"]?.DeepClone() };
-        if ((messages[0].OwedTo ?? (agent == "antigravity" ? null : messages[0].Continuation)) is string asker && status is "started" or "handed" or "uncertain") AnswerReturn.Count(box, agent, asker, now);
+        if ((messages[0].OwedTo ?? (agent == "antigravity" ? null : messages[0].ReturnsTo(box))) is string asker && status is "started" or "handed" or "uncertain") AnswerReturn.Count(box, agent, asker, now);
         result["at"] = RelayBox.NowIso(); result["tried"] = now; result["topic"] = topic; result["holds"] = holds.DeepClone(); result["streak"] = failed;
         result["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()); box.SetState($"wake-{agent}", result);
         foreach (var message in messages)
@@ -525,8 +538,12 @@ public sealed class RelayRuntime : IDisposable
             string? folder = ProjectFolder.Place(box, messages[0]);
             if (folder is not null)
             {
-                if (Continuity.Claude(messages[0], folder) is { } live)
-                    return ClaudeInbox.Wake(live.Session, messages, Receipts());
+                if (messages[0].ReturnsTo(box) is not null)
+                {
+                    if (Continuity.Claude(messages[0], folder) is { } live)
+                        return ClaudeInbox.Wake(live.Session, messages, Receipts());
+                    foreach (var m in messages) box.Event(m.Id, "queue-fallback", new()); // That conversation is closed: a room takes it.
+                }
                 folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
             }
             var woken = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, folder: folder, stop: stop.Token));

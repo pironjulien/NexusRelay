@@ -201,11 +201,15 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             {
                 try
                 {
-                    AnswerReturn.Count(box, "antigravity", prior, Reservations.Now());
                     api.Send(prior, Continuity.Prompt(messages), "NexusRelay");
+                    AnswerReturn.Count(box, "antigravity", prior, Reservations.Now());
                     return prior;
                 }
-                catch (AgentApiFailure e) when (!e.Uncertain) { /* Definitely refused: use the project's room. */ }
+                catch (AgentApiFailure e)
+                {
+                    if (e.Uncertain) { AnswerReturn.Count(box, "antigravity", prior, Reservations.Now()); throw; }
+                    // Definitely refused, so not counted as a return: use the project's room.
+                }
             }
         }
         var previous = box.TopicState(topic, slot);

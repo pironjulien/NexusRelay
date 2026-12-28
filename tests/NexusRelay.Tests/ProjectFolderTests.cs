@@ -698,6 +698,34 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Contains(follow.Id, session.Frames.Single()["message"]!["content"]!.ToString());
     }
 
+    /// <summary>The user's own conversation gets a follow-up once. What becomes of it is never lost from sight.</summary>
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("unread")]
+    [InlineData("recent")]
+    public void A_follow_up_a_claude_conversation_did_not_take_is_never_forgotten(string outcome)
+    {
+        using var session = Open(one);
+        iso.Set("CLAUDE_PROJECT_DIR", one);
+        ToolCaller.Remember(box, "call", "conv", auto: true);
+        Send("codex", "claude", new() { [ToolCaller.MetaKey] = "call" }, repo: one);
+        var follow = Get(Send("claude", "codex", repo: one));
+        using var runtime = new RelayRuntime(box, tidy: () => { });
+        runtime.Recover();
+        JsonObject? Step() { box.SetState("wake-claude", new()); return runtime.Step("claude"); }
+        Assert.Equal("started", Step()!["status"]!.ToString());
+        Assert.Null(Step());                        // written once, and still followed
+        if (outcome == "refused") runtime.ClaudeReceipt([follow.Id], new("refused", "refused", "Not accepted."));
+        if (outcome == "unread") { var ring = box.RingState(follow.Id)!; ring["rung_at"] = Reservations.Iso(Reservations.Now() - 3700); box.SetRingState(follow.Id, ring); }
+        var next = Step();
+        if (outcome == "refused") { Assert.NotNull(next); Assert.Null(follow.ReturnsTo(box)); }
+        else Assert.Null(next);
+        Assert.Equal(outcome == "unread", box.RingState(follow.Id)!["incident"] is not null);
+        Assert.Equal(outcome == "unread", McpServer.GivenUpReason(box, follow) is not null);
+        Assert.Single(session.Frames);
+        Assert.Single(box.State("returns-claude")!["conv"]!.AsArray());   // the room is no return to it
+    }
+
     private static string? Type(string prompt, string folder, string conversation = "conv", string mode = "auto")
     {
         string output = Native.Run(["--notice"], new JsonObject { ["session_id"] = conversation, ["hook_event_name"] = "UserPromptSubmit", ["prompt"] = prompt, ["permission_mode"] = mode }.ToJsonString(), env: new Dictionary<string, string?> { ["CLAUDE_PROJECT_DIR"] = folder.Replace('\\', '/') }).Out;

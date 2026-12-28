@@ -454,6 +454,8 @@ public static partial class AppAutomation
                 if (AppSessions.CodexTurn(journal) is not { Finished: true, At: double at } || now - at < 10) continue; // The cheap test first.
                 if (now - at < KeptSeconds(box, "codex", topic, chat.Id, () => AppSessions.RelayWroteLast(journal, "\"role\":\"user\""), now)) continue;
                 if (CodexSlots(box, topic).Any(s => box.TopicState(topic, s)?["conversation"]?.ToString() == chat.Id && CodexExpects(box, topic, s, Reservations.Now()))) continue;
+                // Replaced in its slot by another chat, it is still the one an answer goes back to: archived, it could not take it.
+                if (AnswerReturn.Expects(box, "codex", chat.Id, now)) continue;
                 due.Add(chat);
             }
             if (due.Count == 0) return AppTransport.Result("nothing");
