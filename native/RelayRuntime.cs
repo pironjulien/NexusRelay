@@ -360,7 +360,7 @@ public sealed class RelayRuntime : IDisposable
             {
                 // Written once to the user's own conversation, never twice. Refused there afterwards, it goes to a room; still unread
                 // after an hour (closed, frozen), the sender is told: it was forgotten at once, and stayed unread without a word.
-                if (ring?["status"]?.ToString() == "refused") box.Event(message.Id, "queue-fallback", new());
+                if (ring?["status"]?.ToString() == "refused") box.Event(message.Id, "queue-fallback", new() { ["refused_by"] = ring["conversation"]?.DeepClone() });
                 else if (ring?["status"]?.ToString() == "started")
                 {
                     if (now - (AppSessions.Epoch(ring["rung_at"]?.ToString()) ?? 0) < ContinuationSeconds) continue;
@@ -538,13 +538,19 @@ public sealed class RelayRuntime : IDisposable
             string? folder = ProjectFolder.Place(box, messages[0]);
             if (messages[0].ReturnsTo(box) is not null)
             {
-                if (folder is not null && Continuity.Claude(messages[0], folder) is { } live
-                    && ClaudeInbox.Wake(live.Session, messages, Receipts()) is var handed && handed["status"]?.ToString() != "refused") return handed;
-                foreach (var m in messages) box.Event(m.Id, "queue-fallback", new()); // Closed, or it refused at once: a room takes it.
+                string? refusing = null;
+                if (folder is not null && Continuity.Claude(messages[0], folder) is { } live)
+                {
+                    var handed = ClaudeInbox.Wake(live.Session, messages, Receipts());
+                    if (handed["status"]?.ToString() != "refused") return handed;
+                    refusing = live.Session.HostSessionId;
+                }
+                foreach (var m in messages) box.Event(m.Id, "queue-fallback", new() { ["refused_by"] = refusing }); // Closed, or it refused at once: a room takes it.
             }
             if (folder is not null) folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
-            // The session named for the project may be the very conversation that has just refused: not asked again, the general one is.
-            if (folder is not null && ClaudeInbox.HostSession(messages[0].Continuation, folder) is string asked && new ClaudeReopen(box, folder: folder).Find()?.HostSessionId == asked)
+            // The session named for the project may be the very conversation that refused: neither asked again nor reopened for it, even closed since.
+            if (folder is not null && box.Events(messages[0].Id).LastOrDefault(e => e["kind"]?.ToString() == "queue-fallback")?["refused_by"]?.ToString() is string refused
+                && box.State(ClaudeReopen.State + ProjectFolder.Suffix(folder))?["id"]?.ToString() == refused)
             {
                 ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeRefused(folder)); folder = null;
             }

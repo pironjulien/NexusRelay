@@ -731,8 +731,9 @@ public sealed class ProjectFolderTests : IDisposable
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(true, true, true)]
+    [InlineData(true, true, true, true)]
     [InlineData(false, false)]
-    public void A_follow_up_its_claude_conversation_cannot_take_goes_to_the_general_session(bool refuses, bool named, bool late = false)
+    public void A_follow_up_its_claude_conversation_cannot_take_goes_to_the_general_session(bool refuses, bool named, bool late = false, bool closed = false)
     {
         using var session = Open(one);
         iso.Set("CLAUDE_PROJECT_DIR", one);
@@ -747,14 +748,24 @@ public sealed class ProjectFolderTests : IDisposable
         void General()
         {
             string entry = Path.Join(session.Sessions, $"{Environment.ProcessId}.json"); var data = RelayBox.ReadJson(entry)!;
-            data["cwd"] = Path.Join(iso.Root, "claude-projet"); data["sessionId"] = "general"; File.WriteAllText(entry, data.ToJsonString());
+            data["cwd"] = Path.Join(iso.Root, "claude-projet"); data["sessionId"] = "general"; data["hostSessionId"] = "local_00000000-0000-4000-8000-0000000000aa"; File.WriteAllText(entry, data.ToJsonString());
         }
         if (refuses)
         {
             if (!late) session.Verdicts[follow.Id] = "refused";
             else { Assert.Equal("started", Step()!["status"]!.ToString()); runtime.ClaudeReceipt([follow.Id], new("refused", "refused", "Not accepted.")); }
-            Assert.Equal("deferred", Step()!["status"]!.ToString());   // refused there, and no room is open yet
+            if (closed)
+            {
+                // Its conversation closes after its refusal and could be reopened; the general session is open. The recent opening
+                // noted here keeps the test from ever opening a real link.
+                General();
+                iso.Set("NEXUS_RELAY_CLAUDE_REOPEN", null);
+                box.SetState(ClaudeReopen.State + "-other", new() { ["opened_at"] = Reservations.Now() });
+            }
+            Assert.Equal(closed ? "started" : "deferred", Step()!["status"]!.ToString());   // refused there, and no room is open yet
             Assert.Null(follow.ReturnsTo(box));
+            if (named) Assert.Contains("refus", ProjectFolder.Outside(box, follow));
+            if (closed) return;
             Step();
             Assert.Single(session.Frames);
             session.Verdicts.Clear();
