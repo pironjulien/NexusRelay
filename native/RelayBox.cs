@@ -854,15 +854,16 @@ public sealed partial class RelayBox
             return null;
         var stamps = Directory.EnumerateFiles(MessagesFolder, $"*.*.*.{t}.json")
             .Select(p => Path.GetFileName(p))
+            .Select(n => n[..Math.Max(0, n.IndexOf('-', StringComparison.Ordinal))])
             .Where(n => n.Length >= 15)
-            .Select(n => n[..15])
             .ToList();
         if (stamps.Count == 0)
             return null;
         var maxStamp = stamps.Max(StringComparer.Ordinal)!;
-        if (DateTime.TryParseExact(maxStamp, "yyyyMMddTHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var dt))
+        // To the millisecond, as the ids are: two topics written to in the same second keep their order.
+        if (DateTime.TryParseExact(maxStamp, ["yyyyMMddTHHmmssfff", "yyyyMMddTHHmmss"], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var dt))
         {
-            return new DateTimeOffset(dt, TimeSpan.Zero).ToUnixTimeSeconds();
+            return new DateTimeOffset(dt, TimeSpan.Zero).ToUnixTimeMilliseconds() / 1000.0;
         }
         return null;
     }

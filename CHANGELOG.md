@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.4] - 2026-12-28
+
+### Fixed
+- Two spellings of one project (`nexus-test`, `nexustest`) that both received a message in the same second: the last one written to
+  is chosen, to the millisecond. It depended on the order of the folders.
+
 ## [1.24.3] - 2026-12-27
 
 ### Changed
@@ -1575,7 +1581,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...HEAD
+[1.24.4]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...v1.24.4
 [1.24.3]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...v1.24.3
 [1.24.2]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...v1.24.2
 [1.24.1]: https://github.com/pironjulien/NexusRelay/compare/v1.24.0...v1.24.1

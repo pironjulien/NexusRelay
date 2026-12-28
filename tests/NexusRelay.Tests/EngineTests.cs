@@ -42,6 +42,25 @@ public sealed class EngineTests : IDisposable
         Assert.True(File.Exists(Path.Join(new RelayBox().Root, "salon", "nexusrelay.md")));
     }
 
+    /// <summary>Two spellings of one project written to in the same second: the last one wins, whatever the order of the
+    /// folders.</summary>
+    [Theory]
+    [InlineData("nexus-test", "nexustest")]
+    [InlineData("nexustest", "nexus-test")]
+    public void Twin_topics_of_the_same_second_keep_their_order(string first, string last)
+    {
+        var box = new RelayBox();
+        var messages = Directory.CreateDirectory(Path.Join(box.Root, "messages")).FullName;
+        foreach (var (stamp, topic) in new[] { ("001", first), ("999", last) })
+        {
+            Directory.CreateDirectory(Path.Join(box.Root, "topics", topic));
+            File.WriteAllText(Path.Join(messages, $"20261228T143000{stamp}-abcdef.claude.codex.{topic}.json"), "{}");
+        }
+        Assert.Equal(last, box.ProjectTopic(first));
+        Assert.Equal(last, box.ProjectTopic(last));
+        Assert.Null(box.TopicLastAt("autre"));
+    }
+
     /// <summary>In English, no value stored in French comes out of a tool or of its errors; the stored form stays.</summary>
     [Fact]
     public void English_shows_no_stored_French_value()
