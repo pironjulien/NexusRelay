@@ -36,13 +36,16 @@ public static class RelayExpiry
     /// </summary>
     public static bool Expire(RelayBox box, RelayMessage message, double? at = null)
     {
-        if (Event(box, message) is not null) return true;
-        if (Reason(message, at ?? Reservations.Now()) is not string reason || box.IsRead(message) || box.HasEvent(message.Id, McpServer.CancelledKind)) return false;
+        // Already expired, unless a stop between two writes left it unread: finished here (28/12/2026: it stayed unread for good).
+        var before = Event(box, message);
+        if (before is not null && box.IsRead(message)) return true;
+        if ((before?["reason"]?.ToString() ?? Reason(message, at ?? Reservations.Now())) is not string reason || box.IsRead(message) || box.HasEvent(message.Id, McpServer.CancelledKind)) return false;
         if (box.Claims(message.Id).Any(c => RelayBox.ClaimLabel(c.Claim) is "submitting" or "uncertain" or "claimed")) return false;
         int attempt = NativeSidecar.Attempt(box, message);
+        box.RecoverDeadClaim(message.Id, attempt);
         if (box.Claim(message.Id, attempt, "expiry")) box.SetClaim(message.Id, attempt, "expiry", "expired", new() { ["reason"] = reason });
-        else if (box.ClaimOf(message.Id, attempt) is not JsonObject held || RelayBox.ClaimLabel(held) != "delivered") return false;
-        box.Event(message.Id, Kind, new() { ["reason"] = reason });
+        else if (box.ClaimOf(message.Id, attempt) is not JsonObject held || RelayBox.ClaimLabel(held) is not ("delivered" or "expired" or "not_delivered")) return false;
+        if (before is null) box.Event(message.Id, Kind, new() { ["reason"] = reason });
         var ring = box.RingState(message.Id) ?? new();
         ring["incident"] = reason; ring["incident_at"] = RelayBox.NowIso(); ring["expired"] = true;
         box.SetRingState(message.Id, ring);
@@ -58,7 +61,7 @@ public static class RelayExpiry
         double now = Reservations.Now(); int count = 0;
         foreach (string agent in new[] { "codex", "antigravity", "claude" })
             foreach (var message in box.Unread(agent))
-                if (Reason(message, now) is not null && Event(box, message) is null && Expire(box, message, now)) count++;
+                if (Reason(message, now) is not null && Expire(box, message, now)) count++;
         return count;
     }
 }

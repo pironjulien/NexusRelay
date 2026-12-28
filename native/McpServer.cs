@@ -764,7 +764,7 @@ public sealed partial class McpServer
             "close" => ToolClose(args, me, box),
             "inbox" => ToolInbox(me, box, caller),
             "read" => ToolRead(args, me, box, caller),
-            "reply" => ToolReply(args, me, box),
+            "reply" => ToolReply(args, me, box, caller),
             "progress" => ToolProgress(args, me, box),
             "cancel" => ToolCancel(args, me, box),
             "wait_reply" => ToolWaitReply(args, me, box, caller),
@@ -937,6 +937,7 @@ public sealed partial class McpServer
         int hidden = 0; var owed = new List<string>();
         foreach (var message in box.Unread(me))
         {
+            if (Stale(box, message)) continue;
             if (!Asker.MayTake(box, message, caller))
             {
                 owed.Add(message.Id);
@@ -973,15 +974,32 @@ public sealed partial class McpServer
         return res;
     }
 
+    /// <summary>A request past its deadline that nobody received: expired as it is looked at, never offered.</summary>
+    private static bool Stale(RelayBox box, RelayMessage message)
+    {
+        if (RelayExpiry.Reason(message, Reservations.Now()) is null) return false;
+        using (AcquireTakingLock(box, message.Id)) return RelayExpiry.Expire(box, message);
+    }
+
+    /// <summary>A request still waiting for its answer: not answered (a final answer sent with info counts), cancelled nor
+    /// expired. The one rule of the summaries, which each had their own and contradicted track.</summary>
+    private static bool IsOpen(RelayBox box, RelayMessage message)
+        => CancelledEvent(box, message) is null && RelayExpiry.Event(box, message) is null && OutcomeOf(box, message) is null;
+
+    private static string DeadlinePassed() => RelayPaths.Tr("its deadline has passed: ask its sender before you start", "son échéance est passée : demande à son expéditeur avant de commencer");
+
     private static JsonObject ToolRead(JsonObject args, string me, RelayBox box, string[] caller)
     {
         var id = args["id"]?.GetValue<string>() ?? "";
         var message = box.Get(id) ?? throw new RelayError(RelayPaths.Tr($"message {id} not found", $"message {id} introuvable"));
         JsonObject? cancelled;
-        bool mine = Asker.MayTake(box, message, caller);
+        bool mine = Asker.MayTake(box, message, caller), late;
         using (AcquireTakingLock(box, message.Id))
         {
-            if (message.To == me && mine)
+            // Its deadline passed and the periodic clean-up has not come yet: read as current, it could no longer expire.
+            late = message.To == me && !box.IsRead(message) && RelayExpiry.Reason(message, Reservations.Now()) is not null;
+            if (message.To == me && RelayExpiry.Expire(box, message)) late = false;
+            else if (message.To == me && mine)
                 box.MarkRead(message);
             cancelled = CancelledEvent(box, message);
         }
@@ -997,6 +1015,8 @@ public sealed partial class McpServer
             rendered["cancelled"] = cancelled["at"]?.GetValue<string>();
         if (RelayExpiry.Event(box, message) is JsonObject expired)
             rendered["expired"] = RelayPaths.Tr($"{expired["at"]}: {expired["reason"]} — obsolete, do not act on it", $"{expired["at"]} : {expired["reason"]} — obsolète, ne pas y donner suite");
+        else if (late) // its delivery was under way, or its outcome unknown: read, but said
+            rendered["late"] = DeadlinePassed();
         return new JsonObject
         {
             ["message"] = rendered,
@@ -1004,7 +1024,7 @@ public sealed partial class McpServer
         };
     }
 
-    private static JsonObject ToolReply(JsonObject args, string me, RelayBox box)
+    private static JsonObject ToolReply(JsonObject args, string me, RelayBox box, string[] caller)
     {
         var id = args["id"]?.GetValue<string>() ?? "";
         var text = args["text"]?.GetValue<string>() ?? "";
@@ -1090,7 +1110,8 @@ public sealed partial class McpServer
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or RelayError) { Console.Error.WriteLine($"reply {message.Id} to {original.Id} posted, what follows it failed: {e.Message}"); }
             }
             Note(() => Runtime?.Ring(message));
-            Note(() => box.MarkRead(original));
+            // A closing note on an answer owed to another conversation leaves it unread there: its return was dropped.
+            if (Asker.MayTake(box, original, caller)) Note(() => box.MarkRead(original));
             Note(() => box.Event(original.Id, "répondu", new JsonObject { ["by"] = me, ["reply"] = message.Id }));
 
             var res = new JsonObject
@@ -1129,8 +1150,12 @@ public sealed partial class McpServer
             var original = box.Get(id) ?? throw new RelayError(RelayPaths.Tr($"message {id} not found", $"message {id} introuvable"));
             if (original.To != me)
                 throw new RelayError(RelayPaths.Tr("this message is not addressed to you", "ce message ne t'est pas adressé"));
+            if (original.ReplyTo is not null) // It marked the answer read, even from another conversation than the one that asked.
+                throw new RelayError(RelayPaths.Tr("this message is an answer: progress is for a request you are working on", "ce message est une réponse : progress vaut pour une demande en cours de traitement"));
             if (string.IsNullOrWhiteSpace(note))
                 throw new RelayError(RelayPaths.Tr("empty note", "note vide"));
+            RelayExpiry.Expire(box, original); // late and never read: refused just below, with its reason
+            bool late = !box.IsRead(original) && RelayExpiry.Reason(original, Reservations.Now()) is not null;
             EnsureNotCancelled(box, original);
             var done = OutcomeOf(box, original);
             if (done is not null)
@@ -1146,11 +1171,13 @@ public sealed partial class McpServer
                 ["by"] = me,
                 ["note"] = trimmed[..Math.Min(ProgressMax, trimmed.Length)],
             });
-            return new JsonObject
+            var begun = new JsonObject
             {
                 ["id"] = original.Id,
                 ["state"] = Shown("en cours"),
             };
+            if (late) begun["late"] = DeadlinePassed();
+            return begun;
         }
     }
 
@@ -1483,7 +1510,7 @@ public sealed partial class McpServer
         string Framed(RelayMessage msg)
             => $"⟦relay:{nonce} …⟧ {SearchAndSummary.Preview(msg.Text)} ⟦/relay:{nonce}⟧";
 
-        var openFiltered = data.Open.Where(m => CancelledEvent(box, m) is null).ToList();
+        var openFiltered = data.Open.Where(m => IsOpen(box, m)).ToList();
         var participantsObj = new JsonObject();
         foreach (var kv in data.Participants)
             participantsObj[kv.Key] = kv.Value;
@@ -1559,7 +1586,8 @@ public sealed partial class McpServer
     {
         int RoundOf(RelayMessage m) => m.ExtraObj["round"] is JsonValue v && v.TryGetValue<int>(out int n) ? n : 0;
         List<RelayMessage> AnswersTo(IEnumerable<RelayMessage> asks)
-            => asks.SelectMany(ask => messages.Where(r => r.ReplyTo == ask.Id && r.Sender == ask.To && !r.Info)).ToList();
+            // The first one is the answer even when it expects nothing back (info); the closing notes after it are not.
+            => asks.SelectMany(ask => messages.Where(r => r.ReplyTo == ask.Id && r.Sender == ask.To).OrderBy(r => r.Id, StringComparer.Ordinal).Where((r, i) => i == 0 || !r.Info)).ToList();
         var asks = messages.Where(m => m.ReplyTo is null && !m.Info).ToList();
         var current = asks.Where(m => RoundOf(m) == round).ToList();
         var earlier = AnswersTo(asks.Where(m => RoundOf(m) is int n && n >= 1 && n < round)).SelectMany(a => ReviewChecks.Points(a.Text)).ToList();
@@ -1584,7 +1612,7 @@ public sealed partial class McpServer
         {
             ["number"] = round,
             ["requests"] = current.Count,
-            ["pending"] = current.Count(m => CancelledEvent(box, m) is null && RelayExpiry.Event(box, m) is null && !messages.Any(r => r.ReplyTo == m.Id && r.Sender == m.To && !r.Info)),
+            ["pending"] = current.Count(m => IsOpen(box, m)),
             ["new_total"] = fresh,
             ["repeated_total"] = repeated,
             ["replies"] = replies,

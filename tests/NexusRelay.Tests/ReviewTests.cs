@@ -108,7 +108,7 @@ public sealed class ReviewTests : IDisposable
         var (c1, a1) = Review("Relis src/a.cs:1.", new() { ["round"] = 1 });
         Tool("reply", new() { ["id"] = c1, ["text"] = "- src/a.cs:4 gravité haute : la boucle ne sort jamais quand la liste est vide." }, "codex");
         Tool("reply", new() { ["id"] = a1, ["text"] = "rien d'important" }, "antigravity");
-        var (c2, _) = Review("Tour 2 de relecture : relis src/a.cs:1 après correction.");
+        var (c2, a2) = Review("Tour 2 de relecture : relis src/a.cs:1 après correction.");
         Assert.Equal(2, iso.Box().Get(c2)!.ExtraObj["round"]!.GetValue<int>());
         Tool("reply", new() { ["id"] = c2, ["text"] = "- src/a.cs:6 gravité haute : la boucle ne sort toujours jamais quand la liste est vide.\n- src/a.cs:9 gravité basse : commentaire obsolète sur le format des dates." }, "codex");
         var round = Tool("summary", new() { ["topic"] = "revue-test", ["round"] = 2 }, "claude")["round"]!;
@@ -116,6 +116,10 @@ public sealed class ReviewTests : IDisposable
         Assert.Equal(1, round["repeated_total"]!.GetValue<int>());
         Assert.Equal(1, round["pending"]!.GetValue<int>());
         Assert.Contains("format des dates", round["replies"]![0]!["new"]![0]!.ToString());
+        // A final answer that expects nothing back closes the request here as it does for track.
+        Tool("reply", new() { ["id"] = a2, ["text"] = "- src/a.cs:12 gravité basse : variable jamais lue dans la méthode Compter.", ["info"] = true }, "antigravity");
+        Assert.Equal(2, Tool("summary", new() { ["topic"] = "revue-test", ["round"] = 2 }, "claude")["round"]!["new_total"]!.GetValue<int>());
+        Assert.Equal(0, Tool("summary", new() { ["topic"] = "revue-test", ["round"] = 2 }, "claude")["round"]!["pending"]!.GetValue<int>());
     }
 
     [Fact]

@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.5] - 2026-12-28
+
+### Fixed
+- An answer owed to one conversation is no longer lost when another one of the same agent uses `progress` or `reply(info=True)` on it:
+  both marked it read, and its return was dropped. `progress` now refuses an answer, and a closing note leaves it unread for the
+  conversation that asked.
+- A request past its deadline is no longer given by `inbox` or `read` during the few seconds before the periodic clean-up: it expires as it
+  is looked at, unless its delivery is under way. Once read, it could no longer expire, and an agent could start on obsolete work.
+- An expiry cut short by a stop of the relay between two of its writes is finished at the next pass. The request stayed unread for good,
+  without a word to its sender.
+- `summary` no longer counts an expired request among the open ones, nor, in a review round, one whose final answer was sent with
+  `info`: one rule now says what is open, the one `track` follows.
+
 ## [1.24.4] - 2026-12-28
 
 ### Fixed
@@ -1581,7 +1594,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.5...HEAD
+[1.24.5]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...v1.24.5
 [1.24.4]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...v1.24.4
 [1.24.3]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...v1.24.3
 [1.24.2]: https://github.com/pironjulien/NexusRelay/compare/v1.24.1...v1.24.2

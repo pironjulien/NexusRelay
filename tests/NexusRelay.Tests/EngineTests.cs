@@ -373,6 +373,75 @@ public sealed class EngineTests : IDisposable
         Assert.Equal(0, RelayExpiry.Sweep(box));
     }
 
+    /// <summary>Between its deadline and the periodic clean-up, a request was still offered, and once read could not expire.</summary>
+    [Fact]
+    public void A_request_past_its_deadline_is_never_taken_even_before_the_clean_up()
+    {
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = new RelayBox();
+        JsonObject Past() => new() { ["due"] = Reservations.Iso(Reservations.Now() - 1) };
+        var listed = box.Post("claude", "codex", "Trop tard", "expiry-inbox", extra: Past());
+        Assert.Empty((Tool("inbox", new(), "codex")["unread"] as JsonArray)!);
+        Assert.True(box.HasEvent(listed.Id, RelayExpiry.Kind) && box.IsRead(listed));
+        var read = box.Post("claude", "codex", "Trop tard aussi", "expiry-read", extra: Past());
+        Assert.NotNull(Tool("read", new() { ["id"] = read.Id }, "codex")["message"]?["expired"]);
+        Assert.StartsWith("expirée le ", Tool("track", new() { ["id"] = read.Id }, "claude")["state"]!.ToString());
+        // Neither is an open request of its topic any more.
+        Assert.Equal(0, Tool("summary", new() { ["topic"] = "expiry-read" }, "claude")["open_total"]!.GetValue<int>());
+        // Taken by progress without being read first: refused with its reason.
+        var begun = box.Post("claude", "codex", "Trop tard encore", "expiry-progress", extra: Past());
+        Assert.StartsWith("demande expirée le ", Tool("progress", new() { ["id"] = begun.Id, ["note"] = "Je commence" }, "codex")["error"]?.ToString());
+        Assert.True(box.HasEvent(begun.Id, RelayExpiry.Kind));
+        // A delivery proved not to have arrived does not keep it alive.
+        var lost = box.Post("claude", "codex", "Jamais arrivée", "expiry-lost", extra: Past());
+        box.Claim(lost.Id, 1, "native-codex"); box.SetClaim(lost.Id, 1, "native-codex", "not_delivered", new());
+        Assert.Equal(1, RelayExpiry.Sweep(box));
+        // Perhaps delivered already: read, with a word on its deadline.
+        var unsure = box.Post("claude", "codex", "Peut-être arrivée", "expiry-unsure", extra: Past());
+        box.Claim(unsure.Id, 1, "native-codex"); box.SetClaim(unsure.Id, 1, "native-codex", "uncertain", new());
+        Assert.NotNull(Tool("read", new() { ["id"] = unsure.Id }, "codex")["message"]?["late"]);
+        var started = box.Post("claude", "codex", "Peut-être arrivée aussi", "expiry-unsure-2", extra: Past());
+        box.Claim(started.Id, 1, "native-codex"); box.SetClaim(started.Id, 1, "native-codex", "uncertain", new());
+        Assert.NotNull(Tool("progress", new() { ["id"] = started.Id, ["note"] = "Je commence" }, "codex")["late"]);
+        // Someone else's look changes nothing.
+        var other = box.Post("claude", "codex", "Pour Codex", "expiry-other", extra: Past());
+        Tool("read", new() { ["id"] = other.Id }, "antigravity");
+        Assert.False(box.HasEvent(other.Id, RelayExpiry.Kind) || box.IsRead(other));
+    }
+
+    /// <summary>The process stopped between two writes of an expiry: the next pass finishes it, whichever write was the last.</summary>
+    [Theory]
+    [InlineData("claimed")]
+    [InlineData("expired")]
+    [InlineData("event")]
+    public void An_expiry_cut_by_a_stop_is_finished_by_the_next_pass(string last)
+    {
+        var box = new RelayBox();
+        var request = Aged(box, box.Post("codex", "claude", "Demande oubliée", "expiry-cut"), 13);
+        Assert.True(box.Claim(request.Id, 1, "expiry", last == "claimed" ? int.MaxValue : null));   // a process that is gone
+        if (last != "claimed") box.SetClaim(request.Id, 1, "expiry", "expired", new() { ["reason"] = "x" });
+        if (last == "event") box.Event(request.Id, RelayExpiry.Kind, new() { ["reason"] = "x" });
+        Assert.Equal(1, RelayExpiry.Sweep(box));
+        Assert.True(box.IsRead(request));
+        Assert.Single(box.Events(request.Id), e => e["kind"]?.ToString() == RelayExpiry.Kind);
+        Assert.Equal(true, box.RingState(request.Id)?["expired"]?.GetValue<bool>());
+        Assert.Equal(0, RelayExpiry.Sweep(box));
+    }
+
+    /// <summary>progress and reply(info) marked read an answer owed to another conversation, which then never got it.</summary>
+    [Fact]
+    public void Another_conversation_never_takes_an_answer_by_progress_or_a_closing_note()
+    {
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = new RelayBox();
+        var ask = box.Post("codex", "claude", "Question de A", "owed", extra: new() { ["asked_by"] = "chat-a" });
+        var answer = box.Post("claude", "codex", "Réponse à A", "owed", replyTo: ask.Id, extra: new() { ["asked_by"] = "chat-a" });
+        Assert.Contains("est une réponse", Tool("progress", new() { ["id"] = answer.Id, ["note"] = "J'y travaille" }, "codex")["error"]?.ToString());
+        Assert.False(box.IsRead(answer));
+        Assert.Equal("success", Tool("reply", new() { ["id"] = answer.Id, ["text"] = "Bien reçu", ["info"] = true }, "codex")["status"]?.ToString());
+        Assert.False(box.IsRead(answer));
+    }
+
     [Fact]
     public void Workers_recover_confirm_retry_and_never_replay_uncertain_deliveries()
     {
