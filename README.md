@@ -224,14 +224,22 @@ Pass an existing absolute folder in `send(repo=...)` for project work. The recip
 folder outside Git) as `message.project_root` on `read`. Verify the authorized scope, read the project's
 `AGENTS.md` and set the working directory for each command. A path mentioned in the text alone never assigns a root.
 
-**The agent called works in that folder**, with the project's own instructions, skills and MCP servers, in one conversation
-per topic, folder and app. Without `repo`, the folder is the one the asking conversation works in, when its app says it;
+Keep the same topic and absolute folder throughout an exchange. When the peer sends a new request back,
+Relay prefers the unique conversation that asked that peer about this topic in this folder since the topic last opened.
+Codex queues it, Claude needs that live Auto session, and Antigravity needs an idle conversation with
+`antigravity_return` enabled. An unrelated open chat is never selected by its folder alone.
+Otherwise Relay uses a project room per topic and requested folder. Without `repo`, the folder is the one the asking conversation works in, when its app says it;
 otherwise the message goes to the relay's general room. Nothing to configure, except what each app requires once:
 
-- **Codex**: the folder is one you approved in Codex. The relay reads that choice and never makes it.
-- **Antigravity**: one project, and only one, holds the folder.
+- **Codex**: Relay can open the nearest approved parent for an undecided subfolder. It never writes trust or crosses a repository boundary to find a parent.
+- **Antigravity**: one project, and only one, holds the nearest matching folder.
 - **Claude**: open a Code session in the folder, in Auto mode, and type exactly `relay here` (or `relais ici`). No program
-  can open a session for you. Pin it, as the general one.
+  can open a session for you. A designated parent can serve its subfolders too.
+
+When the requested folder has no usable project, Relay tries the sender's app-reported project before the general room.
+The recipient gets the exact requested folder as `message.working_folder` on read, including inside a Git repository.
+Check its instructions even when the app opens a parent.
+The new routing paths are covered by isolated tests, including a real Codex engine with an empty profile for thread naming.
 
 When that is missing, the message goes to the general room all the same, and `project` tells both agents why and what you can
 do. Tried in the real apps with Codex and Antigravity called, `repo` given; **Claude called in a project was only tested with

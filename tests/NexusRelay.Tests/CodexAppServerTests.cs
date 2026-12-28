@@ -59,6 +59,7 @@ public sealed class CodexAppServerTests : IDisposable
                     "thread/resume" => new() { ["thread"] = new JsonObject { ["id"] = parameters["threadId"]?.DeepClone() } },
                     "turn/start" => new() { ["turn"] = new JsonObject { ["id"] = $"turn-{Interlocked.Increment(ref turns)}", ["status"] = "inProgress" } },
                     "thread/archive" => new(),
+                    "thread/name/set" => new(),
                     _ => null,
                 };
                 if (result?["__silent"] is not null) continue;

@@ -34,9 +34,10 @@ change it to bypass a refusal. Answer a received request with `read(id)` then `r
 - Both peers at once: `send(to=["codex", "antigravity"], …)` returns `ids`; `wait_reply(id=ids)` waits for all the
   answers ("success" once all arrived, otherwise "partial" with each one's result).
 - For project work specify only the intended recipients and an absolute folder in `repo`. On receipt, verify
-  `message.project_root` against the authorized scope, read its AGENTS.md and set that directory for each command.
-  The relay wakes the recipient in that folder, or without `repo` in the one your conversation works in (when your app tells
-  it). `project` in the result or in `read` says when it could not, and the one thing the user can do: tell the user.
+  `message.project_root` and `message.working_folder` against the authorized scope. Read the applicable AGENTS.md files
+  down to the working folder and use that directory for each command, even in a parent project or the general room.
+  Keep the original topic and exact repo for follow-ups, including reviews and consensus. Relay prefers the unique
+  conversation that asked you there. Include the relevant context for a new room. Report any `project` warning.
 - Reviews: `send(…, repo=<folder>, round=N)`. HEAD and the attached and cited files are noted when sent: an answer
   carries `stale` when they changed before it (review of an outdated state), and `quality: "citation not found"`
   with `bad_citations` when a cited file:line does not exist. `summary(topic, round=N)` shows the points of round N

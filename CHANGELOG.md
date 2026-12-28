@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-28
+
+### Added
+- A follow-up on the same topic and folder can return to the conversation that first asked the peer.
+  Codex uses its queue, Claude a live Auto session, and Antigravity an idle conversation when returns are enabled.
+  Ambiguous matches stay out of personal conversations.
+- Relay can use an approved parent project or the project the sender is working in when the requested folder has
+  no project of its own. Read returns the precise working folder even when the app opens elsewhere.
+
+### Fixed
+- New Codex rooms show their topic and project or general room in the title.
+- When Codex keeps a Relay room open for writing, the next request goes to that room's queue instead of waiting indefinitely for permission to resume it.
+
 ## [1.24.5] - 2026-12-28
 
 ### Fixed
@@ -1594,7 +1607,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.24.5...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.0...HEAD
+[1.25.0]: https://github.com/pironjulien/NexusRelay/compare/v1.24.5...v1.25.0
 [1.24.5]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...v1.24.5
 [1.24.4]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...v1.24.4
 [1.24.3]: https://github.com/pironjulien/NexusRelay/compare/v1.24.2...v1.24.3

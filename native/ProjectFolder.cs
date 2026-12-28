@@ -76,8 +76,8 @@ public static class ProjectFolder
     public static string? Place(RelayBox box, RelayMessage message)
     {
         if (Meant(box, message) is not string folder) return null;
-        if (Refusal(box, message.To, folder) is not string why) return folder;
-        Leave(box, [message], why);
+        if (Workspace(box, message, folder, out string? why) is not null) return folder;
+        Leave(box, [message], why!);
         return null;
     }
     /// <summary>The same place read from the message alone, whether its agent can still work there or not: decides nothing.</summary>
@@ -85,7 +85,7 @@ public static class ProjectFolder
     {
         // An answer goes back to the conversation that asked (AnswerReturn); when nobody knows which one, to the general room.
         string? folder = message.ReplyTo is null ? message.ExtraObj["folder"]?.ToString() : null;
-        return folder is null || Outside(box, message) is not null || GeneralRoomIsThere(message.To, folder) ? null : folder;
+        return folder is null || Outside(box, message) is not null || message.Continuation is null && GeneralRoomIsThere(message.To, folder) ? null : folder;
     }
     /// <summary>Why the message is not handled in its project, as both sides read it; null when it is, or has none.</summary>
     public static string? Outside(RelayBox box, RelayMessage message)
@@ -119,8 +119,11 @@ public static class ProjectFolder
         if (said.Length > 200) said = said[..200] + "…";
         return Note(folder, $"Codex refused to open a chat there ({said}). Open this folder in Codex and fix what it reports.", $"Codex a refusé d'y ouvrir une conversation ({said}). Ouvrir ce dossier dans Codex et corriger ce qu'il signale.");
     }
-    private static string? CodexRefusal(string folder)
+    private static string? CodexRefusal(string folder) => CodexRefusal(folder, out _, out _);
+    private static string? CodexRefusal(string folder, out string? parent, out bool undecided)
     {
+        parent = null;
+        undecided = false;
         string file = Path.Join(AppSessions.CodexHome, "config.toml");
         TomlTable? config = null;
         if (!AppTransport.Wait(() =>
@@ -130,16 +133,40 @@ public static class ProjectFolder
         }, 0.3)) return CodexUnreadable(folder);
         var decisions = config!.TryGetValue("projects", out var listed) && listed is TomlTable projects
             ? projects.Select(p => (p.Key, (p.Value as TomlTable)?.TryGetValue("trust_level", out var level) == true ? level?.ToString() : null)) : [];
-        return Trusts(decisions, folder) ? null : CodexUntrusted(folder);
+        var known = decisions.ToList();
+        if (Trusts(known, folder)) return null;
+        string? repository = GitRoot(folder, main: true);
+        undecided = !known.Any(d => SameFolder(d.Key, repository));
+        foreach (string at in Ancestors(folder))
+        {
+            var decision = known.FirstOrDefault(d => SameFolder(d.Key, at));
+            if (decision.Key is null) continue;
+            undecided = false;
+            if (decision.Item2 == "trusted" && !SameFolder(at, folder)) parent = at;
+            break;
+        }
+        return CodexUntrusted(folder);
     }
     /// <summary>The same question to the engine that is about to open the folder: <c>thread/start</c> in a folder without a
     /// decision could write the trust itself.</summary>
-    public static string? CodexRefusal(CodexAppServer server, string folder)
+    public static string? CodexRefusal(CodexAppServer server, string folder, string? scope = null, string? requested = null)
     {
         JsonObject answer;
         try { answer = server.Request("config/read", new() { ["cwd"] = folder, ["includeLayers"] = true }); }
         catch (RelayError) when (server.Alive) { return CodexUnreadable(folder); }
-        return Trusts((answer["config"]?["projects"] as JsonObject ?? []).Select(p => (p.Key, (p.Value as JsonObject)?["trust_level"]?.ToString())), folder) ? null : CodexUntrusted(folder);
+        var known = (answer["config"]?["projects"] as JsonObject ?? []).Select(p => (p.Key, Level: (p.Value as JsonObject)?["trust_level"]?.ToString())).ToList();
+        if (requested is not null && !SameFolder(requested, folder))
+        {
+            string? repository = GitRoot(requested, main: true);
+            if (known.Any(d => d.Level != "trusted" && (SameFolder(d.Key, requested) || SameFolder(d.Key, repository))))
+                return CodexUntrusted(requested);
+        }
+        if (scope is not null && !SameFolder(folder, scope))
+        {
+            string? nearest = Ancestors(scope).FirstOrDefault(at => known.Any(d => SameFolder(d.Key, at)));
+            if (!SameFolder(nearest, folder)) return CodexUntrusted(scope);
+        }
+        return Trusts(known, folder) ? null : CodexUntrusted(folder);
     }
     /// <summary>The user's decision is kept for the folder itself, or for the main root of its Git repository.</summary>
     private static bool Trusts(IEnumerable<(string Folder, string? Level)> decisions, string folder)
@@ -180,7 +207,7 @@ public static class ProjectFolder
         var known = (Directory.Exists(projects) ? Directory.EnumerateFiles(projects, "*.json") : []).Select(RelayBox.ReadJson).OfType<JsonObject>().Where(p => p["sidecar"] is null && p["id"] is JsonValue)
             .Select(p => (Id: p["id"]!.ToString(), Folders: ((p["projectResources"] as JsonObject)?["resources"] as JsonArray ?? []).OfType<JsonObject>()
                 .Select(r => PathOf(r["folderUri"]?.ToString() ?? (r["gitFolder"] as JsonObject)?["folderUri"]?.ToString())).OfType<string>().Select(f => RealFolder(f) ?? f).ToList())).ToList();
-        foreach (string? at in new[] { folder, GitRoot(folder) })
+        foreach (string at in Ancestors(folder))
         {
             var holding = known.Where(p => p.Folders.Any(f => SameFolder(f, at))).ToList();
             if (holding.Count == 1) return holding[0].Id;
@@ -194,7 +221,57 @@ public static class ProjectFolder
     public static string AntigravityDenied(string folder, string code) => Note(folder,
         $"Antigravity refused a conversation in this project ({code}). Update Antigravity.", $"Antigravity a refusé une conversation dans ce projet ({code}). Mettre Antigravity à jour.");
 
-    // --- Claude: no program can open a session there, so the user names one, once, by typing "relay here" in it.
+    // Keep the requested folder as the topic key and project_root, even when the app must open its parent.
+    internal static IEnumerable<string> Ancestors(string folder)
+    {
+        string? root = GitRoot(folder);
+        for (var at = new DirectoryInfo(folder); at is not null; at = at.Parent)
+        {
+            if (!SameFolder(at.FullName, Usable(at.FullName))) yield break;
+            yield return at.FullName;
+            if (SameFolder(at.FullName, root)) yield break;
+        }
+    }
+
+    internal static string? Workspace(RelayBox box, RelayMessage message, string folder, out string? refusal, bool preferTarget = false)
+    {
+        refusal = null;
+        if (!SameFolder(folder, Usable(folder))) { refusal = Unusable(folder); return null; }
+        if (message.ContextFolder is string context && !SameFolder(context, folder))
+        {
+            bool ancestor = message.To == "codex" && Inside(folder, context);
+            if (preferTarget || ancestor)
+            {
+                var direct = message with { Extra = new() { ["folder"] = folder } };
+                string? target = Workspace(box, direct, folder, out refusal);
+                if (target is not null || ancestor) return target;
+            }
+            if (message.To == "codex" && CodexRefusal(folder, out string? parent, out bool undecided) is string denied && !undecided && parent is null)
+            {
+                refusal = denied;
+                return null;
+            }
+            if (!SameFolder(context, Usable(context))) { refusal = Unusable(context); return null; }
+            folder = context;
+        }
+        if (message.To == "codex")
+        {
+            refusal = CodexRefusal(folder, out string? parent, out _);
+            if (parent is null) return refusal is null ? folder : null;
+            refusal = null;
+            return parent;
+        }
+        if (message.To == "claude")
+        {
+            if (Continuity.Claude(message, folder) is { } live) return live.Folder;
+            foreach (string at in Ancestors(folder))
+                if (box.State(ClaudeReopen.State + Suffix(at)) is not null && ClaudeRefusal(box, at) is null) return at;
+        }
+        refusal = Refusal(box, message.To, folder);
+        return refusal is null ? folder : null;
+    }
+
+    // --- Claude: a session designated for a folder can also take its subfolders.
 
     private static readonly string[] Designations = ["relais ici", "relay here"];
     private static string? ClaudeRefusal(RelayBox box, string folder)

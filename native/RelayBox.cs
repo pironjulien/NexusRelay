@@ -32,6 +32,15 @@ public sealed record RelayMessage(
     public string? AskedBy => Extra?["asked_by"]?.ToString();
     /// <summary>The only conversation this reply is for; null for a request, or when nobody knows who asked.</summary>
     public string? OwedTo => ReplyTo is null ? null : AskedBy;
+    public string? Continuation => ReplyTo is null && !Info ? Extra?["continue_in"]?.ToString() : null;
+    public string? ContextFolder => Extra?["context_folder"]?.ToString();
+    public string? QueueOwner(RelayBox box)
+    {
+        if (To != "codex") return OwedTo;
+        if (OwedTo is string asker && !CodexSpace.Started(box, asker)) return asker;
+        if (Continuation is string id && !box.HasEvent(Id, "queue-fallback")) return id;
+        return box.Claims(Id).LastOrDefault().Claim?["queue_thread"]?.ToString();
+    }
 
     public JsonObject ToJson()
     {

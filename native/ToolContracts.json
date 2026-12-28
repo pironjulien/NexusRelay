@@ -284,7 +284,7 @@
   },
   {
     "name": "read",
-    "description": "Read a message in full. For an explicit repo, verify message.project_root against the authorized scope, read its AGENTS.md and work from that root. The app workspace is unchanged. If it is addressed to you, it is marked read. Attachments, images included: their local path,\nto open with your own tools.\n\nArgs:\n    id: message id.\n",
+    "description": "Read a message in full. Verify message.project_root and message.working_folder against the authorized scope. Read applicable AGENTS.md files down to working_folder and work there even if the app opened a different project. If it is addressed to you, it is marked read. Attachments, images included: their local path,\nto open with your own tools.\n\nArgs:\n    id: message id.\n",
     "inputSchema": {
       "properties": {
         "id": {
@@ -336,6 +336,9 @@
               "type": "string"
             },
             "project_root": {
+              "type": "string"
+            },
+            "working_folder": {
               "type": "string"
             },
             "reply_to": {

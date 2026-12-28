@@ -121,7 +121,9 @@ These rules apply to Claude, Codex and Antigravity alike.
   MCP events in the Claude app and in Bypass; `codex queue --resume` once it works with the Codex app.
 - What only reads Codex's files (database, journals, `config.toml`) is a warning, never a 503 or a refused update
   (`RelayRuntime.Housekeep`, the installer's `RegisterKnownChats`): Codex changes them when it likes.
-- A topic is the project, never a sub-task: each topic keeps one conversation per peer.
+- Keep the topic and exact repo stable across follow-ups. A unique reverse exchange can return to its original
+  conversation. Never infer that conversation from the active window or folder alone. Keep working_folder even
+  when the app opens a parent. A user's conversation never goes into a relay-owned topic slot or archive list.
 - Antigravity's sidecar lives inside Antigravity: it stops when Antigravity closes (or after a PC restart) and starts
   again with it. `status()` and `selftest` give the reason (`sidecar.reason`, `stopped_at`).
 - Delivering peers' messages to Antigravity through its official sidecar and `agentapi` stays (the user's decision,

@@ -216,7 +216,7 @@ public static partial class EditGuard
 
             if (ToolCaller.IsNoted(eventObj["tool_name"]?.ToString()))
             {
-                ToolCaller.Remember(new RelayBox(), eventObj["tool_use_id"]?.ToString(), Session(eventObj), subAgent: eventObj["agent_id"] is not null);
+                ToolCaller.Remember(new RelayBox(), eventObj["tool_use_id"]?.ToString(), Session(eventObj), subAgent: eventObj["agent_id"] is not null, auto: eventObj["permission_mode"]?.ToString() == "auto");
                 return 0;
             }
 

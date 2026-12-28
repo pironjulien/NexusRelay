@@ -130,10 +130,11 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             // A stale request is expired, never delivered late into a new conversation.
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
             if (m.IsAnswer && TooSoon(m)) return false; // Its longer wait holds back no request of its topic.
+            if (m.Continuation is string prior && (box.HasEvent(m.Id, "livré") || AnswerReturn.NotYet(box, "antigravity", prior, Reservations.Now()) is not null)) return false;
             return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
         }).ToList();
         // What belongs to a known conversation never goes to a room; an information note about its request waits in its inbox.
-        var pending = waiting.Where(m => m.OwedTo is null).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m), RefusedBy: RefusedBy(box, m)));
+        var pending = waiting.Where(m => m.OwedTo is null).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m), RefusedBy: RefusedBy(box, m), m.Continuation, m.ContextFolder));
         var results = new List<JsonObject>();
         foreach (var owed in waiting.Where(m => m.OwedTo is not null && m.IsAnswer && !Asker.Gone(box, m)).GroupBy(m => m.OwedTo!))
             if (Return(owed.Key, owed.ToList()) is JsonObject result) results.Add(result);
@@ -190,9 +191,29 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
     private string Hand(string topic, string? folder, List<RelayMessage> messages, string prompt, string title, ref string? refusedBy)
     {
         string slot = "agy" + ProjectFolder.Suffix(folder);
-        string? old = box.TopicState(topic, slot)?["conversation"]?.ToString();
+        if (folder is not null && messages[0].Continuation is string prior && AnswerReturn.AntigravityEnabled()
+            && !AnswerReturn.Stopped(box, prior))
+        {
+            bool idle;
+            try { idle = AntigravityConversations.Look(prior) == (false, "RUN_STATE_IDLE"); }
+            catch (Exception e) when (e is AntigravityRefusal or RelayError or HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException) { idle = false; }
+            if (idle)
+            {
+                try
+                {
+                    AnswerReturn.Count(box, "antigravity", prior, Reservations.Now());
+                    api.Send(prior, Continuity.Prompt(messages), "NexusRelay");
+                    return prior;
+                }
+                catch (AgentApiFailure e) when (!e.Uncertain) { /* Definitely refused: use the project's room. */ }
+            }
+        }
+        var previous = box.TopicState(topic, slot);
+        string? old = previous?["conversation"]?.ToString();
+        string? context = folder is null ? null : ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true) ?? folder;
         string? conversation = RefusedBy(box, messages[0]) is string refusing && Usable(refusing) ? refusing : old;
-        if (conversation is not null && !Usable(conversation)) conversation = null;
+        if (conversation is not null && (!Usable(conversation) || context is not null &&
+            !ProjectFolder.SameFolder(previous?["context_folder"]?.ToString() ?? folder, context))) conversation = null;
         if (conversation is not null)
         {
             try { api.Send(conversation, prompt, title); }
@@ -206,8 +227,8 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
         if (conversation is null)
         {
             conversation = folder is null ? api.Create(prompt, $"NexusRelay · {topic}")
-                : AntigravityConversations.Create(ProjectFolder.AntigravityProject(folder, out string? gone) ?? throw new AntigravityRefusal("no project", gone!), $"NexusRelay · {topic}", prompt);
-            box.SetTopicState(topic, slot, new() { ["conversation"] = conversation, ["folder"] = folder, ["created"] = RelayBox.NowIso() });
+                : AntigravityConversations.Create(ProjectFolder.AntigravityProject(context!, out string? gone) ?? throw new AntigravityRefusal("no project", gone!), $"NexusRelay · {topic}", prompt);
+            box.SetTopicState(topic, slot, new() { ["conversation"] = conversation, ["folder"] = folder, ["context_folder"] = context, ["created"] = RelayBox.NowIso() });
             if (old is not null && old != conversation)
             {
                 var retired = box.TopicState(topic, "agy_retired")?["conversations"] as JsonArray ?? [];
@@ -295,7 +316,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             double since = AppSessions.Epoch(claim["submitted"]?.ToString()) ?? 0;
             if (Reservations.Now() - since > 6 * 3600 || box.HasEvent(id, "arrêt sur erreur") || box.Replies(id).Any(m => m.Sender == "antigravity")) { watched.Add((id, attempt)); continue; }
             var message = box.Get(id);
-            if (message?.IsAnswer == true) { watched.Add((id, attempt)); continue; } // Nothing is owed after an answer, and it may be the user's own conversation.
+            if (message?.IsAnswer == true || message?.Continuation == conversation) { watched.Add((id, attempt)); continue; } // Never inspect the user's conversation.
             if (message is null || !CodexSpace.AcceptsCreated(message.Created) || RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) continue;
             var turn = AppSessions.AntigravityError(conversation) ?? AppSessions.AntigravityTurn(conversation);
             if (turn.Error is not null && (turn.At is null || turn.At >= since - 5)) { box.Event(id, "arrêt sur erreur", new() { ["conversation"] = conversation, ["reason"] = turn.Error, ["via"] = "sidecar" }); Journal.Note(message.Sender, "tour", "antigravity", "✗", null, turn.Error, id, "sidecar"); watched.Add((id, attempt)); }

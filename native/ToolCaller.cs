@@ -27,15 +27,16 @@ public static partial class ToolCaller
 
     /// <summary>The hook's note: this call comes from this conversation, or from a sub-agent of it (the hook's input then has
     /// an agent_id). Removed by RelayBox.PurgeWorkFiles.</summary>
-    public static void Remember(RelayBox box, string? call, string? session, bool subAgent = false)
+    public static void Remember(RelayBox box, string? call, string? session, bool subAgent = false, bool auto = false)
     {
         if (call is null || !CallId().IsMatch(call) || Reservations.SessionKey(session) is not { } key) return;
-        RelayBox.WriteState(Path.Join(Folder(box), call + ".json"), new JsonObject { ["session"] = key, ["sub_agent"] = subAgent, ["folder"] = Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), ["at"] = RelayBox.NowIso() });
+        RelayBox.WriteState(Path.Join(Folder(box), call + ".json"), new JsonObject { ["session"] = key, ["auto"] = auto, ["sub_agent"] = subAgent, ["folder"] = Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), ["at"] = RelayBox.NowIso() });
     }
 
     /// <summary>The conversation of a tools/call request, when its hook noted it.</summary>
     public static string? SessionOf(RelayBox box, JsonNode? meta) => Note(box, meta)?["session"]?.ToString();
     public static bool IsSubAgent(RelayBox box, JsonNode? meta) => AppTransport.Truth(Note(box, meta)?["sub_agent"]);
+    public static bool Auto(RelayBox box, JsonNode? meta) => AppTransport.Truth(Note(box, meta)?["auto"]);
     /// <summary>The folder that conversation was opened in: Claude Code's CLAUDE_PROJECT_DIR, which a cd does not change.</summary>
     public static string? FolderOf(RelayBox box, JsonNode? meta) => Note(box, meta)?["folder"]?.ToString();
     private static JsonObject? Note(RelayBox box, JsonNode? meta)

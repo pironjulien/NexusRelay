@@ -202,7 +202,7 @@ public static class ClaudeInbox
         }
         return result;
     }
-    private static JsonObject Wake(Session? session, List<RelayMessage> messages, ClaudeReceipts? receipts)
+    internal static JsonObject Wake(Session? session, List<RelayMessage> messages, ClaudeReceipts? receipts)
     {
         if (session is null)
             return AppTransport.Result("deferred", RelayPaths.Tr(
@@ -213,7 +213,8 @@ public static class ClaudeInbox
         {
             using var pipe = new NamedPipeClientStream(".", session.Pipe, PipeDirection.Out, PipeOptions.Asynchronous);
             pipe.Connect(5000);
-            byte[] bytes = new UTF8Encoding(false).GetBytes(Frames(session.Token, WakeText(messages.Select(m => m.Id)), receipts?.Address, wakeId));
+            string text = messages[0].Continuation is not null ? Continuity.Prompt(messages) : WakeText(messages.Select(m => m.Id));
+            byte[] bytes = new UTF8Encoding(false).GetBytes(Frames(session.Token, text, receipts?.Address, wakeId));
             // A session whose process is frozen accepts the connection and never reads: without a limit the write held the
             // Claude worker for good. Some of it may have been read, so the wake counts as sent, unconfirmed, and is repeated only as any unread one.
             using var limit = new CancellationTokenSource(WriteTimeout);

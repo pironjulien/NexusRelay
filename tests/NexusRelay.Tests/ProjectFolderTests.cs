@@ -158,6 +158,82 @@ public sealed class ProjectFolderTests : IDisposable
     // --- Codex
 
     [Fact]
+    public void The_askers_project_hosts_a_review_of_a_separate_repository_without_granting_trust()
+    {
+        Trust(one);
+        string before = File.ReadAllText(Config);
+        Directory.CreateDirectory(Path.Join(two, ".git"));
+        var sent = Send("codex", "claude", FromClaude(one), repo: two);
+        Assert.Null(sent["project"]);
+        Assert.Equal("started", Round("codex")!["status"]!.ToString());
+        Assert.Equal(one, Assert.Single(Opened), ignoreCase: true);
+        var read = Tool("read", new() { ["id"] = sent["id"]!.ToString() }, "codex")["message"]!;
+        Assert.Equal(two, read["working_folder"]!.ToString());
+        Assert.Equal(before, File.ReadAllText(Config));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Follow_up_uses_the_original_codex_queue_or_the_approved_parent(bool accepted)
+    {
+        string sub = Folder(@"Un\case");
+        Trust(one); Row("first", one);
+        Send("claude", "codex", FromCodex("first"), repo: sub);
+        var old = codex.Handler;
+        codex.Handler = (method, p) => method == "thread/queue/add" ? accepted
+            ? new() { ["queuedSubmission"] = new JsonObject { ["id"] = "entry" } } : new() { ["__error"] = "refused" }
+            : old!(method, p);
+        var follow = Get(Send("codex", "claude", repo: sub));
+        Assert.Equal(sub, follow.ExtraObj["project_root"]!.ToString());
+        Assert.Equal("first", follow.Continuation);
+        Assert.Equal(accepted ? "handed" : "started", Round("codex")!["status"]!.ToString());
+        var added = Assert.Single(codex.Calls("thread/queue/add"))["params"]!;
+        Assert.Equal("first", added["threadId"]!.ToString());
+        Assert.Contains(follow.Id, added["input"]![0]!["text"]!.ToString());
+        Assert.Empty(codex.Calls("thread/resume"));
+        if (accepted) Assert.Empty(Opened);
+        else
+        {
+            Assert.Equal(one, Assert.Single(Opened));
+            Assert.Equal("projet · case", Assert.Single(codex.Calls("thread/name/set"))["params"]!["name"]!.ToString());
+        }
+        Assert.Null(Round("codex"));
+        Assert.Single(codex.Calls("thread/queue/add"));
+        Assert.Equal(sub, Tool("read", new() { ["id"] = follow.Id }, "codex")["message"]!["working_folder"]!.ToString());
+    }
+
+    [Fact]
+    public void Ambiguous_origins_siblings_denials_and_nested_repositories_never_inherit_a_user_chat()
+    {
+        Trust(one); Row("first", one); Row("second", one);
+        string sub = Folder(@"Un\case"), other = Folder(@"Un\other");
+        Send("claude", "codex", FromCodex("first"), repo: sub);
+        Assert.Null(Get(Send("codex", "claude", repo: other)).Continuation);
+        Send("claude", "codex", FromCodex("second"), repo: sub);
+        Assert.Null(Get(Send("codex", "claude", repo: sub)).Continuation);
+        Directory.CreateDirectory(Path.Join(other, ".git"));
+        Assert.NotNull(Send("codex", "claude", repo: other)["project"]);
+        File.AppendAllText(Config, $"[projects.'{sub}']\ntrust_level = \"untrusted\"\n");
+        Assert.NotNull(Send("codex", "claude", repo: sub)["project"]);
+        Assert.NotNull(Send("codex", "claude", FromClaude(one), repo: sub)["project"]);
+        Assert.NotNull(Send("codex", "claude", FromClaude(one), repo: other)["project"]);
+        Assert.NotNull(Send("codex", "claude", FromClaude(two), repo: sub)["project"]);
+    }
+
+    [Fact]
+    public void A_refused_continuation_returns_to_the_requested_project()
+    {
+        Trust(one, two); Row("first", one);
+        Send("claude", "codex", FromCodex("first"), repo: two);
+        var follow = Get(Send("codex", "claude", repo: two));
+        Assert.Equal("first", follow.Continuation);
+        Assert.Equal("started", Round("codex")!["status"]!.ToString());
+        Assert.Single(codex.Calls("thread/queue/add"));
+        Assert.Equal(two, Assert.Single(Opened), ignoreCase: true);
+    }
+
+    [Fact]
     public void One_topic_in_two_folders_is_two_codex_threads_and_an_answer_returns_to_the_one_that_asked()
     {
         Trust(one, two);
@@ -215,6 +291,7 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Null(refused["project"]);
         Assert.Equal(("started", "thread-1"), (Round("codex")!["status"]?.ToString(), box.TopicState("projet", "codex")?["conversation"]?.ToString()));
         Assert.Equal([one, general], Opened, StringComparer.OrdinalIgnoreCase); Assert.Single(codex.Calls("turn/start"));
+        Assert.Equal("projet · NexusRelay", Assert.Single(codex.Calls("thread/name/set"))["params"]!["name"]!.ToString());
         Said(refused, "codex", "Codex refused to open a chat there (required MCP servers failed to initialize: notes). Open this folder in Codex");
         TurnEnds("thread-1", "turn-1"); Row("thread-1", general); box.MarkRead(Get(refused));
 
@@ -309,6 +386,20 @@ public sealed class ProjectFolderTests : IDisposable
         Send("codex", "claude", repo: project ? one : null); var busy = Round("codex")!;
         Assert.Equal("deferred", busy["status"]?.ToString()); Assert.Contains("active writer", busy["reason"]?.ToString());
         Assert.Null(box.State("failures")); Assert.Single(Opened); Assert.Null(ProjectFolder.Outside(box, box.Unread("codex").Single()));
+
+        // The app may keep writing ownership indefinitely. Queue in that same thread when supported.
+        var held = codex.Handler!;
+        codex.Handler = (method, p) => method == "thread/queue/add" ? new() { ["queuedSubmission"] = new JsonObject { ["id"] = "entry-1" } } : held(method, p);
+        box.SetState("wake-codex", new());
+        var follow = box.Unread("codex").Single();
+        Assert.Equal("handed", Round("codex")!["status"]?.ToString());
+        Assert.Equal("thread-1", follow.QueueOwner(box));
+        var queued = codex.Calls("thread/queue/add")[^1]["params"]!;
+        Assert.Equal("thread-1", queued["threadId"]!.ToString());
+        Assert.Contains(follow.Id, queued["input"]![0]!["text"]!.ToString());
+        Assert.Null(Round("codex"));
+        Assert.Equal(2, codex.Calls("thread/queue/add").Count);
+        Assert.Single(Opened);
     }
 
     /// <summary>A chat of the relay in that folder (the general room without one), its last turn started, and ended or not, so many seconds ago.</summary>
@@ -565,6 +656,48 @@ public sealed class ProjectFolderTests : IDisposable
 
     // --- Claude
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Antigravity_follows_its_origin_only_when_enabled(bool enabled)
+    {
+        using var app = new Antigravity(iso); Beats(); Project("p1", one);
+        iso.Set("NEXUS_RELAY_ANTIGRAVITY_RETURN", enabled ? "1" : "0");
+        string sub = Folder(@"Un\case"), id = "0f3c2b1a-1111-4222-8333-000000000099";
+        var from = FromAntigravity(one); from[ProjectFolder.AntigravityConversation] = id;
+        Send("codex", "antigravity", from, repo: sub);
+        var follow = Get(Send("antigravity", "codex", repo: sub));
+        Assert.Equal(enabled ? id : null, follow.Continuation);
+        var sent = Assert.Single(new NativeSidecar(box, app.Api).Step());
+        if (enabled)
+        {
+            Assert.Equal(id, sent["conversation"]!.ToString());
+            Assert.Empty(app.Created); Assert.Contains(follow.Id, Assert.Single(app.Runs));
+            box.SetRingState(follow.Id, new() { ["attempt"] = 2 });
+            Assert.Empty(new NativeSidecar(box, app.Api).Step());
+            Assert.Single(app.Runs);
+        }
+        else Assert.Equal("p1", Assert.Single(app.Created)["projectId"]!.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Claude_uses_the_auto_origin_or_the_named_parent(bool auto)
+    {
+        using var session = Open(one);
+        string sub = Folder(@"Un\case");
+        iso.Set("CLAUDE_PROJECT_DIR", one);
+        ToolCaller.Remember(box, "call", "conv", auto: auto);
+        Send("codex", "claude", new() { [ToolCaller.MetaKey] = "call" }, repo: sub);
+        if (!auto) Type("relay here", one);
+        var follow = Get(Send("claude", "codex", repo: sub));
+        Assert.Equal(auto ? "conv" : null, follow.Continuation);
+        Assert.Null(ProjectFolder.Outside(box, follow));
+        Assert.Equal(Session, Round("claude")!["conversation"]?.ToString());
+        Assert.Contains(follow.Id, session.Frames.Single()["message"]!["content"]!.ToString());
+    }
+
     private static string? Type(string prompt, string folder, string conversation = "conv", string mode = "auto")
     {
         string output = Native.Run(["--notice"], new JsonObject { ["session_id"] = conversation, ["hook_event_name"] = "UserPromptSubmit", ["prompt"] = prompt, ["permission_mode"] = mode }.ToJsonString(), env: new Dictionary<string, string?> { ["CLAUDE_PROJECT_DIR"] = folder.Replace('\\', '/') }).Out;
@@ -618,6 +751,67 @@ public sealed class ProjectFolderTests : IDisposable
 
     // --- The installed Codex engine, on demand
 
+    [Fact]
+    public void Restart_finds_and_withdraws_an_obsolete_queue_entry_even_after_an_earlier_delivery()
+    {
+        var m = box.Post("claude", "codex", "Question", "follow");
+        Assert.True(box.Claim(m.Id, 1, "native-codex"));
+        box.SetClaim(m.Id, 1, "native-codex", "delivered");
+        box.SetRingState(m.Id, new() { ["agent"] = "codex", ["attempt"] = 1, ["status"] = "started" });
+        Assert.True(box.Claim(m.Id, 2, "native-codex", pidOverride: 999_999_996));
+        box.SetClaim(m.Id, 2, "native-codex", "submitting", new() { ["queue_thread"] = "room", ["submitted"] = RelayBox.NowIso() });
+        box.MarkRead(m);
+        codex.Handler = (method, _) => method == "thread/queue/list" ? new()
+        {
+            ["data"] = new JsonArray(new JsonObject { ["id"] = "pending", ["input"] = new JsonArray(new JsonObject { ["text"] = AppAutomation.WakeText([m]) }) })
+        } : null;
+        Assert.Null(Round("codex"));
+        Assert.Equal("pending", Assert.Single(codex.Calls("thread/queue/delete"))["params"]!["queuedSubmissionId"]!.ToString());
+        Assert.Equal("withdrawn", box.RingState(m.Id)!["status"]!.ToString());
+        Assert.Empty(codex.Calls("thread/queue/add"));
+    }
+
+    [Fact]
+    public void An_archived_antigravity_origin_falls_back_to_the_requested_project()
+    {
+        using var app = new Antigravity(iso); Beats(); Project("p1", one); Project("p2", two);
+        iso.Set("NEXUS_RELAY_ANTIGRAVITY_RETURN", "1");
+        var from = FromAntigravity(one); from[ProjectFolder.AntigravityConversation] = "0f3c2b1a-1111-4222-8333-000000000099";
+        Send("codex", "antigravity", from, repo: two);
+        Send("antigravity", "codex", repo: two);
+        app.Look = _ => (200, Antigravity.Conversation("RUN_STATE_IDLE", archived: true));
+        Assert.Single(new NativeSidecar(box, app.Api).Step());
+        Assert.Single(app.Looked);
+        Assert.Equal("p2", Assert.Single(app.Created)["projectId"]!.ToString());
+        Assert.Empty(app.Runs);
+    }
+
+    [Fact]
+    public void Expired_follow_up_waiting_in_codex_is_withdrawn_after_restart()
+    {
+        var m = box.Post("claude", "codex", "Question", "follow", extra: new()
+        {
+            ["continue_in"] = "previous", ["folder"] = one, ["due"] = Reservations.Iso(Reservations.Now() - 60)
+        });
+        box.SetRingState(m.Id, new() { ["agent"] = "codex", ["status"] = "handed", ["entry"] = "queued", ["attempt"] = 1 });
+        Assert.Null(Round("codex"));
+        Assert.True(box.IsRead(m));
+        Assert.Equal("queued", Assert.Single(codex.Calls("thread/queue/delete"))["params"]!["queuedSubmissionId"]!.ToString());
+    }
+
+    [Fact]
+    public void Reopened_topic_uses_only_the_new_origin_and_respects_the_return_limit()
+    {
+        Trust(one); Row("first", one); Row("second", one);
+        Send("claude", "codex", FromCodex("first"));
+        box.SetTopicState("projet", "closed", new() { ["closed"] = true, ["at"] = RelayBox.NowIso() });
+        Send("claude", "codex", FromCodex("second"));
+        Assert.Equal("second", Get(Send("codex", "claude", repo: one)).Continuation);
+        for (int i = 0; i < AnswerReturn.MaxReturns; i++) AnswerReturn.Count(box, "codex", "second", Reservations.Now());
+        Assert.Null(Round("codex"));
+        Assert.Empty(codex.Calls("thread/queue/add")); Assert.Empty(Opened);
+    }
+
     /// <summary>Its own empty CODEX_HOME, no account, no turn; only with NEXUS_RELAY_TEST_CODEX_ENGINE=1.</summary>
     [Fact]
     public void The_installed_codex_engine_says_its_trust_never_writes_it_and_closes_a_released_thread_at_once()
@@ -630,6 +824,7 @@ public sealed class ProjectFolderTests : IDisposable
         var heard = new ConcurrentQueue<string>(); server.Notified += (method, _) => heard.Enqueue(method);
         Assert.Contains("does not trust", ProjectFolder.CodexRefusal(server, one)); Assert.Null(ProjectFolder.CodexRefusal(server, two));
         string thread = server.Request("thread/start", new() { ["cwd"] = two })["thread"]!["id"]!.ToString();
+        server.Request("thread/name/set", new() { ["threadId"] = thread, ["name"] = "case · project" });
         Assert.Contains(thread, server.Request("thread/loaded/list", new()).ToJsonString());
         server.Request("thread/unsubscribe", new() { ["threadId"] = thread });
         Wait.Until(() => heard.Contains("thread/closed"), 5, "thread/closed");

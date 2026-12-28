@@ -17,9 +17,10 @@ description: "Exchange messages, reviews and task results with Claude and Codex 
 ## Sending and answering
 
 - For project work specify only the intended recipients and an absolute folder in `repo`. On receipt, verify
-  `message.project_root` against the authorized scope, read its AGENTS.md and set that directory for each command.
-  The relay wakes the recipient in that folder, or without `repo` in the one your conversation works in (when your app tells
-  it). `project` in the result or in `read` says when it could not, and the one thing the user can do: tell the user.
+  `message.project_root` and `message.working_folder` against the authorized scope. Read the applicable AGENTS.md files
+  down to the working folder and use that directory for each command, even in a parent project or the general room.
+  Keep the original topic and exact repo for follow-ups, including reviews and consensus. Relay prefers the unique
+  conversation that asked you there. Include the relevant context for a new room. Report any `project` warning.
 - `send(to, text, topic)`: address the other agents by name; use a stable project topic (`relay` for NexusRelay).
   Include the context, question and relevant files. The relay wakes the recipient in its official app.
 - `wait_reply(id)` waits for the correlated answer (600 s maximum); `track(id)` reports progress and delivery.

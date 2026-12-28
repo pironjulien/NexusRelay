@@ -50,13 +50,13 @@ public sealed class RelayRuntime : IDisposable
     private readonly Lock healthGate = new();
     private string healthCause = "";
     private readonly ConcurrentDictionary<string, double> pending = new();
-    private readonly Func<string, List<RelayMessage>, Action, JsonObject> waker;
+    private readonly Func<string, List<RelayMessage>, Action, JsonObject>? waker;
     private readonly Action? tidyOverride;
     private readonly Lock receiptsGate = new();
     private ClaudeReceipts? receipts;
     private int disposed;
     public RelayRuntime(RelayBox? box = null, Func<string, List<RelayMessage>, Action, JsonObject>? waker = null, Action? tidy = null, Func<double>? awake = null, Func<double>? wall = null)
-    { this.box = box ?? new(); this.waker = waker ?? Wake; tidyOverride = tidy; this.awake = awake ?? RelayClock.Awake; this.wall = wall ?? Reservations.Now; }
+    { this.box = box ?? new(); this.waker = waker; tidyOverride = tidy; this.awake = awake ?? RelayClock.Awake; this.wall = wall ?? Reservations.Now; }
     private void Beat(string name) { beats[name] = (awake(), wall()); NoteResume(); }
     /// <summary>
     /// One line in the relay's log when the PC comes back from sleep: the wall clock moved on while the awake time did
@@ -86,11 +86,17 @@ public sealed class RelayRuntime : IDisposable
         int count = 0;
         foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null || !CanWake(m) || box.RingState(m.Id)?["incident"] is not null)))
         {
-            if (message.OwedTo is null) RecoverDelivery(message);
+            if (message.QueueOwner(box) is null) RecoverDelivery(message);
             pending.TryAdd(message.Id, Reservations.Now() - 2); count++;
         }
         // Read while the relay was stopped, its queue entry may still wait in Codex.
-        foreach (var (id, ring) in box.RingStates(DateTime.UtcNow.AddDays(-7)).Where(r => r.Data["status"]?.ToString() == "handed" && box.Get(r.MessageId) is { } m && box.IsRead(m))) pending.TryAdd(id, Reservations.Now() - 2);
+        foreach (var (id, ring) in box.RingStates(DateTime.UtcNow.AddDays(-7)).Where(r => r.Data["status"]?.ToString() == "handed" && box.Get(r.MessageId) is { } m && (box.IsRead(m) || RelayExpiry.Reason(m, Reservations.Now()) is not null))) pending.TryAdd(id, Reservations.Now() - 2);
+        // A crash between queue/add and the receipt can leave an entry for a now obsolete request.
+        foreach (var (id, attempt, claim) in box.AllClaims(writtenSince: DateTime.UtcNow.AddDays(-7)))
+            if (claim["queue_thread"] is not null && (box.RingState(id) is not { } receipt ||
+                (receipt["attempt"]?.GetValue<int>() ?? 0) < attempt || receipt["status"]?.ToString() == "uncertain")
+                && box.Get(id) is { } queued && (box.IsRead(queued) || RelayExpiry.Reason(queued, Reservations.Now()) is not null))
+                pending.TryAdd(id, Reservations.Now() - 2);
         return count;
     }
     /// <summary>
@@ -99,7 +105,7 @@ public sealed class RelayRuntime : IDisposable
     /// </summary>
     private void RecoverQueued(RelayMessage message)
     {
-        double now = Reservations.Now(); string asker = message.OwedTo!;
+        double now = Reservations.Now(); string asker = message.QueueOwner(box)!;
         var claims = box.Claims(message.Id).Where(c => c.Claim["owner"]?.ToString() == "native-codex").ToList();
         foreach (var (attempt, claim) in claims) if (RelayBox.ClaimLabel(claim) == "abandoned_dead_pid") box.RecoverDeadClaim(message.Id, attempt);
         var ring = box.RingState(message.Id); string? status = ring?["status"]?.ToString();
@@ -112,9 +118,10 @@ public sealed class RelayRuntime : IDisposable
             box.Event(message.Id, status == "handed" ? "livraison confirmée" : "livraison non reçue", new() { ["via"] = proof });
         }
         // Handed over just before the relay stopped: its ring was not written yet.
-        if (claims.LastOrDefault(c => c.Claim["phase"]?.ToString() == "delivered") is { Claim: not null } done) { if (status is not ("handed" or "withdrawn")) Settle(done.Attempt, "handed", done.Claim["entry"]?.ToString(), "claim"); return; }
-        var open = claims.LastOrDefault(c => RelayBox.ClaimLabel(c.Claim) == "uncertain");
-        if (open.Claim is null || status == "uncertain" && (ring!["recheck_at"]?.GetValue<double>() ?? 0) > now) return;
+        var open = claims.LastOrDefault();
+        if (open.Claim is null) return;
+        if (open.Claim["phase"]?.ToString() == "delivered") { if (status is not ("handed" or "withdrawn")) Settle(open.Attempt, "handed", open.Claim["entry"]?.ToString(), "claim"); return; }
+        if (RelayBox.ClaimLabel(open.Claim) != "uncertain" || status == "uncertain" && (ring!["recheck_at"]?.GetValue<double>() ?? 0) > now) return;
         double since = AppSessions.Epoch(open.Claim["submitted"]?.ToString()) ?? now;
         bool? received = null;
         try
@@ -132,10 +139,10 @@ public sealed class RelayRuntime : IDisposable
     private bool Withdrawn(RelayMessage answer)
     {
         var ring = box.RingState(answer.Id);
-        if (answer.OwedTo is not string asker || ring?["status"]?.ToString() != "handed" || ring["entry"]?.ToString() is not string entry) return true;
+        if (answer.QueueOwner(box) is not string asker || ring?["status"]?.ToString() != "handed" || ring["entry"]?.ToString() is not string entry) return true;
         if ((ring["recheck_at"]?.GetValue<double>() ?? 0) > Reservations.Now() && ring["withdrawing"] is not null) return false;
         bool started = AppSessions.CodexReceived(answer.Id, AppSessions.Epoch(ring["rung_at"]?.ToString()) ?? 0, AnswerReturn.CodexJournal(asker)) == true;
-        if (!started && !box.Unread("codex").Any(m => m.OwedTo == asker && box.RingState(m.Id)?["entry"]?.ToString() == entry))
+        if (!started && !box.Unread("codex").Any(m => m.QueueOwner(box) == asker && box.RingState(m.Id)?["entry"]?.ToString() == entry))
         {
             try { AppAutomation.Unqueue(asker, entry); }
             catch (RelayError e)
@@ -329,15 +336,28 @@ public sealed class RelayRuntime : IDisposable
             if (message is null && box.Exists(pair.Key)) continue; // Held by another program for a moment: looked at again at the next step.
             if (message is null) { pending.TryRemove(pair.Key, out _); continue; }
             if (message.To != agent) continue;
+            if (agent == "codex" && (box.IsRead(message) || RelayExpiry.Reason(message, now) is not null)
+                && message.QueueOwner(box) is not null && box.RingState(message.Id)?["status"]?.ToString() is not ("handed" or "withdrawn"))
+            {
+                RecoverQueued(message);
+                if (box.RingState(message.Id)?["status"]?.ToString() == "uncertain") continue;
+            }
             if (box.IsRead(message)) { if (agent != "codex" || Withdrawn(message)) pending.TryRemove(pair.Key, out _); continue; }
             if (agent == "antigravity" && message.OwedTo is not null) { pending.TryRemove(pair.Key, out _); continue; } // Its sidecar brings it back; Antigravity is not started for it.
             if (now - pair.Value < 2 || !NeedsWake(message)) continue;
-            if (box.IsRead(message)) { pending.TryRemove(pair.Key, out _); continue; } // Taken by a wait_reply that has just ended.
-            if (RelayExpiry.Reason(message, now) is not null) { RelayExpiry.Expire(box, message, now); pending.TryRemove(message.Id, out _); continue; }
-            if (agent == "codex") { if (message.OwedTo is string owner && !CodexSpace.Started(box, owner)) RecoverQueued(message); else RecoverDelivery(message); }
+            if (box.IsRead(message)) { if (agent != "codex" || Withdrawn(message)) pending.TryRemove(pair.Key, out _); continue; }
+            if (RelayExpiry.Reason(message, now) is not null)
+            {
+                if (RelayExpiry.Expire(box, message, now) && (agent != "codex" || Withdrawn(message))) pending.TryRemove(message.Id, out _);
+                continue;
+            }
+            if (agent == "codex") { if (message.QueueOwner(box) is not null) RecoverQueued(message); else RecoverDelivery(message); }
             var ring = box.RingState(message.Id);
             if (ring?["incident"] is not null) { pending.TryRemove(message.Id, out _); continue; }
             int attempt = ring?["attempt"]?.GetValue<int>() ?? 0;
+            if (message.Continuation is not null && (agent == "claude" && ring?["status"]?.ToString() == "started"
+                || agent == "antigravity" && box.HasEvent(message.Id, "livré"))) { pending.TryRemove(message.Id, out _); continue; }
+            if (agent != "antigravity" && message.Continuation is string prior && AnswerReturn.NotYet(box, agent, prior, now) is not null) continue;
             if (ring?["status"]?.ToString() is "uncertain" or "held" or "handed") continue; // Handed over once. Unknown send outcome is never replayed; neither is a wake Claude holds (each replay would show the user one more held message).
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
             if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
@@ -350,7 +370,9 @@ public sealed class RelayRuntime : IDisposable
         var previous = box.State($"wake-{agent}") ?? new();
         var holds = LiveHolds(previous["holds"] as JsonObject, now);
         // An answer goes to the conversation that asked; the rest, one conversation per topic and folder; Antigravity's sidecar sorts its own.
-        var group = ready.GroupBy(m => m.OwedTo ?? ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))).OrderBy(g => g.Min(m => m.Created))
+        var group = ready.GroupBy(m => m.OwedTo ?? ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))
+            + (m.ContextFolder is null ? "" : " | " + m.ContextFolder)
+            + (m.Continuation is null ? "" : " | " + m.Continuation + " | " + m.Id)).OrderBy(g => g.Min(m => m.Created))
             .FirstOrDefault(g => Due(g.Key) && (g.First().OwedTo is not string asker || !CodexBusy(asker, now) && AnswerReturn.NotYet(box, agent, asker, now) is null));
         bool Due(string key)
         {
@@ -373,12 +395,12 @@ public sealed class RelayRuntime : IDisposable
             messages = owned.Select(item => item.Message).ToList();
             if (messages.Count == 0) return null;
         }
-        void Submitting()
+        void Submitting(string? queueThread)
         {
-            foreach (var item in owned) box.SetClaim(item.Message.Id, item.Attempt, "native-codex", "submitting", new() { ["submitted"] = RelayBox.NowIso() });
+            foreach (var item in owned) box.SetClaim(item.Message.Id, item.Attempt, "native-codex", "submitting", new() { ["submitted"] = RelayBox.NowIso(), ["queue_thread"] = queueThread });
         }
         JsonObject result;
-        try { result = waker(agent, messages, Submitting); }
+        try { result = waker is null ? Wake(agent, messages, Submitting) : waker(agent, messages, () => Submitting(null)); }
         catch (Exception e)
         {
             bool submitted = false;
@@ -471,7 +493,7 @@ public sealed class RelayRuntime : IDisposable
             RememberFailure(box, new JsonObject { ["kind"] = "wake", ["agent"] = agent, ["topic"] = topic, ["status"] = status, ["reason"] = result["reason"]?.DeepClone(), ["via"] = result["via"]?.DeepClone(), ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()) });
         int failed = status is "deferred" or "failed" or "refused" ? (holds[slot]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
         holds[slot] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone(), ["retry_s"] = result["retry_s"]?.DeepClone() };
-        if (messages[0].OwedTo is string asker && status is "started" or "handed" or "uncertain") AnswerReturn.Count(box, agent, asker, now);
+        if ((messages[0].OwedTo ?? (agent == "antigravity" ? null : messages[0].Continuation)) is string asker && status is "started" or "handed" or "uncertain") AnswerReturn.Count(box, agent, asker, now);
         result["at"] = RelayBox.NowIso(); result["tried"] = now; result["topic"] = topic; result["holds"] = holds.DeepClone(); result["streak"] = failed;
         result["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()); box.SetState($"wake-{agent}", result);
         foreach (var message in messages)
@@ -496,11 +518,17 @@ public sealed class RelayRuntime : IDisposable
         }
         return result;
     }
-    private JsonObject Wake(string agent, List<RelayMessage> messages, Action beforeSubmit)
+    private JsonObject Wake(string agent, List<RelayMessage> messages, Action<string?> beforeSubmit)
     {
         if (agent == "claude")
         {
             string? folder = ProjectFolder.Place(box, messages[0]);
+            if (folder is not null)
+            {
+                if (Continuity.Claude(messages[0], folder) is { } live)
+                    return ClaudeInbox.Wake(live.Session, messages, Receipts());
+                folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
+            }
             var woken = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, folder: folder, stop: stop.Token));
             if (folder is null || woken["status"]?.ToString() != "deferred" || AppTransport.EmergencyStop() || stop.IsCancellationRequested) return woken;
             ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeClosed(folder));   // Nothing was written there: the general session takes it.
@@ -508,7 +536,7 @@ public sealed class RelayRuntime : IDisposable
             foreach (string key in ReopenKeys.Where(k => woken.ContainsKey(k) && !general.ContainsKey(k))) general[key] = woken[key]!.DeepClone();
             return general;
         }
-        if (agent == "codex") return AppSessions.CodexQuota() is string codexQuota ? AppTransport.Result("deferred", codexQuota) : AppAutomation.WakeCodex(box, messages, beforeSubmit);
+        if (agent == "codex") return AppSessions.CodexQuota() is string codexQuota ? AppTransport.Result("deferred", codexQuota) : AppAutomation.WakeCodex(box, messages, () => beforeSubmit(null), beforeSubmit);
         if (AppSessions.AntigravityQuota(box) is string quota) return AppTransport.Result("deferred", quota);
         var sidecar = SidecarHealth(box);
         if (AppTransport.Truth(sidecar["alive"])) return new() { ["status"] = "started", ["via"] = "sidecar", ["confirmed"] = false, ["note"] = "Handed to Antigravity's official agentapi sidecar; track confirms delivery" };

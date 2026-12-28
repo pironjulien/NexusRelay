@@ -310,6 +310,9 @@
        "project_root": {
         "type": "string"
        },
+       "working_folder": {
+        "type": "string"
+       },
        "reply_to": {
         "type": "string"
        },
