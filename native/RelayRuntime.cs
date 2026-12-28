@@ -543,6 +543,11 @@ public sealed class RelayRuntime : IDisposable
                 foreach (var m in messages) box.Event(m.Id, "queue-fallback", new()); // Closed, or it refused at once: a room takes it.
             }
             if (folder is not null) folder = ProjectFolder.Workspace(box, messages[0], folder, out _, preferTarget: true);
+            // The session named for the project may be the very conversation that has just refused: not asked again, the general one is.
+            if (folder is not null && ClaudeInbox.HostSession(messages[0].Continuation, folder) is string asked && new ClaudeReopen(box, folder: folder).Find()?.HostSessionId == asked)
+            {
+                ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeRefused(folder)); folder = null;
+            }
             var woken = ClaudeInbox.Wake(messages, Receipts(), new ClaudeReopen(box, folder: folder, stop: stop.Token));
             if (folder is null || woken["status"]?.ToString() != "deferred" || AppTransport.EmergencyStop() || stop.IsCancellationRequested) return woken;
             ProjectFolder.Leave(box, messages, ProjectFolder.ClaudeClosed(folder));   // Nothing was written there: the general session takes it.

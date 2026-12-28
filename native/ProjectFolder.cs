@@ -282,6 +282,7 @@ public static class ProjectFolder
             return Note(folder, "no Claude session serves the relay here. Open one in this folder, in Auto mode, and type: relay here.", "aucune session Claude ne sert au relais ici. En ouvrir une dans ce dossier, en mode Auto, et taper : relais ici.");
         return open.Count > 0 ? ClaudeInbox.Find(folder, id) is null ? ClaudeClosed(folder) : null : ClaudeReopen.Possible(box, folder) ? null : ClaudeClosed(folder);
     }
+    public static string ClaudeRefused(string folder) => Note(folder, "its Claude session refused this follow-up.", "sa session Claude a refusé cette suite.");
     public static string ClaudeClosed(string folder) => Note(folder, "its Claude session is closed and cannot be reopened now. Open it once.", "sa session Claude est fermée et ne peut pas être rouverte maintenant. L'ouvrir une fois.");
 
     /// <summary>

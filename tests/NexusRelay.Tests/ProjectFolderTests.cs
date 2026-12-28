@@ -728,9 +728,11 @@ public sealed class ProjectFolderTests : IDisposable
 
     /// <summary>Refused at once or closed before the wake: the conversation is not asked again, and the general session takes the request with its usual retries.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_follow_up_its_claude_conversation_cannot_take_goes_to_the_general_session(bool refuses)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false)]
+    public void A_follow_up_its_claude_conversation_cannot_take_goes_to_the_general_session(bool refuses, bool named, bool late = false)
     {
         using var session = Open(one);
         iso.Set("CLAUDE_PROJECT_DIR", one);
@@ -738,6 +740,7 @@ public sealed class ProjectFolderTests : IDisposable
         Send("codex", "claude", new() { [ToolCaller.MetaKey] = "call" }, repo: one);
         var follow = Get(Send("claude", "codex", repo: one));
         Assert.Equal("conv", follow.ReturnsTo(box));
+        if (named) Type("relay here", one);   // the same conversation is also the project's session
         using var runtime = new RelayRuntime(box, tidy: () => { });
         runtime.Recover();
         JsonObject? Step() { box.SetState("wake-claude", new()); return runtime.Step("claude"); }
@@ -748,7 +751,8 @@ public sealed class ProjectFolderTests : IDisposable
         }
         if (refuses)
         {
-            session.Verdicts[follow.Id] = "refused";
+            if (!late) session.Verdicts[follow.Id] = "refused";
+            else { Assert.Equal("started", Step()!["status"]!.ToString()); runtime.ClaudeReceipt([follow.Id], new("refused", "refused", "Not accepted.")); }
             Assert.Equal("deferred", Step()!["status"]!.ToString());   // refused there, and no room is open yet
             Assert.Null(follow.ReturnsTo(box));
             Step();
@@ -758,7 +762,7 @@ public sealed class ProjectFolderTests : IDisposable
         General();
         Assert.Equal("started", Step()!["status"]!.ToString());
         Assert.Null(follow.ReturnsTo(box));
-        Assert.Null(box.State("returns-claude"));
+        Assert.Equal(late ? 1 : 0, box.State("returns-claude")?["conv"]?.AsArray().Count ?? 0);
         int frames = session.Frames.Count;
         var ring = box.RingState(follow.Id)!; ring["recheck_at"] = 0; box.SetRingState(follow.Id, ring);
         Assert.Equal("started", Step()!["status"]!.ToString());         // the room's own retries, not the one-hour rule
