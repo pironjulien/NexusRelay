@@ -448,8 +448,6 @@ public sealed class EngineTests : IDisposable
         iso.Set("NEXUS_RELAY_HOST", "claude");
         var box = new RelayBox(); int calls = 0;
         using var runtime = new RelayRuntime(box, (_, messages, submit) => { calls++; submit(); return new() { ["status"] = "started", ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()), ["via"] = "test adapter" }; }, () => { });
-        Assert.True(AppSessions.IsRelay(new("id", "", @"\\?\" + AppSessions.RelayDirectory, false, false)), "Windows extended path prefixes must preserve Relay ownership");
-        Assert.False(AppSessions.IsRelay(new("id", "", AppSessions.RelayDirectory + "-other", false, false)), "Neighbor directories must remain outside Relay ownership");
         Assert.Equal(4, (runtime.Health()["missing"] as JsonArray)?.Count);
         var info = box.Post("claude", "codex", "Information", "runtime-test", info: true);
         Assert.False(runtime.Ring(info), "FYI never wakes an agent");
@@ -587,6 +585,8 @@ public sealed class EngineTests : IDisposable
         string temp = iso.Root;
         box.SetState("codex-owned", new() { ["threads"] = new JsonObject { ["relay"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["child"] = new JsonObject { ["verified"] = true, ["workspace"] = temp }, ["parent"] = new JsonObject { ["verified"] = true, ["workspace"] = temp } } });
         Assert.True(CodexSpace.Owns(new("relay", "", temp, false, false), box));
+        Assert.True(CodexSpace.Owns(new("relay", "", @"\\?\" + temp, false, false), box), "Windows extended path prefixes must preserve Relay ownership");
+        Assert.False(CodexSpace.Owns(new("relay", "", temp + "-other", false, false), box), "Neighbor directories must remain outside Relay ownership");
         Assert.False(CodexSpace.Owns(new("julien", "", temp, false, false), box));
         Assert.False(CodexSpace.Owns(new("child", "", temp, false, true), box));
         iso.Set("CODEX_SESSION_ID", "parent");

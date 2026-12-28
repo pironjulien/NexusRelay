@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A follow-up refused by the Codex conversation it continues, while the topic's relay room is busy or cannot be opened, waits and goes there as
+  soon as possible. It was marked uncertain although nothing had been sent, and came minutes late, sometimes never.
+- The first message to Antigravity after a pause no longer loses two seconds trying a local address it does not use.
+- A Relay conversation kept open in the Codex app no longer keeps Codex's engine running (about 300 MB) just to try to archive it again: once
+  the engine is stopped, the next try waits an hour.
+- The idle Codex engine is no longer stopped while a message is being handed to it.
+- A failed update puts the previous app folder back even when the failure happens while the folder is being switched. Automatic updates could
+  stop until a manual reinstallation.
+- Without NexusSystem's shared supervisor, a daemon that stops after running well is started again after two seconds; earlier failures no
+  longer add up to a minute of pause.
+
 ## [1.25.1] - 2026-12-28
 
 ### Fixed

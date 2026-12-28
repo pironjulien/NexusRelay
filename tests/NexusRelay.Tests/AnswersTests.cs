@@ -301,6 +301,31 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal("failed", AppAutomation.TidyCodex(box, _ => throw new IOException("link lost"))["status"]?.ToString());
     }
 
+    /// <summary>A refused chat is not a reason to keep Codex's engine running: when it is stopped, the next try waits an hour.</summary>
+    [Fact]
+    public void A_refused_archive_does_not_start_the_codex_engine_every_five_minutes()
+    {
+        var box = iso.Box();
+        Chats(box, 600, ("chat-held", "held"));
+        box.Post("claude", "codex", "Pour info", "held", info: true); box.SetTopicState("held", "closed", new() { ["closed"] = true });
+        using var codex = new CodexAppServerTests.FakeAppServer { Handler = (method, _) => method == "thread/archive" ? new() { ["__error"] = "thread chat-held already has an active writer" } : null };
+        void TidyAfter(double seconds)
+        {
+            if (box.State("codex-archive-refused") is { } state) { state["chat-held"]!["at"] = Reservations.Now() - seconds; box.SetState("codex-archive-refused", state); }
+            AppAutomation.TidyCodex(box);
+        }
+        AppAutomation.CodexServerFactory = codex.Connect;
+        try
+        {
+            TidyAfter(0); Assert.Single(codex.Calls("thread/archive"));
+            TidyAfter(301); Assert.Equal(2, codex.Calls("thread/archive").Count);   // the engine runs already
+            Assert.True(AppAutomation.StopIdleCodex(double.MaxValue));
+            TidyAfter(301); Assert.Single(codex.Calls("initialize"));
+            TidyAfter(3601); Assert.Equal(3, codex.Calls("thread/archive").Count);
+        }
+        finally { AppAutomation.StopIdleCodex(double.MaxValue); AppAutomation.CodexServerFactory = null; }
+    }
+
     [Theory]
     [InlineData("answer", 20, true)]          // it only brought an answer, read: at once, though its topic goes on
     [InlineData("answer", 5, false)]

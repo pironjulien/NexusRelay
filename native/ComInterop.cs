@@ -9,7 +9,6 @@ namespace NexusRelay;
 /// <summary>COM objects created through CoCreateInstance and wrapped by the source-generated ComWrappers.</summary>
 internal static partial class ComObjects
 {
-    public static readonly Guid ApplicationActivationManager = new("45BA127D-10A8-46EA-8AB7-56EA9078943C");
     private static readonly Guid UnknownInterface = new("00000000-0000-0000-C000-000000000046");
     private static readonly StrategyBasedComWrappers Wrappers = new();
 
@@ -30,15 +29,6 @@ internal static partial class ComObjects
         try { return (T)Wrappers.GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance); }
         finally { Marshal.Release(pointer); }
     }
-}
-
-/// <summary>Starts a packaged (Store) application by its AppUserModelID (shobjidl_core.h).</summary>
-[GeneratedComInterface]
-[Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D")]
-internal partial interface IApplicationActivationManager
-{
-    [PreserveSig]
-    int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string args, uint options, out uint pid);
 }
 
 /// <summary>

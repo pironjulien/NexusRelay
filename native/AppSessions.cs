@@ -15,7 +15,6 @@ public sealed record AppTurn(bool Finished, double? At, string? Error = null, do
 public static partial class AppSessions
 {
     public static string CodexHome => Environment.GetEnvironmentVariable("CODEX_HOME") ?? System.IO.Path.Join(RelayPaths.UserHome(), ".codex");
-    public static string RelayDirectory => CodexSpace.Configured()["path"]!.ToString();
     public static List<AppChat> CodexChats() => CodexChats(out _);
     /// <summary>
     /// Codex's chats, read only. The schema is checked whole before the query (02/12/2026 16:59: "schema is unreadable"
@@ -109,12 +108,6 @@ public static partial class AppSessions
     private static string Text(nint statement, int i) => Marshal.PtrToStringUTF8(SqliteText(statement, i)) ?? "";
     /// <summary>SQLite's own code and message for the last failure on a connection (busy, locked, no such table…).</summary>
     private static string Failure(nint handle) => handle == 0 ? "no connection" : $"SQLite {SqliteErrorCode(handle)} {Marshal.PtrToStringUTF8(SqliteErrorMessage(handle)) ?? ""}".TrimEnd();
-    public static bool IsRelay(AppChat chat) => !chat.Child && SameDirectory(chat.Cwd, RelayDirectory);
-    private static bool SameDirectory(string left, string right)
-    {
-        try { return RelayBox.PlainPath(left).Equals(RelayBox.PlainPath(right), StringComparison.Ordinal); }
-        catch (ArgumentException) { return false; }
-    }
     /// <summary>A Codex chat's journal as it is on disk: the rollout itself, or its Zstandard copy once Codex compressed it
     /// (`rollout-….jsonl.zst`, seen on 2026-12-01: the relay took a compressed chat for one without a journal and kept
     /// Codex "unknown"); null when neither exists.</summary>

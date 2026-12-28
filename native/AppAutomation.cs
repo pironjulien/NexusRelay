@@ -162,13 +162,18 @@ public static partial class AppAutomation
     /// <summary>Stops the app server once no turn has run for <see cref="CodexIdleSeconds"/> (called by the tidy-up loop).</summary>
     public static bool StopIdleCodex(double? now = null)
     {
-        lock (CodexGate)
+        if (!AppTransport.Locks["codex"].Wait(0)) return false; // A wake is using the server, its turn not noted yet.
+        try
         {
-            if (codexServer is null) return false;
-            if (codexServer.Alive && (!CodexTurns.IsEmpty || !CodexRunning.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
-            codexServer.Dispose(); codexServer = null; ForgetCodex();
-            return true;
+            lock (CodexGate)
+            {
+                if (codexServer is null) return false;
+                if (codexServer.Alive && (!CodexTurns.IsEmpty || !CodexRunning.IsEmpty || (now ?? Reservations.Now()) - codexIdleSince < CodexIdleSeconds)) return false;
+                codexServer.Dispose(); codexServer = null; ForgetCodex();
+                return true;
+            }
         }
+        finally { AppTransport.Locks["codex"].Release(); }
     }
 
     /// <summary>
@@ -181,6 +186,8 @@ public static partial class AppAutomation
     {
         if (!AppTransport.Locks["codex"].Wait(0)) return AppTransport.Result("deferred", "Codex link already in use by Relay");
         bool submitted = false;
+        // A queue that refused leaves the claim at "submitting": without this mark, a wait that follows would be uncertain.
+        JsonObject Unsent(JsonObject result) { if (!submitted) result["not_sent"] = true; return result; }
         try
         {
             if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
@@ -231,12 +238,12 @@ public static partial class AppAutomation
                 // owns the writer. Queue there without stealing the thread or starting another one.
                 var queued = QueueCodex(box, held, messages, () => Queuing(held), room: true);
                 if (queued["not_sent"] is null) return queued;
-                wait["not_sent"] = true;
+                submitted = false;
             }
-            if (thread is null) return wait!;
+            if (thread is null) return Unsent(wait!);
             var server = CodexServer();
-            if (AppTransport.EmergencyStop()) return AppTransport.Result("deferred", "Emergency stop active");
-            if (asker is not null && messages.Any(m => AnswerReturn.Taken(box, m))) return AppTransport.Result("skipped", "Answer taken meanwhile");
+            if (AppTransport.EmergencyStop()) return Unsent(AppTransport.Result("deferred", "Emergency stop active"));
+            if (asker is not null && messages.Any(m => AnswerReturn.Taken(box, m))) return Unsent(AppTransport.Result("skipped", "Answer taken meanwhile"));
             beforeSubmit?.Invoke();
             submitted = true;
             var turn = server.Request("turn/start", new() { ["threadId"] = thread, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) });
@@ -252,9 +259,9 @@ public static partial class AppAutomation
             result["via"] = "app-server"; result["conversation"] = thread; result["turn"] = turnId;
             return result;
         }
-        catch (RelayError e) { return AppTransport.Result(submitted ? "uncertain" : "failed", e.Message); }
+        catch (RelayError e) { return Unsent(AppTransport.Result(submitted ? "uncertain" : "failed", e.Message)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
-        { return AppTransport.Result(submitted ? "uncertain" : "failed", e.Message); }
+        { return Unsent(AppTransport.Result(submitted ? "uncertain" : "failed", e.Message)); }
         finally { AppTransport.Locks["codex"].Release(); }
     }
 
@@ -428,8 +435,8 @@ public static partial class AppAutomation
         return brought.Count > 0 && brought.All(m => m.IsAnswer && box.IsRead(m)) && relayWroteLast() ? 10 : 3600;
     }
 
-    /// <summary>A chat Codex refused to archive is left alone that long.</summary>
-    private const double ArchiveRetrySeconds = 300;
+    /// <summary>A chat Codex refused to archive is left alone that long; longer when trying would start the engine for it.</summary>
+    private const double ArchiveRetrySeconds = 300, ArchiveStartSeconds = 3600;
 
     /// <summary>
     /// Archives the relay's finished Codex chats (<see cref="KeptSeconds"/> after their last completed turn) through the app server's
@@ -459,11 +466,12 @@ public static partial class AppAutomation
                 due.Add(chat);
             }
             if (due.Count == 0) return AppTransport.Result("nothing");
-            archive ??= id =>
+            double Retry() => archive is not null || codexServer is { Alive: true } ? ArchiveRetrySeconds : ArchiveStartSeconds;
+            Func<string, bool> put = archive ?? (id =>
             {
                 CodexServer().Request("thread/archive", new() { ["threadId"] = id });
                 return AppTransport.Wait(() => AppSessions.CodexChats().Any(c => c.Id == id && c.Archived), 8);
-            };
+            });
             int archived = 0;
             var before = box.State("codex-archive-refused");
             var refused = new JsonObject(); // The chats Codex still refuses; those gone or no longer due drop out.
@@ -471,13 +479,13 @@ public static partial class AppAutomation
             {
                 if (AppTransport.EmergencyStop()) break;
                 var last = before?[chat.Id];
-                if (last?["at"] is JsonValue at && at.TryGetValue(out double tried) && Reservations.Now() - tried < ArchiveRetrySeconds) { refused[chat.Id] = last.DeepClone(); continue; }
-                try { if (archive(chat.Id)) archived++; }
+                if (last?["at"] is JsonValue at && at.TryGetValue(out double tried) && Reservations.Now() - tried < Retry()) { refused[chat.Id] = last.DeepClone(); continue; }
+                try { if (put(chat.Id)) archived++; }
                 catch (RelayError e) when (e.Refused is not null)
                 {
                     // The Codex app keeps a chat open once it was shown there. It waits for its own turn: the first refusal ended the
                     // tidy-up, every 10 s, and no other chat was archived (28/12/2026).
-                    if (last is null) Console.Error.WriteLine($"codex tidy-up: {e.Message}; tried again every {ArchiveRetrySeconds / 60:0} min, the other chats go on");
+                    if (last is null) Console.Error.WriteLine($"codex tidy-up: {e.Message}; tried again later, the other chats go on");
                     refused[chat.Id] = new JsonObject { ["at"] = Reservations.Now(), ["reason"] = e.Refused };
                 }
             }

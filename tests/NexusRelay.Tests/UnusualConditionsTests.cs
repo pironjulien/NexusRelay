@@ -190,6 +190,15 @@ public sealed class UnusualConditionsTests : IDisposable
     }
 
     [Fact]
+    public void A_daemon_that_ran_for_long_is_started_again_without_the_pauses_of_earlier_failures()
+    {
+        string spec = Spec("cmd.exe", "/d", "/c", "exit 1");
+        var pauses = new List<double>(); double now = 0;
+        DaemonSupervisor.Run(spec, sleep: pauses.Add, clock: () => pauses.Count < 2 ? now : now += 3600, rounds: 3);
+        Assert.Equal([2.0, 4.0, 2.0], pauses.Take(3));
+    }
+
+    [Fact]
     public void The_supervisor_does_not_wait_for_a_program_the_daemon_left_running()
     {
         // ping stands for a command Codex started: it inherits the daemon's output and outlives it.

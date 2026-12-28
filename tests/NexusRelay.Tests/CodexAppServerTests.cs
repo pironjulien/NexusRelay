@@ -159,8 +159,11 @@ public sealed class CodexAppServerTests : IDisposable
         Assert.Equal("failed", failed["status"]?.ToString());
         Assert.Contains("thread/start", failed["reason"]?.ToString());
         Assert.Empty(fake.Calls("turn/start"));
-        // No turn running: the server stops after its idle delay, not before.
+        // No turn running: the server stops after its idle delay, not before, and never under a wake that is using it.
         Assert.False(AppAutomation.StopIdleCodex(Reservations.Now()));
+        Assert.True(AppTransport.Locks["codex"].Wait(0, TestContext.Current.CancellationToken));
+        try { Assert.False(AppAutomation.StopIdleCodex(double.MaxValue)); }
+        finally { AppTransport.Locks["codex"].Release(); }
         Assert.True(AppAutomation.StopIdleCodex(Reservations.Now() + AppAutomation.CodexIdleSeconds + 1));
         Assert.False(AppAutomation.CodexLink()["running"]!.GetValue<bool>());
     }

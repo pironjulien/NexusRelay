@@ -250,7 +250,8 @@ public static class DaemonSupervisor
             finally { proc?.Dispose(); }
 
             double up = clock() - started;
-            pause = followed && exitCode == 0 && up >= MinUpSeconds ? 0.0 : Math.Min(MaxPauseSeconds, Math.Max(2.0, pause * 2.0));
+            // A daemon that ran is no longer in a row of failures, whatever its exit code.
+            pause = followed && up >= MinUpSeconds ? (exitCode == 0 ? 0.0 : 2.0) : Math.Min(MaxPauseSeconds, Math.Max(2.0, pause * 2.0));
             sleep(pause > 0 ? pause : 0.5);
         }
     }

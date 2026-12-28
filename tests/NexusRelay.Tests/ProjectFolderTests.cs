@@ -233,6 +233,29 @@ public sealed class ProjectFolderTests : IDisposable
         Assert.Equal(two, Assert.Single(Opened), ignoreCase: true);
     }
 
+    [Theory]
+    [InlineData(true)]    // the topic's room still works
+    [InlineData(false)]   // Codex refuses to open one
+    public void A_refused_continuation_whose_room_is_not_free_is_a_wait_not_an_uncertain_send(bool busy)
+    {
+        Trust(one); Row("first", one);
+        if (busy) { var earlier = Get(Send("codex", "claude", repo: one)); Assert.Equal("thread-1", Round("codex")!["conversation"]?.ToString()); box.MarkRead(earlier); }
+        Send("claude", "codex", FromCodex("first"), repo: one);
+        var follow = Get(Send("codex", "claude", repo: one));
+        Assert.Equal("first", follow.Continuation);
+        var usual = codex.Handler!; bool closed = !busy;
+        codex.Handler = (method, p) => method == "thread/queue/add" || closed && method == "thread/start" ? new() { ["__error"] = "refused" } : usual(method, p);
+        Assert.Equal(busy ? "deferred" : "failed", Round("codex")!["status"]?.ToString());
+        Assert.Single(codex.Calls("thread/queue/add"));
+        Assert.Empty(box.Claims(follow.Id));
+
+        closed = false;
+        if (busy) { TurnEnds("thread-1", "turn-1"); Row("thread-1", one); }
+        var wakes = box.State("wake-codex")!; wakes["holds"] = new JsonObject(); box.SetState("wake-codex", wakes);   // its delay is over
+        Assert.Equal("started", Round("codex")!["status"]?.ToString());
+        Assert.Single(codex.Calls("thread/queue/add"));
+    }
+
     [Fact]
     public void One_topic_in_two_folders_is_two_codex_threads_and_an_answer_returns_to_the_one_that_asked()
     {
@@ -481,6 +504,30 @@ public sealed class ProjectFolderTests : IDisposable
     }
 
     // --- Antigravity
+
+    /// <summary>Antigravity gives "localhost" and listens on 127.0.0.1 alone: no two seconds lost on ::1 first.</summary>
+    [Fact]
+    public async Task The_first_call_to_antigravity_does_not_wait_for_an_address_it_does_not_listen_on()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        iso.Set("ANTIGRAVITY_LS_ADDRESS", $"localhost:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}"); iso.Set("ANTIGRAVITY_CSRF_TOKEN", "fixture");
+        var asked = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream(); using var reader = new StreamReader(stream);
+            var head = new List<string>();
+            while (await reader.ReadLineAsync() is { Length: > 0 } line) head.Add(line);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"u8.ToArray());
+            return head;
+        }, TestContext.Current.CancellationToken);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        AntigravityConversations.Call("GetConversation", []);
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1500);
+        Assert.Contains($"Host: {Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS")}", await asked);
+        listener.Stop();
+        Assert.Equal("no answer", Assert.Throws<AntigravityRefusal>(() => AntigravityConversations.Call("GetConversation", [])).Code);
+    }
 
     /// <summary>Antigravity's Conversation API and agentapi, played by a local server and a script.</summary>
     internal sealed class Antigravity : IDisposable

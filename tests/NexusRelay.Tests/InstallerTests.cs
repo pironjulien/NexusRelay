@@ -985,6 +985,33 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Equal(0, Native.RunFile(stableExe, ["--schemas"]).Code);
     }
 
+    [Theory]
+    [InlineData(true)]    // a file just copied is held: the new folder cannot take its place
+    [InlineData(false)]   // a file of the app folder is held: neither renamed nor overwritten
+    public async Task A_failed_switch_of_the_app_folder_puts_the_previous_one_back(bool holdNew)
+    {
+        Sandbox(antigravity: false);
+        using var run = new Run();
+        Install(Package("one", "1"), run);
+        string root = Path.Join(LocalAppData, "NexusRelay"), app = Path.Join(root, "app"), script = Path.Join(app, "get.ps1"), before = File.ReadAllText(script);
+        string next = Package("two", "2"); File.AppendAllText(Path.Join(next, "get.ps1"), "# two\n");
+        FileStream Hold()
+        {
+            if (!holdNew) return new(Path.Join(app, "bin", "release.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            string copied = Path.Join($"{app}.new-{Environment.ProcessId}", "get.ps1");
+            for (; ; Thread.Sleep(1))
+                try { return new(copied, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+                catch (IOException) when (!TestContext.Current.CancellationToken.IsCancellationRequested) { /* Not copied yet. */ }
+        }
+        var holding = Task.Run(Hold, TestContext.Current.CancellationToken);
+        if (!holdNew) await holding;
+        var failure = Record.Exception(() => new Installer(new Installer.Options { Source = next, Mirror = true, Port = Port }, run.Host()).Run());
+        using (await holding) Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
+        Assert.Equal(before, File.ReadAllText(script));
+        Assert.Equal("1", File.ReadAllText(Path.Join(app, "bin", "release.txt")));
+        Assert.Empty(Directory.EnumerateDirectories(root, "app.old-*"));
+    }
+
     [Fact]
     public void Installer_recovers_when_stable_fails_health_check_despite_matching_stamp()
     {

@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -17,7 +19,20 @@ public sealed class AntigravityRefusal(string code, string message, bool absent 
 /// </summary>
 public static class AntigravityConversations
 {
-    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectCallback = Connect }) { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>Antigravity gives "localhost" but listens on 127.0.0.1 only: tried first, ::1 cost two seconds (28/12/2026).</summary>
+    private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken cancel)
+    {
+        var end = context.DnsEndPoint;
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            if (end.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) await socket.ConnectAsync([IPAddress.Loopback, IPAddress.IPv6Loopback], end.Port, cancel).ConfigureAwait(false);
+            else await socket.ConnectAsync(end, cancel).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch { socket.Dispose(); throw; }
+    }
     private static string? Address => Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS")?.Trim() is { Length: > 0 } address ? address : null;
     private static string? Token => Environment.GetEnvironmentVariable("ANTIGRAVITY_CSRF_TOKEN")?.Trim() is { Length: > 0 } token ? token : null;
     /// <summary>True inside a process Antigravity started (its sidecar), where the API address and token are given.</summary>

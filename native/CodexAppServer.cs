@@ -22,8 +22,6 @@ public sealed class CodexAppServer : IDisposable
     private volatile bool closed;
     /// <summary>Every notification the server sends (method, params).</summary>
     public event Action<string, JsonObject>? Notified;
-    /// <summary>The engine's requests the relay answered, with the answer given (approvals declined, questions left empty).</summary>
-    public event Action<string, JsonObject?>? Answered;
     public bool Alive => !closed && (process is null || !process.HasExited);
     public string? Engine { get; }
 
@@ -130,7 +128,6 @@ public sealed class CodexAppServer : IDisposable
         JsonObject? result = null;
         try { result = answer(method, parameters); }
         catch (Exception e) { Console.Error.WriteLine($"codex app server request {method}: {e.Message}"); } // Boundary: an unanswered request is refused below.
-        Answered?.Invoke(method, result);
         var reply = new JsonObject { ["id"] = id.DeepClone() };
         if (result is not null) reply["result"] = result;
         else reply["error"] = new JsonObject { ["code"] = -32601, ["message"] = $"NexusRelay does not handle {method}" };

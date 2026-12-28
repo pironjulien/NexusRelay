@@ -389,37 +389,49 @@ public sealed class Installer
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a file of app stays open */ }
             if (moved)
             {
-                InstallFiles.MoveFolder(fresh, app);
                 undoApp = () =>
                 {
                     if (Directory.Exists(app)) InstallFiles.MoveFolder(app, fresh);
                     InstallFiles.MoveFolder(old, app);
                     InstallFiles.TryDeleteTree(fresh);
                 };
+                InstallFiles.MoveFolder(fresh, app);
             }
             else
             {
                 // A file of app stays open: a copy of it is kept aside, then app is mirrored in place (what robocopy
                 // /MIR did); a failure mirrors the copy back.
                 InstallFiles.CopyTree(app, old);
+                undoApp = () => { MirrorInPlace(old, app); InstallFiles.TryDeleteTree(old); InstallFiles.TryDeleteTree(fresh); };
                 MirrorInPlace(fresh, app);
                 InstallFiles.TryDeleteTree(fresh);
-                undoApp = () => { MirrorInPlace(old, app); InstallFiles.TryDeleteTree(old); };
             }
         }
         source = app;
         Say(Tr($"NexusRelay copied into {app}.", $"NexusRelay copié dans {app}."));
     }
 
-    /// <summary>Makes a folder equal to another file by file: copies every file, removes those it does not have.</summary>
+    /// <summary>Makes a folder equal to another file by file: copies every file that differs (one held open but unchanged
+    /// stops nothing), removes those it does not have.</summary>
     private static void MirrorInPlace(string from, string to)
     {
-        InstallFiles.CopyTree(from, to);
+        foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Join(to, Path.GetRelativePath(from, file));
+            if (Same(file, target)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
         foreach (string file in Directory.EnumerateFiles(to, "*", SearchOption.AllDirectories).ToList())
         {
             if (File.Exists(Path.Join(from, Path.GetRelativePath(to, file)))) continue;
             try { File.Delete(file); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* held: next time */ }
+        }
+        static bool Same(string file, string target)
+        {
+            try { return File.Exists(target) && InstallFiles.Sha256(target) == InstallFiles.Sha256(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } // Unreadable: the copy decides.
         }
     }
 
