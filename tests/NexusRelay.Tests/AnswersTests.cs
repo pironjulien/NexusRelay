@@ -257,6 +257,33 @@ public sealed partial class AnswersTests : IDisposable
         Assert.Equal(["chat-answered", "chat-given-up", "chat-replaced", "chat-too-old"], archived.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>A chat the Codex app keeps open is refused: the others are archived all the same, and that one is tried again later.</summary>
+    [Fact]
+    public void A_chat_codex_refuses_to_archive_does_not_keep_the_others()
+    {
+        var box = iso.Box();
+        string[] topics = ["held", "free-one", "free-two"];
+        Chats(box, 600, [.. topics.Select(t => ("chat-" + t, t))]);
+        foreach (string topic in topics) { box.Post("claude", "codex", "Pour info", topic, info: true); box.SetTopicState(topic, "closed", new() { ["closed"] = true }); }
+        var tried = new List<string>(); bool open = true;
+        bool Archive(string id)
+        {
+            tried.Add(id);
+            return id != "chat-held" || !open ? true : throw new RelayError("Codex refused thread/archive", "thread chat-held already has an active writer");
+        }
+        var first = AppAutomation.TidyCodex(box, Archive);
+        Assert.Equal(("archived", 2, 1), (first["status"]!.ToString(), first["count"]!.GetValue<int>(), first["refused"]!.GetValue<int>()));
+        Assert.Equal(["chat-free-one", "chat-free-two", "chat-held"], tried.Order(StringComparer.Ordinal));
+        tried.Clear(); AppAutomation.TidyCodex(box, Archive);
+        Assert.DoesNotContain("chat-held", tried);   // not every 10 s
+        var state = box.State("codex-archive-refused")!; state["chat-held"]!["at"] = Reservations.Now() - 301; box.SetState("codex-archive-refused", state);
+        open = false; tried.Clear(); AppAutomation.TidyCodex(box, Archive);
+        Assert.Contains("chat-held", tried);
+        Assert.Null(box.State("codex-archive-refused")?["chat-held"]);
+        // A lost link is no refusal: said as a failure, as before.
+        Assert.Equal("failed", AppAutomation.TidyCodex(box, _ => throw new IOException("link lost"))["status"]?.ToString());
+    }
+
     [Theory]
     [InlineData("answer", 20, true)]          // it only brought an answer, read: at once, though its topic goes on
     [InlineData("answer", 5, false)]

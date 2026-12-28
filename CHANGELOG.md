@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.1] - 2026-12-28
+
+### Fixed
+- Finished Codex conversations are archived even when the Codex app keeps one of them open. Codex refuses to archive that one, and the
+  first refusal ended the tidy-up, every ten seconds: all the others stayed in Codex's list. It is now left aside and tried again every
+  five minutes.
+
 ## [1.25.0] - 2026-12-28
 
 ### Added
@@ -1607,7 +1614,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.0...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.1...HEAD
+[1.25.1]: https://github.com/pironjulien/NexusRelay/compare/v1.25.0...v1.25.1
 [1.25.0]: https://github.com/pironjulien/NexusRelay/compare/v1.24.5...v1.25.0
 [1.24.5]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...v1.24.5
 [1.24.4]: https://github.com/pironjulien/NexusRelay/compare/v1.24.3...v1.24.4

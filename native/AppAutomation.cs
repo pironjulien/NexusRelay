@@ -428,6 +428,9 @@ public static partial class AppAutomation
         return brought.Count > 0 && brought.All(m => m.IsAnswer && box.IsRead(m)) && relayWroteLast() ? 10 : 3600;
     }
 
+    /// <summary>A chat Codex refused to archive is left alone that long.</summary>
+    private const double ArchiveRetrySeconds = 300;
+
     /// <summary>
     /// Archives the relay's finished Codex chats (<see cref="KeptSeconds"/> after their last completed turn) through the app server's
     /// <c>thread/archive</c>. Only conversations this mailbox owns; <paramref name="archive"/> replaces the server in tests.
@@ -460,12 +463,24 @@ public static partial class AppAutomation
                 return AppTransport.Wait(() => AppSessions.CodexChats().Any(c => c.Id == id && c.Archived), 8);
             };
             int archived = 0;
+            var before = box.State("codex-archive-refused");
+            var refused = new JsonObject(); // The chats Codex still refuses; those gone or no longer due drop out.
             foreach (var chat in due)
             {
                 if (AppTransport.EmergencyStop()) break;
-                if (archive(chat.Id)) archived++;
+                var last = before?[chat.Id];
+                if (last?["at"] is JsonValue at && at.TryGetValue(out double tried) && Reservations.Now() - tried < ArchiveRetrySeconds) { refused[chat.Id] = last.DeepClone(); continue; }
+                try { if (archive(chat.Id)) archived++; }
+                catch (RelayError e) when (e.Refused is not null)
+                {
+                    // The Codex app keeps a chat open once it was shown there. It waits for its own turn: the first refusal ended the
+                    // tidy-up, every 10 s, and no other chat was archived (28/12/2026).
+                    if (last is null) Console.Error.WriteLine($"codex tidy-up: {e.Message}; tried again every {ArchiveRetrySeconds / 60:0} min, the other chats go on");
+                    refused[chat.Id] = new JsonObject { ["at"] = Reservations.Now(), ["reason"] = e.Refused };
+                }
             }
-            return new() { ["status"] = archived > 0 ? "archived" : "nothing", ["count"] = archived };
+            if (refused.Count > 0 || before is { Count: > 0 }) box.SetState("codex-archive-refused", refused);
+            return new() { ["status"] = archived > 0 ? "archived" : refused.Count > 0 ? "deferred" : "nothing", ["count"] = archived, ["refused"] = refused.Count };
         }
         catch (Exception e) { Console.Error.WriteLine(e); return AppTransport.Result("failed", e.Message); } // Boundary: tidy-up failures become a "failed" result.
         finally { AppTransport.Locks["codex"].Release(); }
