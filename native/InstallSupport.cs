@@ -386,13 +386,24 @@ public static class EngineFolders
         return InstallFiles.TryDeleteTree(aside);  // anything left goes next time
     }
 
-    /// <summary>Every version folder but the one just installed (compared by fingerprint, never by path), when unused.</summary>
-    public static void RemoveStale(string versions, string keep, InstallNative.Images images)
+    /// <summary>Every version folder but the one just installed (compared by fingerprint, never by path), when unused and
+    /// named by none of the AI apps' configuration files: an app that is closed would no longer find its engine. A file
+    /// that cannot be read may name any of them: everything stays.</summary>
+    public static void RemoveStale(string versions, string keep, InstallNative.Images images, params IEnumerable<string> configurations)
     {
         if (images.Unknown || !Directory.Exists(versions)) return;  // a running engine whose folder cannot be known: everything stays
+        string named;
+        try
+        {
+            var files = configurations.Where(File.Exists).ToList();
+            if (files.Any(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && InstallFiles.Unreadable(f))) return;
+            named = string.Join('\n', files.Select(File.ReadAllText));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
         foreach (string folder in Directory.EnumerateDirectories(versions))
         {
-            if (Path.GetFileName(folder).Equals(keep, StringComparison.OrdinalIgnoreCase)) continue;
+            string key = Path.GetFileName(folder);
+            if (key.Equals(keep, StringComparison.OrdinalIgnoreCase) || named.Contains(key, StringComparison.OrdinalIgnoreCase)) continue;
             RemoveIfUnused(folder, images);
         }
     }

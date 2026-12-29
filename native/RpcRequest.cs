@@ -32,6 +32,10 @@ public sealed class RpcRequest : IDisposable
         if (Running.Values.Where(r => r.name == wanted).ToList() is not [var only]) return;
         try { only.cancelled.Cancel(); } catch (ObjectDisposedException) { /* It ended meanwhile. */ }
     }
+    /// <summary>Set for a call that runs as a background task: its result reaches the client later, or never.</summary>
+    public bool Background { get; init; }
+    /// <summary>Left by a background wait_reply that found answers: marks them read once the client gets the result, and ends their reservation.</summary>
+    public (Action Take, Action Release)? Handover { get; set; }
     public void Check() { if (disconnected?.Invoke() == true) { cancelled.Cancel(); } cancelled.Token.ThrowIfCancellationRequested(); }
     public void Progress(double elapsed, double total) { Check(); progress?.Invoke(elapsed, total); }
     public void Dispose() { Local.Value = previous; Running.TryRemove(key, out _); cancelled.Dispose(); }

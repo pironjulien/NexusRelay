@@ -288,7 +288,7 @@ public sealed class Installer
 
         // Committed: the old engine folders go once no engine uses them; the previous stable copy and app folder too.
         CleanStableBackups();
-        EngineFolders.RemoveStale(versions, nativeKey, host.Images());
+        EngineFolders.RemoveStale(versions, nativeKey, host.Images(), Registration.Configurations(home));
         committed = true;
         CommitApp();
         string install = Path.Join(source, "install.ps1");

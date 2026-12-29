@@ -50,6 +50,7 @@ public sealed class RelayRuntime : IDisposable
     private readonly Lock healthGate = new();
     private string healthCause = "";
     private readonly ConcurrentDictionary<string, double> pending = new();
+    private readonly HashSet<string> unreadableClaims = new(StringComparer.Ordinal); // Already reported. Codex's worker alone uses it.
     private readonly Func<string, List<RelayMessage>, Action, JsonObject>? waker;
     private readonly Action? tidyOverride;
     private readonly Lock receiptsGate = new();
@@ -377,7 +378,9 @@ public sealed class RelayRuntime : IDisposable
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
             if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
             {
-                var incident = ring ?? new(); incident["incident"] = NativeSidecar.SignedOut(box, message) ? NativeSidecar.SignedOutText : attempt >= 3 ? ring?["failure"]?.ToString() ?? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
+                // Met a signed-out Antigravity: its sidecar tries again by itself, and the request ends only by its expiry.
+                if (box.HasEvent(message.Id, NativeSidecar.SignedOutKind)) continue;
+                var incident = ring ?? new(); incident["incident"] = attempt >= 3 ? ring?["failure"]?.ToString() ?? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
                 box.SetRingState(message.Id, incident); box.Event(message.Id, "incident", new() { ["reason"] = incident["incident"]!.DeepClone() }); pending.TryRemove(message.Id, out _); continue;
             }
             ready.Add(message);
@@ -385,10 +388,10 @@ public sealed class RelayRuntime : IDisposable
         var previous = box.State($"wake-{agent}") ?? new();
         var holds = LiveHolds(previous["holds"] as JsonObject, now);
         // An answer goes to the conversation that asked; the rest, one conversation per topic and folder; Antigravity's sidecar sorts its own.
-        var group = ready.GroupBy(m => m.OwedTo ?? ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))
+        var groups = ready.GroupBy(m => m.OwedTo ?? ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))
             + (m.ContextFolder is null ? "" : " | " + m.ContextFolder)
             + (m.Continuation is null ? "" : " | " + m.Continuation + " | " + m.Id)).OrderBy(g => g.Min(m => m.Created))
-            .FirstOrDefault(g => Due(g.Key) && (g.First().OwedTo is not string asker || !CodexBusy(asker, now) && AnswerReturn.NotYet(box, agent, asker, now) is null));
+            .Where(g => Due(g.Key) && (g.First().OwedTo is not string asker || !CodexBusy(asker, now) && AnswerReturn.NotYet(box, agent, asker, now) is null));
         bool Due(string key)
         {
             var hold = holds[key] as JsonObject;
@@ -397,18 +400,25 @@ public sealed class RelayRuntime : IDisposable
             double delay = hold["retry_s"]?.GetValue<double>() ?? Math.Min(300, 20 * Math.Pow(1.618, Math.Clamp(streak - 1, 0, 20)));
             return now - (hold["tried"]?.GetValue<double>() ?? 0) >= delay;
         }
-        if (group is null) return null;
-        var messages = group.ToList();
         var owned = new List<(RelayMessage Message, int Attempt)>();
-        if (agent == "codex")
+        // A group none of whose messages can be claimed is passed over: the next ones do not wait for it.
+        var group = agent == "codex" ? groups.FirstOrDefault(g => { owned.AddRange(Own(g)); return owned.Count > 0; }) : groups.FirstOrDefault();
+        if (group is null) return null;
+        var messages = agent == "codex" ? owned.Select(item => item.Message).ToList() : group.ToList();
+        List<(RelayMessage Message, int Attempt)> Own(IEnumerable<RelayMessage> wanted)
         {
-            foreach (var message in messages)
+            var taken = new List<(RelayMessage Message, int Attempt)>();
+            foreach (var message in wanted)
             {
                 int attempt = (box.RingState(message.Id)?["attempt"]?.GetValue<int>() ?? 0) + 1;
-                if (box.Claim(message.Id, attempt, "native-codex") || box.ClaimOf(message.Id, attempt) is JsonObject left && LeftByThisProcess(left)) owned.Add((message, attempt));
+                if (box.Claim(message.Id, attempt, "native-codex")) { taken.Add((message, attempt)); continue; }
+                if (box.ClaimOf(message.Id, attempt) is not JsonObject left) continue;
+                if (LeftByThisProcess(left)) taken.Add((message, attempt));
+                // Whether it was sent is unknown: never replayed, and said once.
+                else if (left["owner"] is null && unreadableClaims.Add($"{message.Id}/{attempt}"))
+                    RememberFailure(box, new JsonObject { ["kind"] = "claim", ["agent"] = agent, ["topic"] = message.Topic, ["status"] = "unreadable", ["reason"] = $"Delivery file unreadable, request not sent again: {box.ClaimPath(message.Id, attempt)}", ["messages"] = new JsonArray(message.Id) });
             }
-            messages = owned.Select(item => item.Message).ToList();
-            if (messages.Count == 0) return null;
+            return taken;
         }
         void Submitting(string? queueThread)
         {

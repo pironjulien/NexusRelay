@@ -934,7 +934,7 @@ public sealed partial class RelayBox
     }
 
     // --- Claims (the first rename to the attempt's name wins)
-    private string ClaimPath(string messageId, int attempt)
+    public string ClaimPath(string messageId, int attempt)
     {
         if (!MessageIdRegex().IsMatch(messageId))
         {

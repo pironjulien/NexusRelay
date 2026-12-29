@@ -641,6 +641,49 @@ public sealed class EngineTests : IDisposable
         Assert.Null(box.ClaimOf(first.Id, 1));
     }
 
+    /// <summary>A delivery file left empty by a power cut held back every Codex request posted after its own.</summary>
+    [Fact]
+    public void An_unreadable_claim_holds_back_only_its_own_request()
+    {
+        iso.Set("NEXUS_RELAY_HOST", "claude");
+        var box = new RelayBox(); var woken = new List<string>();
+        using var runtime = new RelayRuntime(box, (_, messages, _) => { woken.AddRange(messages.Select(m => m.Id)); return AppTransport.Result("started"); }, () => { });
+        var blocked = box.Post("claude", "codex", "Demande", "cut-claim");
+        string file = box.ClaimPath(blocked.Id, 1);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, "");
+        Thread.Sleep(5);
+        var next = box.Post("claude", "codex", "Demande", "after-it");
+        runtime.Recover();
+        Assert.Equal("started", runtime.Step("codex")?["status"]?.ToString());
+        Assert.Null(runtime.Step("codex"));
+        Assert.Equal([next.Id], woken);   // the other is never sent blindly
+        var failure = Assert.Single(box.State("failures")!["items"]!.AsArray())!;
+        Assert.Contains(file, failure["reason"]!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, failure["count"]!.GetValue<int>());
+    }
+
+    /// <summary>While its sidecar keeps trying a signed-out Antigravity, the request is not called lost: sent again, it was done twice.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_request_tried_again_for_a_signed_out_antigravity_ends_only_by_its_expiry(bool givenAgain)
+    {
+        iso.Set("NEXUS_RELAY_HOST", "claude");
+        var box = new RelayBox();
+        using var runtime = new RelayRuntime(box, (_, _, _) => AppTransport.Result("started"), () => { });
+        var message = box.Post("claude", "antigravity", "Demande", "signed-out");
+        box.Event(message.Id, NativeSidecar.SignedOutKind, new());
+        if (givenAgain) { Thread.Sleep(5); box.Event(message.Id, "livré", new()); }   // the next try, whose turn has not ended yet
+        runtime.Recover();
+        box.SetRingState(message.Id, new() { ["attempt"] = 3, ["status"] = "started", ["recheck_at"] = 0 });
+        Assert.Null(runtime.Step("antigravity"));
+        Assert.Null(box.RingState(message.Id)?["incident"]);
+        Assert.Null(McpServer.GivenUpReason(box, message));
+        Aged(box, message, 13);
+        Assert.Null(runtime.Step("antigravity"));
+        Assert.True(box.HasEvent(message.Id, RelayExpiry.Kind));
+    }
+
     [Fact]
     public void Tidy_ownership_folding_restart_and_launch_guards()
     {

@@ -225,8 +225,12 @@ public sealed partial class McpServer
     private static FileStream WaitOn(RelayBox box, string questionId, double untilEpoch)
     {
         var lease = DaemonSupervisor.AcquireLock(Path.Join(box.Root, "wait-leases", questionId + ".lock")) ?? throw new RelayError("This request is already reserved by another wait_reply session");
-        try
-        {
+        try { ReserveUntil(box, questionId, untilEpoch); return lease; }
+        catch { lease.Dispose(); throw; }
+    }
+
+    private static void ReserveUntil(RelayBox box, string questionId, double untilEpoch)
+    {
         lock (WaitedLock)
         {
             double now = Reservations.Now();
@@ -240,9 +244,6 @@ public sealed partial class McpServer
             box.SetState("waited", kept);
             WaitedInMemory[questionId] = untilEpoch;
         }
-        return lease;
-        }
-        catch { lease.Dispose(); throw; }
     }
 
     private static void WaitDone(RelayBox box, string questionId)
@@ -739,7 +740,8 @@ public sealed partial class McpServer
             var shown = toolName == "inbox" ? null : toolName == "read" ? ParseStringList(args["id"]) : [];
             if (toolName != "wait_reply") late = CollectLateReplies(me, box, taker, shown);
             var result = ExecuteTool(toolName, args, me, box, meta, toolName == "inbox" ? taker : caller);
-            if (toolName == "wait_reply") late = CollectLateReplies(me, box, taker, shown);
+            // A background result may never be fetched: what it was not asked for waits for the next call.
+            if (toolName == "wait_reply" && RpcRequest.Current?.Background != true) late = CollectLateReplies(me, box, taker, shown);
             if (result["status"] is null)
                 result["status"] = "success";
             Journal.Tool(me, toolName, args, result, watch, box);
@@ -1360,7 +1362,20 @@ public sealed partial class McpServer
                 Thread.Sleep(100);
             }
             RpcRequest.Current?.Check();
-            foreach (var answer in answers.Where(a => Asker.MayTake(box, a, caller ?? []))) { try { box.MarkRead(answer); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } }
+            var mine = answers.Where(a => Asker.MayTake(box, a, caller ?? [])).ToList();
+            void Take() { foreach (var answer in mine) { try { box.MarkRead(answer); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Reply returned but not marked read: {e.Message}"); } } }
+            if (RpcRequest.Current is { Background: true } task && mine.Count > 0)
+            {
+                var kept = held.Where(h => mine.Any(a => a.ReplyTo == h.Id)).ToList();
+                foreach (var (id, _) in kept)
+                {
+                    MarkAbandonedWait(box, id); // Found again even if the relay stops before the client fetches it.
+                    ReserveUntil(box, id, Reservations.Now() + RelayTasks.SilentSeconds + 5);
+                }
+                held.RemoveAll(kept.Contains);
+                task.Handover = (Take, () => { foreach (var (id, lease) in kept) End(id, lease); });
+            }
+            else Take();
             complete = true;
             return results;
         }
@@ -1368,13 +1383,15 @@ public sealed partial class McpServer
         {
             foreach (var (id, lease) in held)
             {
-                using (lease)
-                {
-                    if (!complete) MarkAbandonedWait(box, id);
-                    if (!complete || results[id]["status"]?.ToString() != "restarting")
-                        try { WaitDone(box, id); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Wait reservation: {e.Message}"); }
-                }
+                if (!complete) MarkAbandonedWait(box, id);
+                if (!complete || results[id]["status"]?.ToString() != "restarting") End(id, lease);
+                else lease.Dispose();
             }
+        }
+        void End(string id, FileStream lease)
+        {
+            using (lease)
+                try { WaitDone(box, id); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Wait reservation: {e.Message}"); }
         }
     }
     private static string? Unavailable(RelayBox box, RelayMessage message)

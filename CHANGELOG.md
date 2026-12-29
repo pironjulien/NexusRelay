@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without NexusSystem's shared supervisor, a daemon that stops after running well is started again after two seconds; earlier failures no
   longer add up to a minute of pause.
 - `wait_reply` follows up to 32 requests at once, and says so. It refused more than three without announcing the limit.
-- An answer that arrives more than a minute after Claude was closed during a background `wait_reply` stays unread and is announced as usual.
-  It was marked read although nobody had received it.
+- The answer of a background `wait_reply` is marked read only when the client fetches it, and stays reserved for it until then. If Claude is
+  closed or the relay restarts meanwhile, it stays unread and is announced as usual. It was marked read although nobody had received it.
 - An answer opened with `read` after a wait that timed out is no longer shown a second time in the same result.
 - `cancel` refuses a reply: it made the answer vanish from the inbox of the agent that asked.
 - `track` shows the last wake only when it was for the message followed, and an uncertain delivery to Codex no longer says to check in
@@ -39,7 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with other text, so that Codex could ignore the refusal of a reserved file. A profile path with a space no longer loses the trace either.
 - A request handed to Antigravity while it is signed out of Google is tried again after 20 seconds, then at growing intervals until it is signed
   in or the request expires, and `track` and `status` say so. It was called stopped, and came back five minutes later. Each try that fails
-  leaves a conversation that Relay archives.
+  leaves a conversation that Relay archives. Meanwhile it is no longer called lost after three wakes or an hour: only its expiry ends it.
+- A Codex delivery file that cannot be read holds back its own request only, and `status` names the file. It held back every later one.
+- An update keeps the engine that an AI app's configuration still names, for example Antigravity's when the update leaves that app out, and
+  removes none when such a file cannot be read. Antigravity's sidecar could no longer start.
 - A review that cites a file whose name starts with a dot (`.mcp.json:5`) by a partial path is no longer marked as citing a missing file.
 
 ### Changed

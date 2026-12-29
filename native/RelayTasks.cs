@@ -15,8 +15,8 @@ public static class RelayTasks
     /// <summary>A finished task stays readable this long (ms), then it is purged.</summary>
     public const int TtlMs = 3_600_000;
     public const int PollIntervalMs = 2000;
-    /// <summary>A client that has not polled a task for this long (PC asleep not counted) is gone: its wait stops there, and
-    /// the answer stays unread, announced as any other, instead of marked read for nobody.</summary>
+    /// <summary>A client that has not polled a task for this long (PC asleep not counted) is gone: its wait stops there, or the
+    /// reservation of the answers it did not fetch, which stay unread and are announced as any other.</summary>
     public const double SilentSeconds = 60;
 
     /// <summary>Tools answered as a task when the client allows it: the ones that wait on the peers.</summary>
@@ -34,6 +34,8 @@ public static class RelayTasks
         public string? Message { get; set; }
         public required Func<double> Awake { get; init; }
         public double Polled { get; set; }
+        /// <summary>Marks the answers read, at the first tasks/get that returns them.</summary>
+        public Action? Take { get; set; }
         public readonly object Gate = new();
     }
 
@@ -74,30 +76,36 @@ public static class RelayTasks
         var task = new Entry { Id = "relay-" + Guid.NewGuid().ToString("N"), Owner = owner, Created = now, Updated = now, Message = message, Awake = awake ?? RelayClock.Awake };
         task.Polled = task.Awake();
         Tasks[task.Id] = task;
+        void End(string status, JsonObject? result = null, JsonObject? error = null, Action? take = null)
+        {
+            lock (task.Gate)
+            {
+                if (task.Status != "working") return;
+                task.Status = status; task.Result = result; task.Error = error; task.Take = take;
+                if (status == "completed") task.Message = null;
+                task.Updated = DateTimeOffset.UtcNow;
+            }
+        }
         _ = Task.Run(() =>
         {
-            string status; JsonObject? result = null, error = null;
             try
             {
-                using var request = new RpcRequest("task:" + task.Id, JsonValue.Create(task.Id)!, disconnected: () => { lock (task.Gate) return task.Awake() - task.Polled > SilentSeconds; });
-                result = run();
-                status = "completed";
+                using var request = new RpcRequest("task:" + task.Id, JsonValue.Create(task.Id)!, disconnected: () => { lock (task.Gate) return task.Awake() - task.Polled > SilentSeconds; }) { Background = true };
+                bool Untaken() { lock (task.Gate) return task.Take is not null; }
+                try
+                {
+                    var result = run();
+                    End("completed", result, take: request.Handover?.Take);
+                    // The answers stay reserved until the client fetches them, cancels or is gone.
+                    while (Untaken()) { request.Check(); Thread.Sleep(100); }
+                }
+                finally { request.Handover?.Release(); }
             }
-            catch (OperationCanceledException) { status = "cancelled"; }
+            catch (OperationCanceledException) { End("cancelled"); }
             catch (Exception failure)
             {
                 // Boundary: a failed wait becomes a failed task with its JSON-RPC error, never a lost thread.
-                status = "failed";
-                error = new JsonObject { ["code"] = -32603, ["message"] = failure.Message };
-            }
-            lock (task.Gate)
-            {
-                if (task.Status == "working")
-                {
-                    task.Status = status; task.Result = result; task.Error = error;
-                    task.Message = status == "completed" ? null : task.Message;
-                }
-                task.Updated = DateTimeOffset.UtcNow;
+                End("failed", error: new JsonObject { ["code"] = -32603, ["message"] = failure.Message });
             }
         });
         var created = Shape(task);
@@ -111,7 +119,8 @@ public static class RelayTasks
         Purge();
         if (taskId is null || !Tasks.TryGetValue(taskId, out var task) || task.Owner != owner)
             throw new RelayTaskError(-32602, "Unknown or expired task");
-        lock (task.Gate) task.Polled = task.Awake();
+        RpcRequest.Current?.Check(); // A client that has already left is given nothing.
+        lock (task.Gate) { task.Polled = task.Awake(); task.Take?.Invoke(); task.Take = null; }
         return Shape(task);
     }
 

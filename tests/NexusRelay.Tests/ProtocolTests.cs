@@ -187,6 +187,41 @@ public sealed class ProtocolTests : IDisposable
         Assert.Equal(polled, box.IsRead(answer));
     }
 
+    /// <summary>The answer of a background wait is marked read when tasks/get returns it, and is reserved until then. The client that
+    /// closed just after a poll used to lose it: marked read within the minute, for nobody.</summary>
+    [Theory]
+    [InlineData("fetched")]
+    [InlineData("gone")]
+    [InlineData("cancelled")]
+    public void A_background_answer_is_read_only_once_fetched(string end)
+    {
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = iso.Box();
+        var ask = box.Post("claude", "codex", "fixture", "tasktest");
+        var late = box.Post("claude", "codex", "earlier", "tasktest");
+        box.Mark(RelayBox.AbandonedWaits, late.Id);
+        var lateAnswer = box.Post("codex", "claude", "late answer", "tasktest", replyTo: late.Id);
+        double now = 1000; bool done = false;
+        string task = RelayTasks.Start("claude", "fixture", () =>
+        {
+            var payload = McpServer.CallToolPayload("wait_reply", new() { ["id"] = ask.Id, ["timeout_s"] = 30 }, "claude");
+            Volatile.Write(ref done, true);
+            return payload;
+        }, () => Volatile.Read(ref now))["taskId"]!.ToString();
+        var answer = box.Post("codex", "claude", "fixture answer", "tasktest", replyTo: ask.Id);
+        Wait.Until(() => Volatile.Read(ref done), 5, "the wait ended");
+        Assert.False(box.IsRead(answer));
+        Assert.False(box.IsRead(lateAnswer));   // not asked for: left to a call whose result is sure to be seen
+        Assert.True(RelayRuntime.BeingWaitedFor(box, answer));
+        Assert.Contains("already reserved", McpServer.CallToolPayload("wait_reply", new() { ["id"] = ask.Id, ["timeout_s"] = 1 }, "claude")["error"]?.ToString());
+        Assert.True(box.Marked(RelayBox.AbandonedWaits, ask.Id));   // a restarted relay finds it again
+        if (end == "gone") Volatile.Write(ref now, now + RelayTasks.SilentSeconds + 1);
+        else if (end == "cancelled") RelayTasks.Cancel("claude", task);
+        else Assert.Contains("fixture answer", RelayTasks.Get("claude", task)["result"]!.ToJsonString());
+        Wait.Until(() => !RelayRuntime.BeingWaitedFor(box, answer), 5, "the reservation ended");
+        Assert.Equal(end == "fetched", box.IsRead(answer));
+    }
+
     /// <summary>The updater reads GitHub again on an update request, after a day, and, at most hourly, when its cache
     /// names a version older than the running one (it answered "up to date" from a stale cache for up to a day).</summary>
     [Theory]

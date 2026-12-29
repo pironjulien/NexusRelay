@@ -98,6 +98,13 @@ public static partial class Registration
         return Equals(a, b);
     }
 
+    /// <summary>The AI apps' files where the relay's engine is, or was, declared.</summary>
+    public static IEnumerable<string> Configurations(string home)
+    {
+        string gemini = Path.Join(home, ".gemini", "config"), plugin = Path.Join(gemini, "plugins", Name), codex = CodexHome(home);
+        return [Path.Join(plugin, "sidecars", "relay", "sidecar.json"), Path.Join(plugin, "mcp_config.json"), Path.Join(gemini, "mcp_config.json"), Path.Join(gemini, "hooks.json"),
+            Path.Join(codex, "config.toml"), Path.Join(codex, "hooks.json"), Path.Join(home, ".claude.json"), Path.Join(home, ".claude", "settings.json")];
+    }
     private static string CodexHome(string home) => Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } codex ? codex : Path.Join(home, ".codex");
 
     // ---------- edit guard (hooks) ----------

@@ -834,6 +834,26 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Equal([KeyOf(Spec()["exe"]!.ToString())], Directory.EnumerateDirectories(Versions).Select(Path.GetFileName));  // gone once stopped
     }
 
+    /// <summary>An update limited to the other AI apps leaves Antigravity's plugin as it is: the engine its sidecar names stays.</summary>
+    [Theory]
+    [InlineData("named")]
+    [InlineData("unreadable")]
+    [InlineData("elsewhere")]
+    public void Update_keeps_the_engine_an_app_still_names(string sidecar)
+    {
+        Sandbox();
+        using var run = new Run();
+        Install(Package("one", "1"), run);
+        string first = Spec()["exe"]!.ToString(), config = Path.Join(iso.Home, ".gemini", "config", "plugins", "nexus-relay", "sidecars", "relay", "sidecar.json");
+        Assert.Contains(KeyOf(first), File.ReadAllText(config), StringComparison.Ordinal);
+        if (sidecar == "unreadable") File.WriteAllText(config, "{ \"command\": \"C:");
+        if (sidecar == "elsewhere") File.WriteAllText(config, "{}");
+        iso.Set("NEXUS_PACK_TARGETS", "codex");
+        Install(Package("two", "2"), run);
+        Assert.NotEqual(first, Spec()["exe"]!.ToString());
+        Assert.Equal(sidecar != "elsewhere", File.Exists(first));
+    }
+
     [Theory]
     [InlineData("spec")]
     [InlineData("task")]
