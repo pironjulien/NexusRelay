@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   delays, tool approvals). `[[...]]` tables and sections with a comment on their header could be deleted.
 - Vaults set in `settings.json` also protect attachments when the relay runs alone from the `.mcpb` bundle.
 - A restart asked by an update is no longer lost when another program holds its request file.
+- An attachment with a very long name keeps its extension, so that the recipient can open it as an image or a PDF.
+- A short topic such as `nexus` no longer takes in the messages of `nexuswindows` or `nexusbrowser`: only a topic that continues it after a
+  hyphen (`nexuswindows-review` for `nexuswindows`) joins it, and a topic that already exists is always kept.
+- A cancelled or expired request no longer keeps its topic's Antigravity conversations from being archived.
+- Codex wakes no longer stop when another program holds a delivery file for a moment, or when the PC is cut off while one is written.
+- A request to Codex whose sending was uncertain when its deadline passed is checked in Codex's journal, then expires and tells its sender. It
+  stayed uncertain for good.
+- A review that cites a file whose name starts with a dot (`.mcp.json:5`) by a partial path is no longer marked as citing a missing file.
 
 ## [1.25.1] - 2026-12-28
 

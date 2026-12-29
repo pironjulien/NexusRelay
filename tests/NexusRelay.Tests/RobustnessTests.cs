@@ -44,6 +44,15 @@ public sealed class RobustnessTests : IDisposable
     }
 
     [Fact]
+    public void An_attachment_with_a_long_name_keeps_its_extension()
+    {
+        string file = Path.Join(iso.Root, new string('a', 116) + ".pdf"); File.WriteAllText(file, "contenu");
+        var sent = Tool("send", new() { ["to"] = "antigravity", ["text"] = "Avec pièce", ["topic"] = "robuste", ["files"] = new JsonArray(file) });
+        string path = iso.Box().Get(sent["id"]!.ToString())!.ExtraObj["attachments"]![0]!["path"]!.ToString();
+        Assert.Equal("01-" + new string('a', 92) + ".pdf", Path.GetFileName(path));
+    }
+
+    [Fact]
     public void A_state_file_held_for_a_moment_is_written_and_a_held_one_leaves_no_temporary_file()
     {
         string path = Path.Join(iso.Root, "etat", "a.json");

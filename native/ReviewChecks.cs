@@ -138,7 +138,7 @@ public static partial class ReviewChecks
         if (File.Exists(direct))
             return [direct];
         if ((tracked ?? Tracked(repo)).Value is not { } files) return null; // git gave no answer: unchecked, not missing.
-        var suffix = "/" + path.TrimStart('.', '/');
+        var suffix = "/" + Regex.Replace(path, @"^(?:\.{0,2}/)+", ""); // "./" and "../" only: the dot of ".mcp.json" is its name.
         return files.Where(f => ("/" + f).EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetFullPath(Path.Join(repo, f))).Where(File.Exists).ToList();
     }

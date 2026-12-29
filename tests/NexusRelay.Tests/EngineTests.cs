@@ -61,6 +61,20 @@ public sealed class EngineTests : IDisposable
         Assert.Null(box.TopicLastAt("autre"));
     }
 
+    [Theory]
+    [InlineData("nexuswindows", "nexuswindows")]
+    [InlineData("nexuswindows-relecture", "nexuswindows")]
+    [InlineData("nexus-windows-relecture", "nexuswindows")]
+    [InlineData("nexus-windows", "nexuswindows")]
+    [InlineData("nexusbrowser", "nexusbrowser")]
+    [InlineData("nexus-relecture", "nexus")]
+    public void A_short_topic_takes_in_only_what_follows_it_after_a_hyphen(string asked, string expected)
+    {
+        var box = new RelayBox();
+        foreach (string topic in new[] { "nexus", "nexuswindows" }) Directory.CreateDirectory(Path.Join(box.Root, "topics", topic));
+        Assert.Equal(expected, box.ProjectTopic(asked));
+    }
+
     /// <summary>In English, no value stored in French comes out of a tool or of its errors; the stored form stays.</summary>
     [Fact]
     public void English_shows_no_stored_French_value()
@@ -169,6 +183,17 @@ public sealed class EngineTests : IDisposable
         await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => { barrier.SignalAndWait(); if (box.Claim(message.Id, 1, $"worker-{i}")) Interlocked.Increment(ref winners); })));
         Assert.Equal(1, winners);
         Assert.Equal("claimed", box.ClaimOf(message.Id, 1)?["phase"]?.ToString());
+    }
+
+    /// <summary>A claim cut while it was written stayed there empty, without an owner, and nothing took it back.</summary>
+    [Fact]
+    public void A_claim_that_cannot_be_written_whole_leaves_none()
+    {
+        var box = new RelayBox();
+        var message = box.Post("claude", "codex", "Demande", "claim-cut");
+        Assert.ThrowsAny<ArgumentException>(() => box.Claim(message.Id, 1, "native-codex", extra: new() { ["unwritable"] = double.NaN }));
+        Assert.Null(box.ClaimOf(message.Id, 1));
+        Assert.True(box.Claim(message.Id, 1, "native-codex"));
     }
 
     [Fact]
@@ -568,6 +593,52 @@ public sealed class EngineTests : IDisposable
         var fresh = Uncertain("Just sent", 10);
         runtime.Recover();
         Assert.True(runtime.Step("codex") is null && calls == 1 && box.RingState(fresh.Id)?["status"]?.ToString() == "uncertain", "Within the grace period the wake stays uncertain");
+    }
+
+    /// <summary>A request whose send stayed uncertain past its deadline was never settled, hence never expired.</summary>
+    [Theory]
+    [InlineData("restarted")]
+    [InlineData("running")]
+    [InlineData("left claimed")]
+    public void A_stale_codex_request_is_settled_then_expires(string when)
+    {
+        iso.Set("NEXUS_RELAY_HOST", "claude");
+        var box = new RelayBox(); int calls = 0;
+        using var runtime = new RelayRuntime(box, (_, _, _) => { calls++; return AppTransport.Result("started"); }, () => { });
+        var message = box.Post("claude", "codex", "Demande", "stale-uncertain");
+        void Uncertain(double ago) => box.SetClaim(message.Id, 1, "native-codex", "uncertain", new() { ["submitted"] = DateTimeOffset.UtcNow.AddSeconds(-ago).ToString("o") });
+        Assert.True(box.Claim(message.Id, 1, "native-codex"));
+        if (when == "running") Uncertain(10);
+        if (when != "restarted") runtime.Recover();
+        if (when != "left claimed") Uncertain(200);
+        Aged(box, message, 13);
+        if (when == "restarted") runtime.Recover();
+        Assert.Null(runtime.Step("codex"));
+        Assert.True(box.HasEvent(message.Id, RelayExpiry.Kind) && box.IsRead(message));
+        Assert.Equal(0, calls);
+    }
+
+    /// <summary>A claim another program held while it was released blocked every later Codex wake until a restart.</summary>
+    [Fact]
+    public void A_claim_that_could_not_be_released_is_taken_back()
+    {
+        iso.Set("NEXUS_RELAY_HOST", "claude");
+        var box = new RelayBox(); var woken = new List<string>(); FileStream? holder = null;
+        using var runtime = new RelayRuntime(box, (_, messages, _) =>
+        {
+            string id = messages.Single().Id; woken.Add(id);
+            if (woken.Count == 1) holder = new FileStream(Path.Join(box.Root, "claims", id, "1.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return AppTransport.Result("deferred", "busy");
+        }, () => { });
+        var first = box.Post("claude", "codex", "Demande", "claim-held");
+        runtime.Recover();
+        Assert.Equal("deferred", runtime.Step("codex")?["status"]?.ToString());
+        holder!.Dispose();
+        Assert.Equal("claimed", box.ClaimOf(first.Id, 1)?["phase"]?.ToString());
+        box.SetState("wake-codex", new());   // its pause is over
+        Assert.Equal("deferred", runtime.Step("codex")?["status"]?.ToString());
+        Assert.Equal([first.Id, first.Id], woken);
+        Assert.Null(box.ClaimOf(first.Id, 1));
     }
 
     [Fact]

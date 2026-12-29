@@ -440,6 +440,18 @@ public sealed partial class AnswersTests : IDisposable
         Assert.False(box.TopicFinishedFor("antigravity", "only-answers"));   // a request is still owed a reply
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_cancelled_or_expired_request_leaves_its_topic_finished(bool expired)
+    {
+        var box = iso.Box();
+        var request = box.Post("claude", "antigravity", "Demande", "withdrawn");
+        if (expired) Assert.True(RelayExpiry.Expire(box, Aged(box, request, 13)));
+        else Assert.Equal("success", Tool("cancel", new() { ["id"] = request.Id }, "claude")["status"]?.ToString());
+        Assert.True(box.TopicFinishedFor("antigravity", "withdrawn"));
+    }
+
     /// <summary>A stand-in for Antigravity's agentapi, which records its calls and may refuse one, or all.</summary>
     private sealed class Api
     {

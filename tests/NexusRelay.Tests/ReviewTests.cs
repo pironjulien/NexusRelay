@@ -448,6 +448,19 @@ public sealed class ReviewTests : IDisposable
         Assert.Single(snapshot["files"]!.AsObject());
     }
 
+    [Theory]
+    [InlineData(".mcp.json")]
+    [InlineData(".claude-plugin/plugin.json")]
+    [InlineData("./.mcp.json")]
+    public void A_partial_path_that_starts_with_a_dot_is_found(string cited)
+    {
+        string file = Path.Join(repo, "plugin", cited);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "{}");
+        Assert.Equal(Path.GetFullPath(file), Assert.Single(ReviewChecks.Resolve(cited, repo)!), ignoreCase: true);
+        Assert.Empty(ReviewChecks.Resolve("mcp.json", repo)!);
+    }
+
     [Fact]
     public void Citation_parser_keeps_files_and_skips_code_and_ports()
     {

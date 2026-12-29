@@ -83,8 +83,10 @@ public sealed class RelayRuntime : IDisposable
     }
     public int Recover()
     {
+        // A stale request sent with an unknown outcome is settled by Codex's journal first: it expires only then.
+        bool Unsettled(RelayMessage m) => box.Claims(m.Id).Any(c => c.Claim["owner"]?.ToString() == "native-codex" && RelayBox.ClaimLabel(c.Claim) is "uncertain" or "submitting");
         int count = 0;
-        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null || !CanWake(m) || box.RingState(m.Id)?["incident"] is not null)))
+        foreach (string agent in new[] { "codex", "antigravity", "claude" }) foreach (var message in box.Unread(agent).Where(m => !(agent == "antigravity" && Reservations.Now() - AppSessions.Epoch(m.Created) >= AntigravityLaunchSeconds || RelayExpiry.Reason(m, Reservations.Now()) is not null && !(agent == "codex" && Unsettled(m)) || !CanWake(m) || box.RingState(m.Id)?["incident"] is not null)))
         {
             if (message.QueueOwner(box) is null) RecoverDelivery(message);
             pending.TryAdd(message.Id, Reservations.Now() - 2); count++;
@@ -346,12 +348,14 @@ public sealed class RelayRuntime : IDisposable
             if (agent == "antigravity" && message.OwedTo is not null) { pending.TryRemove(pair.Key, out _); continue; } // Its sidecar brings it back; Antigravity is not started for it.
             if (now - pair.Value < 2 || !NeedsWake(message)) continue;
             if (box.IsRead(message)) { if (agent != "codex" || Withdrawn(message)) pending.TryRemove(pair.Key, out _); continue; }
+            if (agent == "codex" && message.QueueOwner(box) is null) RecoverDelivery(message); // Before the expiry, which refuses an uncertain send.
             if (RelayExpiry.Reason(message, now) is not null)
             {
+                if (agent == "codex") foreach (var (left, claim) in box.Claims(message.Id)) if (LeftByThisProcess(claim)) box.Release(message.Id, left, "native-codex");
                 if (RelayExpiry.Expire(box, message, now) && (agent != "codex" || Withdrawn(message))) pending.TryRemove(message.Id, out _);
                 continue;
             }
-            if (agent == "codex") { if (message.QueueOwner(box) is not null) RecoverQueued(message); else RecoverDelivery(message); }
+            if (agent == "codex" && message.QueueOwner(box) is not null) RecoverQueued(message);
             var ring = box.RingState(message.Id);
             if (ring?["incident"] is not null) { pending.TryRemove(message.Id, out _); continue; }
             int attempt = ring?["attempt"]?.GetValue<int>() ?? 0;
@@ -401,7 +405,7 @@ public sealed class RelayRuntime : IDisposable
             foreach (var message in messages)
             {
                 int attempt = (box.RingState(message.Id)?["attempt"]?.GetValue<int>() ?? 0) + 1;
-                if (box.Claim(message.Id, attempt, "native-codex")) owned.Add((message, attempt));
+                if (box.Claim(message.Id, attempt, "native-codex") || box.ClaimOf(message.Id, attempt) is JsonObject left && LeftByThisProcess(left)) owned.Add((message, attempt));
             }
             messages = owned.Select(item => item.Message).ToList();
             if (messages.Count == 0) return null;
@@ -440,6 +444,10 @@ public sealed class RelayRuntime : IDisposable
         }
         return Record(agent, group.Key, messages, holds, now, result);
     }
+    /// <summary>A claim of this process that Release could not delete. One worker wakes Codex, so none is in use when a step
+    /// looks for the next wake: taken back, or it would block every Codex wake until the relay restarts.</summary>
+    private static bool LeftByThisProcess(JsonObject claim)
+        => claim["owner"]?.ToString() == "native-codex" && claim["phase"]?.ToString() == "claimed" && claim["pid"]?.ToString() == $"{Environment.ProcessId}";
     /// <summary>How long a request handed to the user's own Claude conversation may stay unread before its sender is told.</summary>
     private const double ContinuationSeconds = 3600.0;
     private const string RecordedKey = "nexus-relay.recorded";

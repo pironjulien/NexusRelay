@@ -578,7 +578,12 @@ public sealed partial class RelayBox
         Directory.CreateDirectory(folder);
         var origName = Path.GetFileName(sourcePath);
         var safe = SafeFileRegex().Replace(origName, "_");
-        if (safe.Length > 96) safe = safe[..96];
+        if (safe.Length > 96)
+        {
+            string ext = Path.GetExtension(safe); // Kept: the recipient's tools choose the format from it.
+            if (ext.Length > 12) ext = "";
+            safe = safe[..(96 - ext.Length)] + ext;
+        }
         if (string.IsNullOrEmpty(safe)) safe = "fichier";
         var target = Path.Join(folder, $"{number:D2}-{safe}");
         using (var fs = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -847,18 +852,17 @@ public sealed partial class RelayBox
             ? Directory.EnumerateDirectories(topicsDir).Select(Path.GetFileName).Where(n => n is not null && n != "selftest").Cast<string>().ToList()
             : [];
 
-        var parents = known.Where(t => Key(t).Length >= 5 && Key(clean) != Key(t) && Key(clean).StartsWith(Key(t), StringComparison.Ordinal)).ToList();
-        if (parents.Count > 0)
-        {
-            var longest = parents.OrderByDescending(t => Key(t).Length).First();
-            return ProjectTopic(longest);
-        }
         var twins = known.Where(t => Key(t) == Key(clean)).ToList();
         if (twins.Count > 1 || (twins.Count == 1 && twins[0] != clean))
         {
             return twins.OrderByDescending(t => TopicLastAt(t) ?? 0.0).First();
         }
-        return clean;
+        if (twins.Count == 1)
+            return clean;
+        // A longer topic joins its project only at a hyphen: "nexus" would otherwise take in every "nexuswindows".
+        var starts = Enumerable.Range(0, clean.Length).Where(i => clean[i] == '-').Select(i => Key(clean[..i])).ToHashSet(StringComparer.Ordinal);
+        var longest = known.Where(t => Key(t).Length >= 5 && starts.Contains(Key(t))).MaxBy(t => Key(t).Length);
+        return longest is null ? clean : ProjectTopic(longest);
     }
 
     public double? TopicLastAt(string topic)
@@ -896,7 +900,8 @@ public sealed partial class RelayBox
         if (received.Count == 0)
             return false;
         var answered = messages.Where(m => m.Sender == agentNorm && m.ReplyTo is not null).Select(m => m.ReplyTo!).ToHashSet(StringComparer.Ordinal);
-        return received.All(m => m.IsAnswer || answered.Contains(m.Id)); // An answer is only read.
+        // An answer is only read; a cancelled or expired request can no longer be answered.
+        return received.All(m => m.IsAnswer || answered.Contains(m.Id) || HasEvent(m.Id, McpServer.CancelledKind) || HasEvent(m.Id, RelayExpiry.Kind));
     }
 
     public JsonObject? State(string name)
@@ -928,7 +933,7 @@ public sealed partial class RelayBox
         return list;
     }
 
-    // --- Claims (O_EXCL / FileMode.CreateNew)
+    // --- Claims (the first rename to the attempt's name wins)
     private string ClaimPath(string messageId, int attempt)
     {
         if (!MessageIdRegex().IsMatch(messageId))
@@ -942,36 +947,21 @@ public sealed partial class RelayBox
 
     public bool Claim(string messageId, int attempt, string owner, int? pidOverride = null, JsonObject? extra = null)
     {
-        var path = ClaimPath(messageId, attempt);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        FileStream fs;
-        try
+        var record = new JsonObject
         {
-            fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        }
-        catch (IOException)
+            ["owner"] = owner,
+            ["phase"] = "claimed",
+            ["at"] = NowIso(),
+            ["pid"] = pidOverride ?? Environment.ProcessId,
+        };
+        if (extra is not null)
         {
-            return false;
+            foreach (var kv in extra)
+                record[kv.Key] = kv.Value?.DeepClone();
         }
-        using (fs)
-        {
-            var record = new JsonObject
-            {
-                ["owner"] = owner,
-                ["phase"] = "claimed",
-                ["at"] = NowIso(),
-                ["pid"] = pidOverride ?? Environment.ProcessId,
-            };
-            if (extra is not null)
-            {
-                foreach (var kv in extra)
-                    record[kv.Key] = kv.Value?.DeepClone();
-            }
-            var bytes = Utf8NoBom.GetBytes(record.ToJsonString(JsonOptions));
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush(flushToDisk: true);
-        }
-        return true;
+        // Whole or absent: a claim cut while it was written had no owner, and nothing ever took it back.
+        try { WriteNew(ClaimPath(messageId, attempt), record); return true; }
+        catch (Exception e) when (e is RelayError or IOException) { return false; }
     }
 
     public JsonObject? ClaimOf(string messageId, int attempt)
@@ -1005,9 +995,17 @@ public sealed partial class RelayBox
     public void Release(string messageId, int attempt, string owner)
     {
         var current = ClaimOf(messageId, attempt);
-        if (current?["owner"]?.GetValue<string>() == owner)
+        if (current?["owner"]?.GetValue<string>() != owner)
+            return;
+        for (int tries = 0; ; tries++)
         {
-            try { File.Delete(ClaimPath(messageId, attempt)); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { /* Left in place: a later release or recovery retries. */ }
+            try { File.Delete(ClaimPath(messageId, attempt)); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Held by another program (antivirus, backup), as in MoveIntoPlace.
+                if (tries >= 11) { Console.Error.WriteLine($"claim {messageId}/{attempt} not released: {e.Message}"); return; }
+                Thread.Sleep(Math.Min(5 << tries, 80));
+            }
         }
     }
 
