@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without NexusSystem's shared supervisor, a daemon that stops after running well is started again after two seconds; earlier failures no
   longer add up to a minute of pause.
 - `wait_reply` follows up to 32 requests at once, and says so. It refused more than three without announcing the limit.
-- An answer that arrives after Claude was closed during a background `wait_reply` stays unread and is announced as usual. It was marked read
-  although nobody had received it.
+- An answer that arrives more than a minute after Claude was closed during a background `wait_reply` stays unread and is announced as usual.
+  It was marked read although nobody had received it.
 - An answer opened with `read` after a wait that timed out is no longer shown a second time in the same result.
 - `cancel` refuses a reply: it made the answer vanish from the inbox of the agent that asked.
 - `track` shows the last wake only when it was for the message followed, and an uncertain delivery to Codex no longer says to check in
