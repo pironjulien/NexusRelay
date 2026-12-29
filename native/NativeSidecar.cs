@@ -109,11 +109,12 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
     public static bool SignedOut(RelayBox box, RelayMessage message)
         => message.To == "antigravity" && box.Events(message.Id).LastOrDefault(e => e["kind"]?.ToString() is "livré" or SignedOutKind)?["kind"]?.ToString() == SignedOutKind;
     public static string SignedOutText => RelayPaths.Tr("Antigravity is signed out of Google: tried again until it is signed in", "Antigravity est déconnecté de Google : nouvel essai jusqu'à sa connexion");
-    /// <summary>Each try leaves a dead conversation to archive: after 20 s, then twice as long each time.</summary>
+    /// <summary>Each try leaves a dead conversation to archive: after 20 s, then twice as long each time, up to a quarter
+    /// of an hour: a night signed out must not hold the request for hours once the user is back.</summary>
     private static bool WaitsForSignIn(RelayBox box, RelayMessage message)
     {
         var tries = box.Events(message.Id).Where(e => e["kind"]?.ToString() == SignedOutKind).ToList();
-        return Reservations.Now() - (AppSessions.Epoch(tries[^1]["at"]?.ToString()) ?? 0) < 20 * Math.Pow(2, tries.Count - 1);
+        return Reservations.Now() - (AppSessions.Epoch(tries[^1]["at"]?.ToString()) ?? 0) < Math.Min(900, 20 * Math.Pow(2, tries.Count - 1));
     }
     public List<JsonObject> Step()
     {

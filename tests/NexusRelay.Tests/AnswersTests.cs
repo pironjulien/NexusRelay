@@ -444,6 +444,10 @@ public sealed partial class AnswersTests : IDisposable
         Later(21);
         Assert.Empty(new NativeSidecar(box, new Api(iso, refuses: false, creates: dead).Client).Step());   // a restart changes nothing to it
         Assert.Equal(2, box.Events(request.Id).Count(e => e["kind"]?.ToString() == NativeSidecar.SignedOutKind));
+        // A night signed out: the wait stops growing at a quarter of an hour, instead of the hours the tries add up to.
+        for (int i = 0; i < 10; i++) box.Event(request.Id, NativeSidecar.SignedOutKind, new());
+        Later(880);
+        Assert.Empty(signedOut.Step());
         Later(21);
         var signedIn = new NativeSidecar(box, new Api(iso, refuses: false, creates: live).Client);
         Assert.Equal(live, signedIn.Step().Single()["conversation"]?.ToString());
