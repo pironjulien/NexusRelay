@@ -171,6 +171,67 @@ public sealed class RobustnessTests : IDisposable
         Assert.Empty(HostRewake.Pending(iso.Box(), "claude", sent, seen));
     }
 
+    [Fact]
+    public void An_answer_read_by_its_id_is_not_also_attached_as_a_late_one()
+    {
+        string id = Send("Question");
+        Assert.Equal("timeout", Tool("wait_reply", new() { ["id"] = id, ["timeout_s"] = 1 })["status"]?.ToString());
+        string answer = Tool("reply", new() { ["id"] = id, ["text"] = "Réponse tardive" }, "antigravity")["id"]!.ToString();
+        var read = Tool("read", new() { ["id"] = answer });
+        Assert.Contains("Réponse tardive", read["message"]!["text"]!.ToString());
+        Assert.Null(read["late_replies"]);
+        Assert.Null(Tool("reservations", new())["late_replies"]);
+    }
+
+    [Fact]
+    public void A_reply_cannot_be_cancelled_and_stays_unread()
+    {
+        string id = Send("Question");
+        string answer = Tool("reply", new() { ["id"] = id, ["text"] = "Réponse" }, "antigravity")["id"]!.ToString();
+        var refused = Tool("cancel", new() { ["id"] = answer }, "antigravity");
+        Assert.Contains(id, refused["error"]?.ToString());
+        Assert.False(iso.Box().IsRead(iso.Box().Get(answer)!));
+    }
+
+    [Fact]
+    public void One_wait_follows_the_requests_of_several_topics()
+    {
+        var ids = Enumerable.Range(1, 8).Select(i => Send("Question", topic: "sujet-" + i)).ToArray();
+        foreach (string id in ids) Tool("reply", new() { ["id"] = id, ["text"] = "Réponse" }, "antigravity");
+        var waited = Tool("wait_reply", new() { ["id"] = new JsonArray(ids.Select(i => (JsonNode)i).ToArray()), ["timeout_s"] = 5 });
+        Assert.Equal("success", waited["status"]?.ToString());
+        Assert.Equal(8, waited["answered"]!.GetValue<int>());
+        var refused = Tool("wait_reply", new() { ["id"] = new JsonArray(Enumerable.Range(0, 33).Select(i => (JsonNode)$"id-{i}").ToArray()) });
+        Assert.Contains("32", refused["error"]?.ToString());
+    }
+
+    [Fact]
+    public void Track_shows_the_wake_of_its_own_message_and_names_the_app_of_an_uncertain_one()
+    {
+        var box = iso.Box();
+        string woken = Send("Première", "codex"), other = Send("Seconde", "codex", "autre"), agy = Send("Troisième");
+        box.SetState("wake-codex", new() { ["status"] = "started", ["messages"] = new JsonArray(woken), ["topic"] = "robuste", ["holds"] = new JsonObject { ["ailleurs"] = new JsonObject() } });
+        var wake = Tool("track", new() { ["id"] = woken })["wake"];
+        Assert.Equal("started", wake?["status"]?.ToString()); Assert.Null(wake!["holds"]);
+        Assert.Null(Tool("track", new() { ["id"] = other })["wake"]);
+        foreach (var (id, claim) in new[] { (other, "native-codex"), (agy, "native-antigravity") }) { box.Claim(id, 1, claim); box.SetClaim(id, 1, claim, "uncertain", new()); }
+        string State(string id) => Tool("track", new() { ["id"] = id })["state"]!.ToString();
+        Assert.Contains("journal de Codex", State(other)); Assert.DoesNotContain("Antigravity", State(other));
+        Assert.Contains("Antigravity", State(agy));
+    }
+
+    [Fact]
+    public void A_vault_given_only_by_the_settings_protects_attachments()
+    {
+        string vault = Directory.CreateDirectory(Path.Join(iso.Root, "coffre")).FullName, secret = Path.Join(vault, "secret.txt");
+        File.WriteAllText(secret, "fixture");
+        string settings = Path.Join(Directory.CreateDirectory(Path.Join(iso.Home, ".nexus", "nexus-relay")).FullName, "settings.json");
+        File.WriteAllText(settings, new JsonObject { ["vaults"] = new JsonArray(vault) }.ToJsonString());
+        var refused = Tool("send", new() { ["to"] = "codex", ["text"] = "Avec un secret", ["topic"] = "robuste", ["files"] = new JsonArray(secret) });
+        Assert.Contains("coffre de secrets", refused["error"]?.ToString());
+        Assert.Empty(iso.Box().All());
+    }
+
     // ---------- Protocol and tools
 
     [Fact]

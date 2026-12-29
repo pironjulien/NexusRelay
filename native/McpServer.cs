@@ -333,7 +333,7 @@ public sealed partial class McpServer
                     foreach (var original in originals.Where(o => !IsAwaited(box, o.Id)))
                     {
                         var answers = pool.Where(m => m.ReplyTo == original.Id && m.Sender == original.To && m.To == me).ToList();
-                        foreach (var answer in answers.Where(a => !box.IsRead(a) && (a.OwedTo is null || shown is not null && !shown.Contains(a.Id) && Asker.MayTake(box, a, caller))))
+                        foreach (var answer in answers.Where(a => !box.IsRead(a) && shown?.Contains(a.Id) != true && (a.OwedTo is null || shown is not null && Asker.MayTake(box, a, caller))))
                         {
                             box.MarkRead(answer);
                             found.Add(answer);
@@ -544,6 +544,11 @@ public sealed partial class McpServer
             return verdict;
         if (claims.Any(c => RelayBox.ClaimLabel(c.Claim) == "uncertain"))
         {
+            // Codex's journal settles it (RelayRuntime): the wake is confirmed, or tried again once proven absent.
+            if (message.To == "codex")
+                return RelayPaths.Tr(
+                    "uncertain delivery (sent without acknowledgement): the relay checks it in Codex's journal",
+                    "livraison incertaine (envoi sans acquittement) : le relais la vérifie dans le journal de Codex");
             return RelayPaths.Tr(
                 "uncertain delivery (sent without acknowledgement): not replayed, check in Antigravity",
                 "livraison incertaine (envoi sans acquittement) : non rejouée, à vérifier dans Antigravity");
@@ -599,9 +604,7 @@ public sealed partial class McpServer
             ["events"] = eventsArr,
             ["replies"] = repliesArr,
             ["rings"] = box.RingState(message.Id)?.DeepClone(),
-            ["wake"] = (message.To is "codex" or "antigravity" or "claude" && message.To != RelayPaths.RelayHost())
-                ? box.State($"wake-{message.To}")?.DeepClone()
-                : null,
+            ["wake"] = message.To != RelayPaths.RelayHost() ? LastWakeOf(box, message) : null,
         };
         if (StaleOf(box, message) is JsonObject stale)
             obj["stale"] = stale;
@@ -623,6 +626,14 @@ public sealed partial class McpServer
             if (ToolErrors(box, message) is JsonObject blocked) obj["tool_errors"] = blocked;
         }
         return obj;
+    }
+
+    /// <summary>The agent's last wake when it was for this message; status() shows it whatever it was for, with every topic's holds.</summary>
+    private static JsonObject? LastWakeOf(RelayBox box, RelayMessage message)
+    {
+        if (box.State($"wake-{message.To}")?.DeepClone() is not JsonObject wake || wake["messages"] is not JsonArray woken || !woken.Any(m => m?.ToString() == message.Id)) return null;
+        wake.Remove("holds");
+        return wake;
     }
 
     /// <summary>Changes to the request's files: frozen at the answer once there is one, otherwise as of now.</summary>
@@ -1196,6 +1207,10 @@ public sealed partial class McpServer
                 throw new RelayError(RelayPaths.Tr("only its sender can cancel a request", "seul son expéditeur annule une demande"));
             if (message.Info)
                 throw new RelayError(RelayPaths.Tr("for information: nothing to cancel", "pour info : rien à annuler"));
+            if (message.ReplyTo is string answered)
+                throw new RelayError(RelayPaths.Tr(
+                    $"this message is your reply to {answered}: a reply cannot be cancelled",
+                    $"ce message est ta réponse à {answered} : une réponse ne s'annule pas"));
             EnsureNotCancelled(box, message);
 
             if (OutcomeOf(box, message) is string outcome)
@@ -1237,6 +1252,9 @@ public sealed partial class McpServer
         }
     }
 
+    /// <summary>Requests one wait_reply follows at once (maxItems of its schema).</summary>
+    private const int MaxWaitIds = 32;
+
     private static JsonObject ToolWaitReply(JsonObject args, string me, RelayBox box, string[]? caller = null)
     {
         int timeoutS = args["timeout_s"] is JsonValue tv && tv.TryGetValue<int>(out int ts) ? ts : 300;
@@ -1246,9 +1264,9 @@ public sealed partial class McpServer
             return WaitOne(sv.GetValue<string>(), timeoutS, me, box, caller);
         }
         var ids = ParseStringList(idNode).Distinct(StringComparer.Ordinal).ToList();
-        if (ids.Count == 0 || ids.Count > RelayPaths.Agents.Length)
+        if (ids.Count == 0 || ids.Count > MaxWaitIds)
         {
-            throw new RelayError(RelayPaths.Tr("id: 1 to 3 ids", "id : de 1 à 3 id"));
+            throw new RelayError(RelayPaths.Tr($"id: 1 to {MaxWaitIds} ids", $"id : de 1 à {MaxWaitIds} id"));
         }
         var answers = WaitMany(ids, timeoutS, me, box, caller);
         var results = new JsonArray();
@@ -2042,15 +2060,16 @@ public sealed partial class McpServer
             bool wanted = false;
             while (!shutdown.IsCancellationRequested)
             {
+                // A request file held by another program is read again at the next turn: the loop must neither end nor spin on it.
+                try { wanted |= RelayPaths.RestartWanted(Path.Join(RelayPaths.RelayHome(), "daemon-restart.request"), loaded); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"Restart request: {e.Message}"); }
                 try
                 {
-                    wanted |= RelayPaths.RestartWanted(Path.Join(RelayPaths.RelayHome(), "daemon-restart.request"), loaded);
                     if (wanted) { RestartPending = true; RelayActivity.BeginClosing(); }
                     if (wanted && RelayActivity.CloseIfIdle()) { shutdown.Cancel(); return; }
                     await Task.Delay(TimeSpan.FromSeconds(2), shutdown.Token);
                 }
                 catch (OperationCanceledException) { return; }
-                catch (IOException e) { Console.Error.WriteLine($"Restart request: {e.Message}"); }
             }
         }, CancellationToken.None); // the loop itself stops on shutdown
         RelayPaths.MarkRestartable("daemon");

@@ -330,6 +330,24 @@ public sealed class RegistrationTests : IDisposable
         Assert.NotEmpty(Directory.EnumerateFiles(Backups));
     }
 
+    [Fact]
+    public void Codex_entry_updated_without_losing_any_other_setting()
+    {
+        string config = Path.Join(codex, "config.toml");
+        const string rest = "enabled = false\nstartup_timeout_sec = 30\n\n[mcp_servers.nexus-relay.tools.send]\napproval_mode = \"approve\"\n\n[[skills.config]]\npath = \"a\"\n\n[features] # mine\nx = true\n\n[tui]\ny = 1\n";
+        string Entry(int port) => $"[mcp_servers.nexus-relay] # relay\nurl = \"http://127.0.0.1:{port}/mcp?agent=codex\"\nbearer_token_env_var = \"NEXUS_MCP_TOKEN\"\n";
+        Write(config, Entry(16181) + rest);
+        Assert.Equal("already declared", Registration.Codex(home, 16181, Backups));
+        Assert.StartsWith("declared in", Registration.Codex(home, 16999, Backups));
+        Assert.Equal(Entry(16999) + rest, File.ReadAllText(config));
+
+        // Our keys written in a form that is not edited line by line: said, and the file is left as it was.
+        string quoted = Entry(16181).Replace("url =", "\"url\" =", StringComparison.Ordinal) + rest;
+        Write(config, quoted);
+        Assert.StartsWith("kept", Registration.Codex(home, 16999, Backups));
+        Assert.Equal(quoted, File.ReadAllText(config));
+    }
+
     [Theory]
     [InlineData("nexus")]
     [InlineData("nexus-plugins")]

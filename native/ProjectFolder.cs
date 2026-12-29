@@ -60,9 +60,7 @@ public static class ProjectFolder
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || RealFolder(path) is not string real || real.StartsWith(@"\\", StringComparison.Ordinal)) return null;
         if (SameFolder(Path.GetPathRoot(real), real) || SameFolder(RealFolder(RelayPaths.UserHome()), real) || Inside(real, RelayPaths.RelayHome())) return null;
-        // The daemon gets the vaults from its environment; a hook reads them in the settings.
-        var vaults = RelayBox.Vaults().Concat((RelaySettings.Load(RelaySettings.Files(Environment.GetEnvironmentVariable("NEXUS_RELAY_SOURCE_ROOT")))["vaults"] as JsonArray ?? []).Select(v => v?.ToString()).OfType<string>());
-        return vaults.Any(vault => Inside(real, vault)) ? null : real;
+        return RelayBox.Vaults().Any(vault => Inside(real, vault)) ? null : real;
     }
     private static bool Inside(string real, string folder)
         => RelayBox.PlainPath(RealFolder(folder) ?? folder) is var f && RelayBox.PlainPath(real) is var p && (p == f || p.StartsWith(f + Path.DirectorySeparatorChar, StringComparison.Ordinal));

@@ -306,10 +306,13 @@ public sealed partial class RelayBox
         return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
     }
 
+    /// <summary>The installer gives the daemon its vaults in the environment; a hook or a stdio server alone (.mcpb) has only the settings.</summary>
     public static List<string> Vaults()
     {
         var raw = Environment.GetEnvironmentVariable("NEXUS_RELAY_VAULTS") ?? "";
-        var roots = raw.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var settings = RelaySettings.Load(RelaySettings.Files(Environment.GetEnvironmentVariable("NEXUS_RELAY_SOURCE_ROOT")));
+        var roots = raw.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Concat((settings["vaults"] as JsonArray ?? []).Select(v => v?.ToString()).OfType<string>());
         var set = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var r in roots)
         {

@@ -15,6 +15,9 @@ public static class RelayTasks
     /// <summary>A finished task stays readable this long (ms), then it is purged.</summary>
     public const int TtlMs = 3_600_000;
     public const int PollIntervalMs = 2000;
+    /// <summary>A client that has not polled a task for this long (PC asleep not counted) is gone: its wait stops there, and
+    /// the answer stays unread, announced as any other, instead of marked read for nobody.</summary>
+    public const double SilentSeconds = 60;
 
     /// <summary>Tools answered as a task when the client allows it: the ones that wait on the peers.</summary>
     public static readonly HashSet<string> Backgroundable = new(StringComparer.Ordinal) { "wait_reply" };
@@ -29,6 +32,8 @@ public static class RelayTasks
         public JsonObject? Result { get; set; }
         public JsonObject? Error { get; set; }
         public string? Message { get; set; }
+        public required Func<double> Awake { get; init; }
+        public double Polled { get; set; }
         public readonly object Gate = new();
     }
 
@@ -62,18 +67,19 @@ public static class RelayTasks
 
     /// <summary>Starts the tool in the background and returns the CreateTaskResult (resultType "task"). run is the
     /// tool call itself; it is cancelled through the RpcRequest of scope "task:id" (tasks/cancel).</summary>
-    public static JsonObject Start(string owner, string message, Func<JsonObject> run)
+    public static JsonObject Start(string owner, string message, Func<JsonObject> run, Func<double>? awake = null)
     {
         Purge();
         var now = DateTimeOffset.UtcNow;
-        var task = new Entry { Id = "relay-" + Guid.NewGuid().ToString("N"), Owner = owner, Created = now, Updated = now, Message = message };
+        var task = new Entry { Id = "relay-" + Guid.NewGuid().ToString("N"), Owner = owner, Created = now, Updated = now, Message = message, Awake = awake ?? RelayClock.Awake };
+        task.Polled = task.Awake();
         Tasks[task.Id] = task;
         _ = Task.Run(() =>
         {
             string status; JsonObject? result = null, error = null;
             try
             {
-                using var request = new RpcRequest("task:" + task.Id, JsonValue.Create(task.Id)!);
+                using var request = new RpcRequest("task:" + task.Id, JsonValue.Create(task.Id)!, disconnected: () => { lock (task.Gate) return task.Awake() - task.Polled > SilentSeconds; });
                 result = run();
                 status = "completed";
             }
@@ -105,6 +111,7 @@ public static class RelayTasks
         Purge();
         if (taskId is null || !Tasks.TryGetValue(taskId, out var task) || task.Owner != owner)
             throw new RelayTaskError(-32602, "Unknown or expired task");
+        lock (task.Gate) task.Polled = task.Awake();
         return Shape(task);
     }
 

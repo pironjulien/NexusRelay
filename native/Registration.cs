@@ -440,11 +440,12 @@ public static partial class Registration
         return $"declared in {config}";
     }
 
-    [GeneratedRegex(@"^\[(?<name>[^\]]+)\]\s*$", RegexOptions.Multiline)]
-    private static partial Regex TomlTableLine();
+    [GeneratedRegex(@"(?m)^[ \t]*(?:url|bearer_token_env_var)[ \t]*=[^\n]*(?:\n|$)")]
+    private static partial Regex CodexEntryLines();
 
+    /// <summary>The entry reaches this daemon; what the user added to it (enabled, delays, tools) is not ours to judge.</summary>
     private static bool CodexEntryMatches(object? current, int port) =>
-        current is TomlTable t && t.Count == 2 && t.TryGetValue("url", out var url) && url as string == Url(port, "codex")
+        current is TomlTable t && t.TryGetValue("url", out var url) && url as string == Url(port, "codex")
         && t.TryGetValue("bearer_token_env_var", out var variable) && variable as string == TokenVar;
 
     public static string? Codex(string home, int port, string backups)
@@ -459,27 +460,37 @@ public static partial class Registration
         object? current = Table(data, "mcp_servers") is { } servers && servers.TryGetValue(Name, out var c) ? c : null;
         if (!OursEntry(current)) return "kept (an entry of yours already exists)";
         if (CodexEntryMatches(current, port)) return "already declared";
-        if (current is not null)
+        string lines = $"url = {JsonSerializer.Serialize(Url(port, "codex"), RelayJsonContext.Default.String)}\nbearer_token_env_var = {JsonSerializer.Serialize(TokenVar, RelayJsonContext.Default.String)}\n";
+        string? updated;
+        if (current is null)
         {
-            // Our own tables ([mcp_servers.nexus-relay] and its subtables) are cut out, each up to the next table.
-            var parts = new StringBuilder(); bool dropping = false; int position = 0;
-            foreach (Match match in TomlTableLine().Matches(text))
-            {
-                if (!dropping) parts.Append(text, position, match.Index - position);
-                string name = match.Groups["name"].Value.Trim();
-                dropping = name == $"mcp_servers.{Name}" || name.StartsWith($"mcp_servers.{Name}.", StringComparison.Ordinal);
-                position = match.Index;
-            }
-            if (!dropping) parts.Append(text, position, text.Length - position);
-            text = parts.ToString();
-            if (Table(ReadToml(text), "mcp_servers") is { } left && left.ContainsKey(Name)) return "kept (entry written in a form this installer does not edit)";
+            updated = text.TrimEnd('\n', '\r') + (text.Trim().Length > 0 ? "\n\n" : "") + $"[mcp_servers.{Name}]\n" + lines;
+            if (!CodexEntryMatches(Table(ReadToml(updated), "mcp_servers")?[Name], port)) return "failed: the edited config.toml would not read back";
         }
-        string block = $"[mcp_servers.{Name}]\nurl = {JsonSerializer.Serialize(Url(port, "codex"), RelayJsonContext.Default.String)}\nbearer_token_env_var = {JsonSerializer.Serialize(TokenVar, RelayJsonContext.Default.String)}\n";
-        string updated = text.TrimEnd('\n', '\r') + (text.Trim().Length > 0 ? "\n\n" : "") + block;
-        if (!CodexEntryMatches(Table(ReadToml(updated), "mcp_servers")?[Name], port)) return "failed: the edited config.toml would not read back";
+        else if ((updated = UpdateCodexEntry(text, lines, port)) is null) return "kept (entry written in a form this installer does not edit)";
         Backup(config, backups);
         WriteAtomic(config, updated);
         return $"declared in {config}";
+    }
+
+    /// <summary>The same config.toml with only our entry's address and token variable replaced; null when they cannot be without
+    /// changing anything else of the file.</summary>
+    private static string? UpdateCodexEntry(string text, string lines, int port)
+    {
+        static bool OursHeader(Match header)
+        {
+            try { return Table(ReadToml(header.Value), "mcp_servers") is { } servers && servers.TryGetValue(Name, out var entry) && entry is TomlTable { Count: 0 }; }
+            catch (InvalidDataException) { return false; /* A line of a multi-line array, not a header. */ }
+        }
+        var headers = TableHeader().Matches(text);
+        if (headers.FirstOrDefault(OursHeader) is not { } ours) return null;
+        int body = ours.Index + ours.Length, end = ours.NextMatch() is { Success: true } next ? next.Index : text.Length;
+        string updated = text[..body] + lines + CodexEntryLines().Replace(text[body..end], "") + text[end..];
+        var expected = ReadToml(text);
+        var changed = Table(Table(expected, "mcp_servers"), Name)!;
+        changed["url"] = Url(port, "codex"); changed["bearer_token_env_var"] = TokenVar;
+        try { return SameToml(ReadToml(updated), expected) ? updated : null; }
+        catch (InvalidDataException) { return null; }
     }
 
     public static string Short(string? result)

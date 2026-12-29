@@ -166,6 +166,27 @@ public sealed class ProtocolTests : IDisposable
         Assert.Equal("complete", waited["resultType"]!.ToString());
     }
 
+    /// <summary>A client gone without tasks/cancel (app closed): the answer that comes later is not marked read for nobody.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_nobody_polls_any_more_leaves_the_answer_unread(bool polled)
+    {
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        var box = iso.Box();
+        var ask = box.Post("claude", "codex", "fixture", "tasktest");
+        double now = 1000;
+        string task = RelayTasks.Start("claude", "fixture", () => McpServer.CallToolPayload("wait_reply", new() { ["id"] = ask.Id, ["timeout_s"] = 30 }, "claude"), () => Volatile.Read(ref now))["taskId"]!.ToString();
+        Wait.Until(() => box.State("waited")?.ContainsKey(ask.Id) == true, 5, "the wait reserved");
+        Volatile.Write(ref now, now + RelayTasks.SilentSeconds - 1);
+        Assert.Equal("working", RelayTasks.Get("claude", task)["status"]?.ToString());
+        Volatile.Write(ref now, now + (polled ? RelayTasks.SilentSeconds - 1 : RelayTasks.SilentSeconds + 1));
+        if (!polled) Wait.Until(() => box.Marked(RelayBox.AbandonedWaits, ask.Id), 5, "the wait given up");
+        var answer = box.Post("codex", "claude", "fixture answer", "tasktest", replyTo: ask.Id);
+        Wait.Until(() => RelayTasks.Get("claude", task)["status"]?.ToString() == (polled ? "completed" : "cancelled"), 5, "the task ended");
+        Assert.Equal(polled, box.IsRead(answer));
+    }
+
     /// <summary>The updater reads GitHub again on an update request, after a day, and, at most hourly, when its cache
     /// names a version older than the running one (it answered "up to date" from a stale cache for up to a day).</summary>
     [Theory]
@@ -398,6 +419,20 @@ public sealed class ProtocolTests : IDisposable
         Assert.Equal(daemon.Process.Id, health["pid"]!.GetValue<int>());
         Assert.Null(health["activities"]);
         File.WriteAllText(Path.Join(iso.Relay, "daemon-restart.request"), "force test");
+        Assert.True(daemon.Process.WaitForExit(10_000));
+        Assert.Equal(0, daemon.Process.ExitCode);
+    }
+
+    [Fact]
+    public void A_held_restart_file_delays_the_restart_without_losing_it()
+    {
+        using var daemon = new Daemon();
+        string request = Path.Join(iso.Relay, "daemon-restart.request");
+        using (File.Open(request + ".lue", FileMode.Create, FileAccess.Write, FileShare.Read))   // left by an earlier restart, held by another program
+        {
+            File.WriteAllText(request, "force test");
+            Assert.False(daemon.Process.WaitForExit(3000));
+        }
         Assert.True(daemon.Process.WaitForExit(10_000));
         Assert.Equal(0, daemon.Process.ExitCode);
     }
