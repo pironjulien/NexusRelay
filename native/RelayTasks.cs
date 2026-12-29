@@ -34,7 +34,7 @@ public static class RelayTasks
         public string? Message { get; set; }
         public required Func<double> Awake { get; init; }
         public double Polled { get; set; }
-        /// <summary>Marks the answers read, at the first tasks/get that returns them.</summary>
+        /// <summary>Marks the answers read, when the result is first given (<see cref="Shape"/>).</summary>
         public Action? Take { get; set; }
         public readonly object Gate = new();
     }
@@ -61,7 +61,11 @@ public static class RelayTasks
                 ["pollIntervalMs"] = PollIntervalMs,
             };
             if (task.Message is not null) shape["statusMessage"] = task.Message;
-            if (task.Status == "completed" && task.Result is not null) shape["result"] = task.Result.DeepClone();
+            if (task.Status == "completed" && task.Result is not null)
+            {
+                shape["result"] = task.Result.DeepClone();
+                task.Take?.Invoke(); task.Take = null; // Here, under the lock that gives the result: given and read are one step.
+            }
             if (task.Status == "failed" && task.Error is not null) shape["error"] = task.Error.DeepClone();
             return shape;
         }
@@ -120,7 +124,7 @@ public static class RelayTasks
         if (taskId is null || !Tasks.TryGetValue(taskId, out var task) || task.Owner != owner)
             throw new RelayTaskError(-32602, "Unknown or expired task");
         RpcRequest.Current?.Check(); // A client that has already left is given nothing.
-        lock (task.Gate) { task.Polled = task.Awake(); task.Take?.Invoke(); task.Take = null; }
+        lock (task.Gate) task.Polled = task.Awake();
         return Shape(task);
     }
 

@@ -190,6 +190,7 @@ public sealed class ProtocolTests : IDisposable
     /// <summary>The answer of a background wait is marked read when tasks/get returns it, and is reserved until then. The client that
     /// closed just after a poll used to lose it: marked read within the minute, for nobody.</summary>
     [Theory]
+    [InlineData("polled")]
     [InlineData("fetched")]
     [InlineData("gone")]
     [InlineData("cancelled")]
@@ -209,6 +210,13 @@ public sealed class ProtocolTests : IDisposable
             return payload;
         }, () => Volatile.Read(ref now))["taskId"]!.ToString();
         var answer = box.Post("codex", "claude", "fixture answer", "tasktest", replyTo: ask.Id);
+        if (end == "polled") // asked for without a pause: whatever the moment, the result is never given without being read
+        {
+            var limit = System.Diagnostics.Stopwatch.StartNew();
+            while (RelayTasks.Get("claude", task)["result"] is null) Assert.True(limit.Elapsed.TotalSeconds < 5, "no result");
+            Assert.True(box.IsRead(answer));
+            return;
+        }
         Wait.Until(() => Volatile.Read(ref done), 5, "the wait ended");
         Assert.False(box.IsRead(answer));
         Assert.False(box.IsRead(lateAnswer));   // not asked for: left to a call whose result is sure to be seen
