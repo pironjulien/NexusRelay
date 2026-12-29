@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.2] - 2026-12-29
+
 ### Fixed
 - A follow-up refused by the Codex conversation it continues, while the topic's relay room is busy or cannot be opened, waits and goes there as
   soon as possible. It was marked uncertain although nothing had been sent, and came minutes late, sometimes never.
@@ -1661,7 +1663,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.1...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.2...HEAD
+[1.25.2]: https://github.com/pironjulien/NexusRelay/compare/v1.25.1...v1.25.2
 [1.25.1]: https://github.com/pironjulien/NexusRelay/compare/v1.25.0...v1.25.1
 [1.25.0]: https://github.com/pironjulien/NexusRelay/compare/v1.24.5...v1.25.0
 [1.24.5]: https://github.com/pironjulien/NexusRelay/compare/v1.24.4...v1.24.5
