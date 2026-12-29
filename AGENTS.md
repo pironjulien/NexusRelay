@@ -130,6 +130,9 @@ These rules apply to Claude, Codex and Antigravity alike.
   13/12/2026): the reference is Antigravity's official FAQ (the unmodified harness driven through its supported
   interfaces), not a forum reply of 15/10/2026 that called it unsupported on a consumer plan. Do not raise it again; a
   change in the official FAQ or terms is what reopens it.
+- Signed out of Google, Antigravity still creates a conversation, whose turn ends at once with `plan model not specified`. Its
+  Conversation API says nothing of it beforehand (28/12/2026, 2.43.1: it answered as usual meanwhile; only the internal log shows it):
+  the sidecar recognizes that error and tries again (`NativeSidecar.SignedOut`). Not tried: sending again to the dead conversation.
 - Microsoft Defender (30/11/2026, 1.18.1 and 1.18.2 quarantined as `Trojan:Win32/Bearfoos.A!ml`): the verdict is tied
   to the exact file (one byte changed and the same engine runs), it comes minutes after the first runs (1.18.1 ran
   for 4 minutes, then was quarantined), and an on-demand scan never shows it. Both engines embedded a 23 KB data table
@@ -140,8 +143,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   refusal. Antigravity logs a hook that exits in error and ignores it (fail open; antigravity.google/docs/hooks says
   nothing of it, checked 13/12/2026): its only refusal is `"decision": "deny"` in the hook's JSON output, which is what
   the edit guard writes. Its matchers compare the active tool names verbatim (`edit_file`, `write_file`): retired names
-  (`write_to_file`, `replace_file_content`…) match nothing. Both lines still end with `|| echo … >>%USERPROFILE%\.nexus\nexus-relay\hook-failures.log 2>nul & exit /b 0`
-  (`Registration.FailOpen`: a dated trace, then exit 0 in every case; no quote or parenthesis in it, cmd.exe would
-  strip quotes or fail on a profile path with a parenthesis), Claude's `|| { echo … >>…; true; } 2>/dev/null`
+  (`write_to_file`, `replace_file_content`…) match nothing. Both lines still end with `|| echo … >>…\.nexus\nexus-relay\hook-failures.log 2>nul & exit /b 0`
+  (`Registration.FailOpen`: a dated trace, then exit 0 in every case; no quote or parenthesis in it). Codex runs its line with
+  PowerShell: the whole of it is one string given to `cmd.exe /d /v:on /c "…"`, never a bare `&` or `exit /b` (28/12/2026). Claude's `|| { echo … >>…; true; } 2>/dev/null`
   (`Registration.ClaudeFailOpen`). NexusSystem's `CodexRelayUsesTheNativeEditGuard` and
   `ClaudeRelayHooksUseTheStableEngine` tests pin these lines and change with them.

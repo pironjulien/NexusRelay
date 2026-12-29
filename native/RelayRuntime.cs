@@ -377,7 +377,7 @@ public sealed class RelayRuntime : IDisposable
             if (attempt > 0 && (ring?["recheck_at"]?.GetValue<double>() ?? now + 300) > now) continue;
             if (attempt >= 3 || agent == "antigravity" && now - (AppSessions.Epoch(message.Created) ?? now) > AntigravityLaunchSeconds)
             {
-                var incident = ring ?? new(); incident["incident"] = attempt >= 3 ? ring?["failure"]?.ToString() ?? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
+                var incident = ring ?? new(); incident["incident"] = NativeSidecar.SignedOut(box, message) ? NativeSidecar.SignedOutText : attempt >= 3 ? ring?["failure"]?.ToString() ?? "Unread after three wakes" : "No wake confirmed within one hour"; incident["incident_at"] = RelayBox.NowIso();
                 box.SetRingState(message.Id, incident); box.Event(message.Id, "incident", new() { ["reason"] = incident["incident"]!.DeepClone() }); pending.TryRemove(message.Id, out _); continue;
             }
             ready.Add(message);

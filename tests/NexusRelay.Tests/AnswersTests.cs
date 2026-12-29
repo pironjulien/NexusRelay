@@ -412,6 +412,50 @@ public sealed partial class AnswersTests : IDisposable
     }
 
     [Fact]
+    public void A_request_given_to_a_signed_out_antigravity_is_tried_again_until_it_is_signed_in()
+    {
+        // 28/12/2026: signed out of Google for sixteen seconds, Antigravity created the conversation, whose turn ended at once.
+        // The request was called stopped, and came back five minutes later.
+        var box = iso.Box();
+        const string dead = "0f3c2b1a-1111-4222-8333-944455556666", live = "0f3c2b1a-1111-4222-8333-944455557777";
+        const string error = "failed to construct executor: plan model not specified; you must specify a valid model";
+        string conversations = Path.Join(iso.Gemini, "antigravity", "conversations"); Directory.CreateDirectory(conversations);
+        string step = Convert.ToHexString([.. Encoding.UTF8.GetBytes("Agent execution terminated due to error."), 0x12, (byte)error.Length, .. Encoding.UTF8.GetBytes(error)]);
+        Sqlite.Run(Path.Join(conversations, dead + ".db"), $"CREATE TABLE steps(idx INTEGER,step_type INTEGER,step_payload BLOB); INSERT INTO steps VALUES(1,17,X'{step}');");
+        File.WriteAllText(Path.Join(conversations, live + ".db"), "");
+        void Later(double seconds)
+        {
+            foreach (string path in Directory.EnumerateFiles(Path.Join(box.Root, "events"), "*.json", SearchOption.AllDirectories))
+            {
+                var e = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                e["at"] = Reservations.Iso(AppSessions.Epoch(e["at"]!.ToString())!.Value - seconds);
+                File.WriteAllText(path, e.ToJsonString());
+            }
+        }
+        var request = box.Post("claude", "antigravity", "Demande", "signed-out");
+        var signedOut = new NativeSidecar(box, new Api(iso, refuses: false, creates: dead).Client);
+        Assert.Equal("delivered", signedOut.Step().Single()["status"]?.ToString());
+        Assert.Null(McpServer.GivenUpReason(box, request));   // a wait goes on
+        Assert.Equal(NativeSidecar.SignedOutText, McpServer.StateOf(box, request));
+        Assert.Contains(NativeSidecar.SignedOutText, Tool("status", [], "claude")["agents"]!["antigravity"]!["unavailable"]!.ToString(), StringComparison.Ordinal);
+        Assert.Empty(signedOut.Step());   // not at once
+        Later(21);
+        Assert.Single(signedOut.Step());   // still signed out: twice as long before the next one
+        Later(21);
+        Assert.Empty(new NativeSidecar(box, new Api(iso, refuses: false, creates: dead).Client).Step());   // a restart changes nothing to it
+        Assert.Equal(2, box.Events(request.Id).Count(e => e["kind"]?.ToString() == NativeSidecar.SignedOutKind));
+        Later(21);
+        var signedIn = new NativeSidecar(box, new Api(iso, refuses: false, creates: live).Client);
+        Assert.Equal(live, signedIn.Step().Single()["conversation"]?.ToString());
+        Assert.False(NativeSidecar.SignedOut(box, request));
+        Assert.Equal(live, box.TopicState("signed-out", "agy")?["conversation"]?.ToString());
+        Assert.Contains(dead, box.TopicState("signed-out", "agy_retired")!["conversations"]!.AsArray().Select(c => c!.ToString()));
+        Later(3600);
+        Assert.Empty(signedIn.Step());   // delivered once, never again
+        Assert.False(box.HasEvent(request.Id, "arrêt sur erreur"));
+    }
+
+    [Fact]
     public void An_answer_waiting_for_its_next_try_holds_back_no_request_of_its_topic()
     {
         var box = iso.Box();

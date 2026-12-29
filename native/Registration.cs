@@ -102,18 +102,15 @@ public static partial class Registration
 
     // ---------- edit guard (hooks) ----------
 
-    /// <summary>End of every hook command line: an engine that cannot be started (missing, quarantined by an
-    /// antivirus, blocked) lets the edit through, as Claude's hook (<c>|| true</c>) and the commit guard do. Codex and
-    /// Antigravity run the line through cmd.exe and refuse the tool call when it fails; the engine itself always
-    /// exits 0 and refuses a reserved file in its JSON answer, so nothing is lost while it runs. On 30/11/2026 the
-    /// engine was quarantined and, without this, both apps refused every file edit on the PC.
-    /// Since 1.18.11 the failure also leaves a dated line in <see cref="HookFailures"/> (the engine that would journal it
-    /// is the one missing), read back by <c>status()</c>. No quote and no parenthesis: cmd.exe strips the first and last
-    /// quotes of a /c line that holds more than two, and a profile path with a parenthesis would close a block, either of
-    /// which would make the whole line fail. Without quotes, a profile path with a space loses the line, never the edit;
-    /// the final <c>exit /b 0</c> runs in every case (the engine itself always exits 0 and refuses in its JSON).</summary>
-    public static string FailOpen(string agent, string hook = "edit_guard")
-        => $@" || echo %DATE% %TIME% {hook} {agent}>>%USERPROFILE%\.nexus\nexus-relay\{HookFailures} 2>nul & exit /b 0";
+    /// <summary>End of the hook command lines of Codex and Antigravity: an engine that cannot be started (missing,
+    /// quarantined by an antivirus, blocked) lets the edit through and leaves a dated line in <see cref="HookFailures"/>,
+    /// read back by <c>status()</c>. The engine itself always exits 0 and refuses a reserved file in its JSON answer, so
+    /// the final <c>exit /b 0</c> hides nothing. On 30/11/2026 the engine was quarantined and, without this, both apps
+    /// refused every file edit on the PC. No quote and no parenthesis inside: cmd.exe would strip the first or close a block
+    /// with the second.</summary>
+    public static string FailOpen(string agent) => agent == "codex"
+        ? $@" || echo !DATE! !TIME! edit_guard codex>>!USERPROFILE!\.nexus\nexus-relay\{HookFailures} 2>nul & exit /b 0"""
+        : $@" || echo %DATE% %TIME% edit_guard {agent}>>%USERPROFILE%\.nexus\nexus-relay\{HookFailures} 2>nul & exit /b 0";
 
     /// <summary>Claude Code runs its hooks with bash: same trace, ISO time in UTC, never a failed hook.</summary>
     public static string ClaudeFailOpen(string hook)
@@ -122,12 +119,20 @@ public static partial class Registration
     /// <summary>Hook lines that could not start the engine (missing, quarantined, blocked), in ~\.nexus\nexus-relay.</summary>
     public const string HookFailures = "hook-failures.log";
 
-    /// <summary>Hook command line. Without quotes unless the path needs them.</summary>
+    /// <summary>Hook command line. Antigravity runs it with cmd.exe. Codex runs it with the user's shell, PowerShell most
+    /// often, where <c>&amp;</c> and <c>exit /b</c> mean something else (every hook was reported as failed until 28/12/2026):
+    /// its whole line is one quoted string given to cmd.exe, which PowerShell 7, Windows PowerShell and cmd.exe all pass
+    /// on unchanged. No quote fits in it, hence <c>^</c> before what cmd.exe would split a path on, and variables expanded
+    /// late (<c>/v:on</c>), once the line is split.</summary>
     public static string Command(string exe, string agent, string phase = "")
     {
-        string quoted = exe.Contains(' ') ? $"\"{exe}\"" : exe;
-        return $"{quoted} --edit-guard {agent}" + (phase.Length > 0 ? " " + phase : "") + FailOpen(agent);
+        string arguments = $" --edit-guard {agent}" + (phase.Length > 0 ? " " + phase : "") + FailOpen(agent);
+        return agent == "codex" ? "cmd.exe /d /v:on /c \"" + CmdSplits().Replace(exe, "^$0") + arguments
+            : (exe.Contains(' ') ? $"\"{exe}\"" : exe) + arguments;
     }
+
+    [GeneratedRegex(@"[ &()^,;=]")]
+    private static partial Regex CmdSplits();
 
     public static bool OurHandler(JsonNode? handler)
     {

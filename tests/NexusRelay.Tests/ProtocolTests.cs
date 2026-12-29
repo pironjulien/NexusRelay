@@ -288,15 +288,51 @@ public sealed class ProtocolTests : IDisposable
     }
 
     /// <summary>Raw cmd.exe /d /c line, as Codex and Antigravity hand it to cmd.exe (no argument re-quoting).</summary>
-    private static Ran Cmd(string line, string input, IDictionary<string, string?> env)
+    private static Ran Cmd(string line, string input, IDictionary<string, string?> env, string? cwd = null)
     {
-        var start = Native.Start("cmd.exe", [], env: env);
+        var start = Native.Start("cmd.exe", [], cwd, env);
         start.Arguments = "/d /c " + line;
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
         process.StandardInput.Write(input); process.StandardInput.Close();
         Assert.True(process.WaitForExit(30_000), line);
         return new(process.ExitCode, output.Result, error.Result);
+    }
+
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("with space (and) & more")]
+    public void The_codex_hook_line_gives_the_engine_s_answer_from_any_shell(string profile)
+    {
+        // 28/12/2026: Codex runs the line with PowerShell, where "&" starts a job and "exit /b 0" exits 1: every hook was
+        // noted as failed, and its answer mixed with the job's text.
+        string home = Path.Join(iso.Root, "profiles", profile), state = Path.Join(home, ".nexus", "nexus-relay"), bin = Path.Join(state, "bin");
+        string project = Path.Join(iso.Root, "project"), kept = Path.Join(project, "réservé.py"), log = Path.Join(state, Registration.HookFailures);
+        Directory.CreateDirectory(bin); Directory.CreateDirectory(project);
+        foreach (string file in Directory.EnumerateFiles(AppContext.BaseDirectory)) File.Copy(file, Path.Join(bin, Path.GetFileName(file)));
+        Native.Stdio("claude", Native.Call("reserve", new() { ["paths"] = new JsonArray(kept), ["reason"] = "refactoring critique" }));
+        // No cwd in the event: the relative path is resolved from the current folder, which the line must keep.
+        string input = new JsonObject { ["session_id"] = "sess-codex-shell", ["tool_name"] = "apply_patch", ["tool_input"] = new JsonObject { ["command"] = "*** Update File: réservé.py\n@@\n" } }.ToJsonString();
+        string plugin = JsonNode.Parse(File.ReadAllText(Path.Join(Paths.Repo(), "plugin", ".codex-plugin", "plugin.json")))!["hooks"]!["hooks"]!["PreToolUse"]![0]!["hooks"]![0]!["command"]!.ToString();
+        var env = new Dictionary<string, string?> { ["USERPROFILE"] = home };
+        Ran Shell(string shell, string line) => shell == "cmd" ? Cmd(line, input, env, project) : Native.RunFile(shell, ["-NoProfile", "-Command", line], input, project, env);
+        string[] shells = ["pwsh", "powershell", "cmd"], lines = [plugin, Registration.Command(Path.Join(bin, "NexusRelay.exe"), "codex")];
+        // The mark around a peer's words is drawn at each call.
+        static Ran Same(Ran ran) => ran with { Out = System.Text.RegularExpressions.Regex.Replace(ran.Out, "relay:[0-9a-f]{8}", "relay:") };
+        string direct = Same(Native.RunFile(Path.Join(bin, "NexusRelay.exe"), ["--edit-guard", "codex"], input, project, env)).Out;
+        Assert.Equal("deny", JsonNode.Parse(direct)!["hookSpecificOutput"]?["permissionDecision"]?.ToString());
+        foreach (string shell in shells)
+            foreach (string line in lines)
+                Assert.Equal(new Ran(0, direct, ""), Same(Shell(shell, line)));
+        Assert.False(File.Exists(log));
+        File.Delete(Path.Join(bin, "NexusRelay.exe"));
+        foreach (string shell in shells)
+            foreach (string line in lines)
+            {
+                var open = Shell(shell, line);
+                Assert.True(open is { Code: 0, Out: "" } && open.Err.Length > 0, $"{shell}: {line} -> {open}");
+            }
+        Assert.Equal(shells.Length * lines.Length, File.ReadAllLines(log).Length);
     }
 
     [Fact]
@@ -321,13 +357,9 @@ public sealed class ProtocolTests : IDisposable
                 Assert.Equal("", ran.Out.Trim());
             }
             string log = Path.Join(state, Registration.HookFailures);
-            if (!profile.Contains(' ', StringComparison.Ordinal))
-            {
-                var lines = File.ReadAllLines(log);
-                Assert.Equal(4, lines.Length);
-                Assert.Equal(3, lines.Count(l => l.TrimEnd().EndsWith("edit_guard codex", StringComparison.Ordinal)));
-                Assert.Single(lines, l => l.TrimEnd().EndsWith("edit_guard antigravity", StringComparison.Ordinal));
-            }
+            var lines = File.ReadAllLines(log);
+            Assert.Equal(3, lines.Count(l => l.TrimEnd().EndsWith("edit_guard codex", StringComparison.Ordinal)));
+            if (!profile.Contains(' ', StringComparison.Ordinal)) Assert.Single(lines, l => l.TrimEnd().EndsWith("edit_guard antigravity", StringComparison.Ordinal));
         }
         // With the engine present, the same lines answer as before and leave nothing.
         string installed = Path.Join(iso.Root, "profiles", "installed");

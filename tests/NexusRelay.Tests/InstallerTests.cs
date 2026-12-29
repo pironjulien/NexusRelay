@@ -267,6 +267,7 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Contains($"## [{RelayPaths.Version}]", File.ReadAllText(Path.Join(Repo, "CHANGELOG.md")));
         var server = JsonNode.Parse(File.ReadAllText(Path.Join(Repo, "server.json")))!;
         Assert.Equal(RelayPaths.Version, server["version"]?.ToString());
+        Assert.Equal("https://julienpiron.fr/nexusrelay/", server["websiteUrl"]?.ToString());
         Assert.All(server["packages"]!.AsArray(), p => Assert.Contains($"/v{RelayPaths.Version}/", p!["identifier"]!.ToString()));
         Assert.Equal(RelayPaths.Version, JsonNode.Parse(File.ReadAllText(Path.Join(Repo, "mcpb", "manifest.json")))!["version"]?.ToString());
         foreach (string name in new[] { "plugin/skills/nexus-relay/SKILL.md", "plugin/codex/skills/nexus-relay/SKILL.md", "plugin/antigravity/skills/nexus-relay/SKILL.md" })
@@ -316,6 +317,9 @@ public sealed partial class InstallerTests : IDisposable
         string release = File.ReadAllText(Path.Join(Repo, ".github", "workflows", "release.yml"));
         foreach (string shipped in new[] { "'install.ps1'", "'get.ps1'", "'codex-projet'", "'claude-projet'", "'plugin/antigravity'", "'fr/plugin/antigravity'" })
             Assert.Contains(shipped, release);
+        // The registry has one job, NexusSystem's: a copy here failed on a version the registry already held.
+        Assert.Contains("mcp-registry: true", release);
+        Assert.DoesNotContain("mcp-publisher", release);
         Assert.Equal(RelayPaths.Version, Native.Run("--version").Out.Trim());
     }
 

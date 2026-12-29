@@ -48,16 +48,16 @@ public sealed class RegistrationTests : IDisposable
     }
 
     [Fact]
-    public void Native_commands_are_recognized_without_quotes_unless_needed()
+    public void Native_commands_are_recognized()
     {
         foreach (var (_, _, phase) in Registration.Events)
         {
             string command = Registration.Command(Exe, "codex", phase);
-            Assert.DoesNotContain("\"", command);  // no quotes unless the path needs them
+            Assert.Equal(2, command.Count(c => c == '"'));  // one string for cmd.exe, whatever the shell
             Assert.EndsWith(Registration.FailOpen("codex"), command, StringComparison.Ordinal);
             Assert.True(Registration.OurHandler(new JsonObject { ["command"] = command }));
         }
-        Assert.Equal("\"C:\\A B\\NexusRelay.exe\" --edit-guard codex --finish-tool" + Registration.FailOpen("codex"), Registration.Command(@"C:\A B\NexusRelay.exe", "codex", "--finish-tool"));
+        Assert.Equal("cmd.exe /d /v:on /c \"C:\\A^ B\\NexusRelay.exe --edit-guard codex --finish-tool" + Registration.FailOpen("codex"), Registration.Command(@"C:\A B\NexusRelay.exe", "codex", "--finish-tool"));
         string manifest = Path.Join(iso.Root, "plugin.json");
         Write(manifest, new JsonObject { ["name"] = "nexus-relay", ["hooks"] = NativeHooks() });
         Assert.All(Registration.Events, e => Assert.True(Registration.ManifestCarriesGuard(manifest, e.Event)));

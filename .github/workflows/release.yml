@@ -13,7 +13,6 @@
 #   become the release vX.Y.Z with the CHANGELOG section; then server.json (both bundles, with their SHA-256) goes to
 #   the MCP registry by GitHub OIDC (no token stored), and the one-line install is run from releases/latest.
 #   registry: only re-send a stable release's server.json.
-# The registry step stays here: the shared one fills a single package, this server lists two (x64 and arm64).
 # Actions and shared workflows pinned by commit SHA; Dependabot (github-actions) keeps them up to date.
 name: Release
 
@@ -159,55 +158,7 @@ jobs:
       # Promoted only once these workflows and every other check of the build's commit are green.
       required-workflows: test.yml codeql.yml scorecard.yml
       registry-only: ${{ inputs.registry }}
-      mcp-package: ''  # two packages: published by the registry job below
-
-  registry:
-    # server.json to the official MCP registry: both stable bundles (URL and SHA-256, checked against the attested
-    # SHA256SUMS.txt of the release). mcp-publisher pinned by version and SHA-256; GitHub OIDC login, no token stored.
-    needs: promote
-    if: always() && (needs.promote.outputs.tag != '' || inputs.registry != '')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      PUBLISHER_VERSION: v1.8.41
-      PUBLISHER_SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: server.json for this release
-        env:
-          TAG: ${{ inputs.registry || needs.promote.outputs.tag }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release tag: $TAG"; exit 1; }
-          base="https://github.com/${REPOSITORY}/releases/download/${TAG}"
-          sums=$(curl -fsSL --retry 5 "$base/SHA256SUMS.txt" | tr -d '\r')
-          jq --arg v "${TAG#v}" '.version = $v' server.json > server.release.json
-          for package in nexus-relay-win-x64.mcpb nexus-relay-win-arm64.mcpb; do
-            curl -fsSL --retry 5 -o "$package" "$base/$package"
-            sha=$(sha256sum "$package" | cut -d' ' -f1)
-            grep -qx "${sha}  ${package}" <<<"$sums" || { echo "$package differs from the attested SHA256SUMS.txt"; exit 1; }
-            jq --arg p "$package" --arg u "$base/$package" --arg s "$sha" \
-              '.packages |= map(if (.identifier | endswith("/" + $p)) then (.identifier = $u | .fileSha256 = $s) else . end)' \
-              server.release.json > server.next.json
-            mv server.next.json server.release.json
-          done
-          jq -e --arg b "$base/" '(.packages | length) == 2 and all(.packages[]; (.identifier | startswith($b)) and (.fileSha256 | test("^[0-9a-f]{64}$")))' \
-            server.release.json > /dev/null || { echo "server.json packages not all filled for $TAG"; exit 1; }
-          cat server.release.json
-      - name: Install mcp-publisher (pinned, checksum verified)
-        run: |
-          curl -fsSL -o mcp-publisher.tar.gz \
-            "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
-          echo "${PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum --strict -c
-          tar xzf mcp-publisher.tar.gz mcp-publisher
-      - run: ./mcp-publisher login github-oidc
-      - run: ./mcp-publisher publish server.release.json
+      mcp-registry: true  # server.json: both bundles
 
   install-from-release:
     # The one-line install exactly as the public runs it, no SDK, no Python: the development build just published

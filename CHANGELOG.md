@@ -35,7 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Codex wakes no longer stop when another program holds a delivery file for a moment, or when the PC is cut off while one is written.
 - A request to Codex whose sending was uncertain when its deadline passed is checked in Codex's journal, then expires and tells its sender. It
   stayed uncertain for good.
+- Codex's edit guard answers whichever shell Codex uses. Run by PowerShell, its hooks were all reported as failed and their answer was mixed
+  with other text, so that Codex could ignore the refusal of a reserved file. A profile path with a space no longer loses the trace either.
+- A request handed to Antigravity while it is signed out of Google is tried again after 20 seconds, then at growing intervals until it is signed
+  in or the request expires, and `track` and `status` say so. It was called stopped, and came back five minutes later. Each try that fails
+  leaves a conversation that Relay archives.
 - A review that cites a file whose name starts with a dot (`.mcp.json:5`) by a partial path is no longer marked as citing a missing file.
+
+### Changed
+- The MCP registry entry links to the product's page.
 
 ## [1.25.1] - 2026-12-28
 

@@ -101,6 +101,20 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
     /// <summary>A failed delivery is tried again after 20 s; an answer, which never expires, waits longer each time, up to five minutes.</summary>
     private bool TooSoon(RelayMessage message)
         => failures.TryGetValue(message.Id, out var failed) && Reservations.Now() - failed.At < (message.IsAnswer ? Math.Min(300, 20 * Math.Pow(1.618, failed.Count - 1)) : 20);
+    /// <summary>Antigravity signed out of Google: it still accepts a message, then the turn ends at once for lack of a model
+    /// (28/12/2026). Its Conversation API says nothing of it beforehand, and answers as usual meanwhile.</summary>
+    public const string SignedOutKind = "déconnecté de Google";
+    private const string NoModel = "plan model not specified";
+    /// <summary>True while the last delivery of this message met a signed-out Antigravity: nothing of it was done.</summary>
+    public static bool SignedOut(RelayBox box, RelayMessage message)
+        => message.To == "antigravity" && box.Events(message.Id).LastOrDefault(e => e["kind"]?.ToString() is "livré" or SignedOutKind)?["kind"]?.ToString() == SignedOutKind;
+    public static string SignedOutText => RelayPaths.Tr("Antigravity is signed out of Google: tried again until it is signed in", "Antigravity est déconnecté de Google : nouvel essai jusqu'à sa connexion");
+    /// <summary>Each try leaves a dead conversation to archive: after 20 s, then twice as long each time.</summary>
+    private static bool WaitsForSignIn(RelayBox box, RelayMessage message)
+    {
+        var tries = box.Events(message.Id).Where(e => e["kind"]?.ToString() == SignedOutKind).ToList();
+        return Reservations.Now() - (AppSessions.Epoch(tries[^1]["at"]?.ToString()) ?? 0) < 20 * Math.Pow(2, tries.Count - 1);
+    }
     public List<JsonObject> Step()
     {
         if (!recovered)
@@ -130,8 +144,10 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             // A stale request is expired, never delivered late into a new conversation.
             if (RelayExpiry.Reason(m, Reservations.Now()) is not null) { RelayExpiry.Expire(box, m); return false; }
             if (m.IsAnswer && TooSoon(m)) return false; // Its longer wait holds back no request of its topic.
-            if (m.Continuation is string prior && (box.HasEvent(m.Id, "livré") || AnswerReturn.NotYet(box, "antigravity", prior, Reservations.Now()) is not null)) return false;
-            return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && box.HasEvent(m.Id, "livré"));
+            bool signedOut = SignedOut(box, m), given = !signedOut && box.HasEvent(m.Id, "livré");
+            if (signedOut && WaitsForSignIn(box, m)) return false;
+            if (m.Continuation is string prior && (given || AnswerReturn.NotYet(box, "antigravity", prior, Reservations.Now()) is not null)) return false;
+            return box.ClaimOf(m.Id, Attempt(box, m)) is null && !(Attempt(box, m) == 1 && given);
         }).ToList();
         // What belongs to a known conversation never goes to a room; an information note about its request waits in its inbox.
         var pending = waiting.Where(m => m.OwedTo is null).GroupBy(m => (m.Topic, Folder: ProjectFolder.Place(box, m), RefusedBy: RefusedBy(box, m), m.Continuation, m.ContextFolder));
@@ -323,7 +339,18 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             if (message?.IsAnswer == true || message?.Continuation == conversation) { watched.Add((id, attempt)); continue; } // Never inspect the user's conversation.
             if (message is null || !CodexSpace.AcceptsCreated(message.Created) || RelayPaths.RelayHost() != "all" && message.Sender != RelayPaths.RelayHost()) continue;
             var turn = AppSessions.AntigravityError(conversation) ?? AppSessions.AntigravityTurn(conversation);
-            if (turn.Error is not null && (turn.At is null || turn.At >= since - 5)) { box.Event(id, "arrêt sur erreur", new() { ["conversation"] = conversation, ["reason"] = turn.Error, ["via"] = "sidecar" }); Journal.Note(message.Sender, "tour", "antigravity", "✗", null, turn.Error, id, "sidecar"); watched.Add((id, attempt)); }
+            if (turn.Error is null || turn.At < since - 5) continue;
+            if (turn.Error.Contains(NoModel, StringComparison.Ordinal))
+            {
+                // Said before the claim is freed, and once: a message already delivered is given again only for this reason.
+                if (!SignedOut(box, message))
+                {
+                    box.Event(id, SignedOutKind, new() { ["conversation"] = conversation, ["reason"] = turn.Error, ["via"] = "sidecar" });
+                    Journal.Note(message.Sender, "tour", "antigravity", "✗", null, turn.Error, id, "sidecar");
+                }
+                box.Release(id, attempt, "sidecar");
+            }
+            else { box.Event(id, "arrêt sur erreur", new() { ["conversation"] = conversation, ["reason"] = turn.Error, ["via"] = "sidecar" }); Journal.Note(message.Sender, "tour", "antigravity", "✗", null, turn.Error, id, "sidecar"); watched.Add((id, attempt)); }
         }
     }
     public static readonly TimeSpan IdleStep = TimeSpan.FromSeconds(5);

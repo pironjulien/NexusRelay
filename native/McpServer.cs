@@ -67,6 +67,7 @@ public sealed partial class McpServer
         ["livraison non reçue"] = "delivery not received",
         ["livraison ratée"] = "delivery failed",
         ["arrêt sur erreur"] = "stopped on error",
+        [NativeSidecar.SignedOutKind] = "signed out of Google",
     };
 
     /// <summary>A stored value in the user's language, for display only: storage and comparisons keep the stored form.</summary>
@@ -530,6 +531,7 @@ public sealed partial class McpServer
                 $"read at {readAt}, no reply (never woken again)",
                 $"lu le {readAt}, sans réponse (jamais resonné)");
         }
+        if (NativeSidecar.SignedOut(box, message)) return NativeSidecar.SignedOutText;
         if (message.Info)
             return RelayPaths.Tr("for information (nobody is woken)", "pour info (personne n'est réveillé)");
         if (InstalledApps.Absent().Contains(message.To)) return AbsentReason(message.To);
@@ -1688,7 +1690,7 @@ public sealed partial class McpServer
             agents["antigravity"]!["tidy"] = box.State("agy-tidy");
             agents["antigravity"]!["sidecar"] = RelayRuntime.SidecarHealth(box);
             agents["antigravity"]!["credits"] = AppSessions.AntigravityUsage(box);
-            agents["antigravity"]!["unavailable"] = AppSessions.AntigravityQuota(box);
+            agents["antigravity"]!["unavailable"] = AppSessions.AntigravityQuota(box) ?? (box.Unread("antigravity").Any(m => NativeSidecar.SignedOut(box, m)) ? NativeSidecar.SignedOutText : null);
         }
         Mark("antigravity");
         var host = RelayPaths.RelayHost();

@@ -4,7 +4,7 @@
   "title": "NexusRelay",
   "description": "Shared room for Claude, Codex and Antigravity on one Windows PC; each agent woken in its own app.",
   "version": "1.25.1",
-  "websiteUrl": "https://github.com/pironjulien/NexusRelay",
+  "websiteUrl": "https://julienpiron.fr/nexusrelay/",
   "icons": [
     {
       "src": "https://raw.githubusercontent.com/pironjulien/NexusRelay/main/plugin/antigravity/logo.png",
