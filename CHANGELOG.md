@@ -6,11 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.25.5] - 2026-12-30
+## [1.25.6] - 2026-12-30
 
 ### Fixed
 - An answer for a Codex conversation the relay had just let go of could get no reply from Codex's engine, and nothing more reached that
   conversation's queue until the engine restarted, up to ten minutes later. The relay now waits until the engine has closed it.
+- When a background worker of the relay starts failing, its health report always says since when.
 
 ## [1.25.4] - 2026-12-30
 
@@ -1681,8 +1682,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.5...HEAD
-[1.25.5]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...v1.25.5
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...HEAD
+[1.25.6]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...v1.25.6
 [1.25.4]: https://github.com/pironjulien/NexusRelay/compare/v1.25.3...v1.25.4
 [1.25.3]: https://github.com/pironjulien/NexusRelay/compare/v1.25.2...v1.25.3
 [1.25.2]: https://github.com/pironjulien/NexusRelay/compare/v1.25.1...v1.25.2

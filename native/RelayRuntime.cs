@@ -721,8 +721,11 @@ public sealed class RelayRuntime : IDisposable
             double age = awake() - at.Awake; ages[name] = Math.Round(age, 1);
             if (age > 420) { stuck.Add((JsonNode?)name); since[name] = Iso(at.Wall); }
         }
-        foreach (var (name, at) in errorSince) if (errors.ContainsKey(name)) since[name] ??= Iso(at);
-        var health = new JsonObject { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(errors.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
+        // The errors first, read once: their start is written before them, so none is ever shown without it. Read again further
+        // down, an error raised in between came without its start (30/12/2026, seen once on a busy machine).
+        var failing = errors.ToArray();
+        foreach (var (name, _) in failing) if (errorSince.TryGetValue(name, out double at)) since[name] ??= Iso(at);
+        var health = new JsonObject { ["ages_s"] = ages, ["missing"] = missing, ["stuck"] = stuck, ["errors"] = new JsonObject(failing.Select(e => new KeyValuePair<string, JsonNode?>(e.Key, JsonValue.Create(e.Value)))), ["since"] = since };
         if (!warnings.IsEmpty) health["warnings"] = new JsonObject(warnings.Select(w => new KeyValuePair<string, JsonNode?>(w.Key, JsonValue.Create(w.Value)))); // Never part of the verdict.
         return health;
     }
