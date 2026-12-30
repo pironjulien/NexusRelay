@@ -80,6 +80,25 @@ public sealed class CodexAppServer : IDisposable
         finally { pending.TryRemove(id, out _); }
     }
 
+    /// <summary>
+    /// Lets go of a thread (<c>thread/unsubscribe</c>) and waits until the engine says it is closed. Something queued there in
+    /// between is never answered, nor is anything asked of that thread's queue afterwards, until the server restarts (engine of
+    /// Codex 26.1218: 2 tries out of 32 on 30/12/2026, none out of 32 once closed). Other threads go on.
+    /// </summary>
+    public void Unsubscribe(string thread, TimeSpan? timeout = null)
+    {
+        using var closed = new ManualResetEventSlim();
+        void Heard(string method, JsonObject parameters) { if (method == "thread/closed" && parameters["threadId"]?.ToString() == thread) closed.Set(); }
+        Notified += Heard;
+        try
+        {
+            var reply = Request("thread/unsubscribe", new() { ["threadId"] = thread }, timeout);
+            if (reply["status"]?.ToString() == "unsubscribed" && !closed.Wait(ThreadCloseWait)) Console.Error.WriteLine($"codex thread {thread} released, not closed after {ThreadCloseWait.TotalSeconds:0} s");
+        }
+        finally { Notified -= Heard; }
+    }
+    private static readonly TimeSpan ThreadCloseWait = TimeSpan.FromSeconds(5);
+
     private void Send(JsonObject message)
     {
         string line = message.ToJsonString();

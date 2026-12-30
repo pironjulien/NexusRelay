@@ -27,7 +27,7 @@ public sealed class ProjectFolderTests : IDisposable
         codex.Handler = (method, p) => method switch
         {
             "config/read" => new() { ["config"] = new JsonObject { ["projects"] = engineTrusts ? new JsonObject { [one] = Trusted(), [two] = Trusted() } : new JsonObject() } },
-            "thread/unsubscribe" => new() { ["status"] = "unsubscribed" },
+            "thread/unsubscribe" => Released(p["threadId"]!.ToString()),
             _ => null,
         };
         AppAutomation.CodexServerFactory = () => codex.Connect();
@@ -38,6 +38,12 @@ public sealed class ProjectFolderTests : IDisposable
         codex.Dispose(); iso.Dispose();
     }
 
+    /// <summary>The engine says the thread is closed around its answer.</summary>
+    private JsonObject Released(string thread)
+    {
+        codex.Send(new JsonObject { ["method"] = "thread/closed", ["params"] = new JsonObject { ["threadId"] = thread } });
+        return new() { ["status"] = "unsubscribed" };
+    }
     private static JsonObject Trusted() => new() { ["trust_level"] = "trusted" };
     private string Folder(string name) => Directory.CreateDirectory(Path.Join(iso.Root, name)).FullName;
     private string Config => Path.Join(iso.CodexHome, "config.toml");

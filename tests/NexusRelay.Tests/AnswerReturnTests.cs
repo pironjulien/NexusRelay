@@ -658,7 +658,7 @@ public sealed class AnswerReturnTests : IDisposable
             Says(thread, "SPAWN"); Assert.Equal(thread, Asked("from the sub-agent").AskedBy);
             string fork = server.Request("thread/fork", new() { ["threadId"] = thread })["thread"]!["id"]!.ToString(); Assert.NotEqual(thread, fork);
 
-            server.Request("thread/unsubscribe", new() { ["threadId"] = thread });
+            server.Unsubscribe(thread);
             JsonArray Text(string text) => [new JsonObject { ["type"] = "text", ["text"] = text }];
             JsonArray List() => server.Request("thread/queue/list", new() { ["threadId"] = thread, ["limit"] = 100, ["cursor"] = null })["data"]!.AsArray();
             string entry = server.Request("thread/queue/add", new() { ["threadId"] = thread, ["input"] = Text("one"), ["clientUserMessageId"] = "nexus-relay-x" })["queuedSubmission"]!["id"]!.ToString();

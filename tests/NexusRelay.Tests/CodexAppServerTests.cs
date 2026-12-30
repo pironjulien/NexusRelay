@@ -96,6 +96,28 @@ public sealed class CodexAppServerTests : IDisposable
     }
 
     [Fact]
+    public void A_thread_let_go_is_used_again_only_once_the_engine_closed_it()
+    {
+        // 30/12/2026, the installed engine: an entry queued between the answer to thread/unsubscribe and thread/closed was never
+        // answered, and that thread's queue was dead until the server restarted.
+        fake.Handler = (method, _) => method == "thread/unsubscribe" ? new() { ["status"] = "unsubscribed" } : method == "thread/queue/list" ? new() { ["data"] = new JsonArray() } : null;
+        using var server = fake.Connect();
+        var next = Task.Run(() => { server.Unsubscribe("t-1"); server.Request("thread/queue/list", new() { ["threadId"] = "t-1" }); }, TestContext.Current.CancellationToken);
+        void Closed(string thread) => fake.Send(new JsonObject { ["method"] = "thread/closed", ["params"] = new JsonObject { ["threadId"] = thread } });
+        Assert.True(AppTransport.Wait(() => fake.Calls("thread/unsubscribe").Count == 1, 5));
+        Closed("t-2"); Thread.Sleep(300);
+        Assert.Empty(fake.Calls("thread/queue/list"));   // another thread closed
+        Closed("t-1");
+        Assert.True(next.Wait(5000, TestContext.Current.CancellationToken));
+        Assert.Single(fake.Calls("thread/queue/list"));
+
+        // Not held any more: nothing to wait for.
+        fake.Handler = (method, _) => method == "thread/unsubscribe" ? new() { ["status"] = "notLoaded" } : null;
+        var clock = System.Diagnostics.Stopwatch.StartNew(); server.Unsubscribe("t-1");
+        Assert.True(clock.ElapsedMilliseconds < 3000);
+    }
+
+    [Fact]
     public void A_stopped_server_fails_its_pending_request_instead_of_hanging()
     {
         fake.Handler = (method, _) => method == "turn/start" ? new JsonObject { ["__silent"] = true } : null;

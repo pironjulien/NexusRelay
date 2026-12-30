@@ -82,7 +82,7 @@ public static partial class AppAutomation
             foreach (string thread in CodexHeld.Keys.Where(t => !CodexTurns.Values.Contains(t) && !CodexRunning.Values.Contains(t)))
             {
                 CodexHeld.TryRemove(thread, out _); // Asked once: failing that, the idle server's stop frees it.
-                try { server.Request("thread/unsubscribe", new() { ["threadId"] = thread }, TimeSpan.FromSeconds(10)); released++; }
+                try { server.Unsubscribe(thread, TimeSpan.FromSeconds(10)); released++; }
                 catch (RelayError e) { Console.Error.WriteLine($"codex thread not released: {e.Message}"); }
             }
         }
