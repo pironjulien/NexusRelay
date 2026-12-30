@@ -316,6 +316,34 @@ public sealed class ReviewTests : IDisposable
     }
 
     [Fact]
+    public void Status_opens_a_ring_or_a_claim_again_only_once_it_was_written_again()
+    {
+        var box = iso.Box();
+        string Sent(string text) => Tool("send", new() { ["to"] = "antigravity", ["text"] = text, ["topic"] = "relus" }, "claude")["id"]!.ToString();
+        string[] Shown() => Tool("status", new(), "claude")["incidents"]!.AsArray().Select(i => i!["id"]!.ToString()).Order(StringComparer.Ordinal).ToArray();
+        string rung = Sent("Sonnée"), claimed = Sent("Livrée"), pending = Sent("En cours de livraison");
+        box.SetRingState(rung, new() { ["status"] = "handed" });
+        Assert.True(box.Claim(claimed, 1, "sidecar")); box.SetClaim(claimed, 1, "sidecar", "delivered");
+        Assert.True(box.Claim(pending, 1, "sidecar")); box.SetClaim(pending, 1, "sidecar", "submitting");
+        Assert.Empty(Shown());
+
+        // Other contents under the same dates: seen only if the files were opened again.
+        string ring = Path.Join(box.Root, "rings", rung + ".json"), claim = box.ClaimPath(claimed, 1), folder = Path.GetDirectoryName(claim)!;
+        DateTime ringAt = File.GetLastWriteTimeUtc(ring), folderAt = Directory.GetLastWriteTimeUtc(folder);
+        File.WriteAllText(ring, """{"incident":"Unread after three wakes"}"""); File.SetLastWriteTimeUtc(ring, ringAt);
+        File.WriteAllText(claim, """{"phase":"uncertain"}"""); Directory.SetLastWriteTimeUtc(folder, folderAt);
+        Assert.Empty(Shown());
+
+        // Written by the relay, they are; a delivery under way is read each time (its process may have ended).
+        box.SetRingState(rung, new() { ["incident"] = "Unread after three wakes", ["incident_at"] = RelayBox.NowIso() });
+        var submitting = RelayBox.ReadJson(box.ClaimPath(pending, 1))!; submitting["pid"] = int.MaxValue;
+        string under = box.ClaimPath(pending, 1); var underAt = Directory.GetLastWriteTimeUtc(Path.GetDirectoryName(under)!);
+        File.WriteAllText(under, submitting.ToJsonString()); Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(under)!, underAt);
+        Assert.Equal(new[] { rung, pending }.Order(StringComparer.Ordinal), Shown());
+        Assert.Equal(new[] { rung, pending }.Order(StringComparer.Ordinal), Shown());   // an incident stays shown
+    }
+
+    [Fact]
     public void Wakes_in_a_row_stop_short_of_Claude_Codes_cap_and_leave_the_answers_in_the_inbox()
     {
         // Claude Code 2.1.333: after eight stop-hook continuations in a row without a tool call, the next wake is dropped,

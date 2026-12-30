@@ -1429,12 +1429,8 @@ public sealed partial class McpServer
     }
     private static JsonArray Incidents(RelayBox box)
     {
-        var found = new Dictionary<string, string>();
-        // A file last written before the oldest incident still shown cannot hold one: it is not even opened (700 rings and
-        // 270 claims were read at each status).
-        var since = DateTime.UtcNow.AddSeconds(-IncidentKeepSeconds);
-        foreach (var (id, ring) in box.RingStates(since)) if (ring["incident"]?.ToString() is string reason) found[id] = reason;
-        foreach (var (id, _, claim) in box.AllClaims(writtenSince: since)) if (RelayBox.ClaimLabel(claim) == "uncertain") found.TryAdd(id, claim["reason"]?.ToString() ?? "Delivery uncertain; never replayed");
+        // A file last written before the oldest incident still shown cannot hold one.
+        var found = box.IncidentReasons(DateTime.UtcNow.AddSeconds(-IncidentKeepSeconds));
         bool Active(RelayMessage? message)
         {
             if (message is null) return false;

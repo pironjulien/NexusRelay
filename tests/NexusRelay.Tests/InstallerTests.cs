@@ -1019,17 +1019,23 @@ public sealed partial class InstallerTests : IDisposable
         Install(Package("one", "1"), run);
         string root = Path.Join(LocalAppData, "NexusRelay"), app = Path.Join(root, "app"), script = Path.Join(app, "get.ps1"), before = File.ReadAllText(script);
         string next = Package("two", "2"); File.AppendAllText(Path.Join(next, "get.ps1"), "# two\n");
+        // Copied after get.ps1: long enough to copy for the watch below to take it (30/12/2026: missed on a quick copy, the
+        // watch then waited for ever).
+        Directory.CreateDirectory(Path.Join(next, "zz"));
+        using (var slow = File.Create(Path.Join(next, "zz", "slow.bin"))) slow.SetLength(holdNew ? 256L << 20 : 1);
+        bool installed = false;
         FileStream Hold()
         {
             if (!holdNew) return new(Path.Join(app, "bin", "release.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
             string copied = Path.Join($"{app}.new-{Environment.ProcessId}", "get.ps1");
-            for (; ; Thread.Sleep(1))
+            for (; ; Thread.Yield())
                 try { return new(copied, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-                catch (IOException) when (!TestContext.Current.CancellationToken.IsCancellationRequested) { /* Not copied yet. */ }
+                catch (IOException) when (!Volatile.Read(ref installed)) { /* Not copied yet. */ }
         }
         var holding = Task.Run(Hold, TestContext.Current.CancellationToken);
         if (!holdNew) await holding;
         var failure = Record.Exception(() => new Installer(new Installer.Options { Source = next, Mirror = true, Port = Port }, run.Host()).Run());
+        Volatile.Write(ref installed, true);
         using (await holding) Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Equal(before, File.ReadAllText(script));
         Assert.Equal("1", File.ReadAllText(Path.Join(app, "bin", "release.txt")));

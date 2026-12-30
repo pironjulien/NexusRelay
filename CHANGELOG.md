@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.4] - 2026-12-30
+
+### Fixed
+- `status()` no longer takes one to three seconds after a quiet half hour: to look for incidents, it opened again every wake and delivery
+  file of the last three days. It now opens only those written since its last look.
+
 ## [1.25.3] - 2026-12-29
 
 ### Fixed
@@ -1669,7 +1675,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.3...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...HEAD
+[1.25.4]: https://github.com/pironjulien/NexusRelay/compare/v1.25.3...v1.25.4
 [1.25.3]: https://github.com/pironjulien/NexusRelay/compare/v1.25.2...v1.25.3
 [1.25.2]: https://github.com/pironjulien/NexusRelay/compare/v1.25.1...v1.25.2
 [1.25.1]: https://github.com/pironjulien/NexusRelay/compare/v1.25.0...v1.25.1

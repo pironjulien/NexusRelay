@@ -1074,6 +1074,51 @@ public sealed partial class RelayBox
         return all;
     }
 
+    // What the last pass found settled, per mailbox: a file or a folder and the date it had. Every write is a rename, which
+    // dates the ring file and the claim's folder: the same date is the same content.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyDictionary<string, DateTime>> SettledFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Messages whose wakes ended in an incident or whose delivery is uncertain, among the rings and the claims
+    /// written since then. What holds neither is not opened again until it is written again: after half an hour idle,
+    /// opening some 230 small files took status one to three seconds (30/12/2026).</summary>
+    public Dictionary<string, string> IncidentReasons(DateTime since)
+    {
+        var found = new Dictionary<string, string>();
+        var known = SettledFiles.GetValueOrDefault(Root);
+        var settled = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        // The date is read before the content: a write in between is seen at the next pass.
+        bool Settled(string path, DateTime written)
+        {
+            if (known is null || !known.TryGetValue(path, out var then) || then != written) return false;
+            settled[path] = written;
+            return true;
+        }
+        string rings = Path.Join(Root, "rings"), claims = Path.Join(Root, "claims");
+        foreach (string path in Directory.Exists(rings) ? Directory.EnumerateFiles(rings, "*.json").OrderBy(Path.GetFileName, StringComparer.Ordinal) : Enumerable.Empty<string>())
+        {
+            var written = File.GetLastWriteTimeUtc(path);
+            if (written < since || Settled(path, written) || ReadJson(path) is not { } ring) continue;
+            if (ring["incident"]?.ToString() is string reason) found[Path.GetFileNameWithoutExtension(path)] = reason;
+            else settled[path] = written;
+        }
+        foreach (string folder in Directory.Exists(claims) ? Directory.EnumerateDirectories(claims).OrderBy(Path.GetFileName, StringComparer.Ordinal) : Enumerable.Empty<string>())
+        {
+            var written = Directory.GetLastWriteTimeUtc(folder);
+            if (written < since || Settled(folder, written)) continue;
+            string id = Path.GetFileName(folder);
+            bool over = true;
+            foreach (var (_, claim) in Claims(id))
+            {
+                // Claimed or being submitted: its outcome depends on a process that may end at any moment without writing.
+                if (claim["phase"]?.ToString() is null or "claimed" or "submitting" or "uncertain") over = false;
+                if (ClaimLabel(claim) == "uncertain") found.TryAdd(id, claim["reason"]?.ToString() ?? "Delivery uncertain; never replayed");
+            }
+            if (over) settled[folder] = written;
+        }
+        SettledFiles[Root] = settled;
+        return found;
+    }
+
     // --- Salon Markdown rendering
     public string Render(string topic)
     {
