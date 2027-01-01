@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] - 2027-01-01
+
+### Fixed
+- A long `wait_reply` is no longer cut off in Codex after 5 minutes, nor in Antigravity after 3, although up to 10 are promised: both are now
+  told to wait 11 minutes for the relay. A delay you set yourself (`tool_timeout_sec`, `timeoutSeconds`) is kept.
+- Antigravity, woken by a message, was told to use a server called `nexus-relay`, while the app knows it as `nexus-relay_nexus-relay`: it
+  first looked for the tools where there are none. The message now gives the exact calls, under the name this PC uses.
+- Each Codex conversation now holds its own reservations, as Claude's do. Another Codex conversation could edit the files one had reserved,
+  and end its reservation with a `release()` without an id. A conversation and its sub-agents share theirs.
+  An archived conversation that forgot `release()` no longer holds files whose work is all committed.
+- A commit refused because another conversation of the same agent reserved the file now says how to end that reservation once the
+  conversation is over, as a refused edit does.
+
+### Changed
+- At the end of a Claude turn, the background wait for answers no longer reads the conversation file again for up to ten seconds when the file
+  already holds the whole turn and no background work is left.
+
 ## [1.25.10] - 2027-01-01
 
 ### Fixed
@@ -1716,7 +1733,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.10...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.26.0...HEAD
+[1.26.0]: https://github.com/pironjulien/NexusRelay/compare/v1.25.10...v1.26.0
 [1.25.10]: https://github.com/pironjulien/NexusRelay/compare/v1.25.9...v1.25.10
 [1.25.9]: https://github.com/pironjulien/NexusRelay/compare/v1.25.8...v1.25.9
 [1.25.8]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...v1.25.8

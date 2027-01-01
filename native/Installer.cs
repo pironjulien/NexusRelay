@@ -637,6 +637,7 @@ public sealed class Installer
 
     // ------------------------------------------------------------------------------------------------- Antigravity
 
+    private const string AntigravityDelay = "timeoutSeconds";
     /// <summary>Antigravity: plugin ~\.gemini\config\plugins\nexus-relay (MCP server by URL, skill, permanent sidecar
     /// "nexus-relay/relay"), its activation in config.json, in the Antigravity project "NexusRelay". Returns the line
     /// given to the clients' report ("" when Antigravity is outside the scope or absent).</summary>
@@ -654,6 +655,8 @@ public sealed class Installer
             return "";
         }
         string plugin = Path.Join(agyRoot, "plugins", "nexus-relay");
+        // Read before the plugin's own file is copied over it: the delay a user chose is kept.
+        var delay = ((InstallFiles.ReadObject(Path.Join(plugin, "mcp_config.json"))?["mcpServers"] as JsonObject)?[Registration.Name] as JsonObject)?[AntigravityDelay]?.DeepClone();
         int copied = CopyChanged(Path.Join(source, "plugin", "antigravity"), plugin);
         if (french && Directory.Exists(Path.Join(source, "fr", "plugin", "antigravity")))
             copied += CopyChanged(Path.Join(source, "fr", "plugin", "antigravity"), plugin);  // French copy on top
@@ -672,6 +675,7 @@ public sealed class Installer
                 {
                     ["serverUrl"] = $"http://127.0.0.1:{options.Port.ToString(CultureInfo.InvariantCulture)}/mcp?agent=antigravity",
                     ["headers"] = new JsonObject { ["Authorization"] = $"Bearer {token}" },
+                    [AntigravityDelay] = delay ?? McpServer.ClientTimeoutSeconds,
                 },
             },
         };

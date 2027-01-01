@@ -91,16 +91,15 @@ public static partial class HostRewake
             bool Superseded() => RelayBox.ReadJson(lease) is { } current ? current["turn"]?.ToString() != turn : !File.Exists(lease);
 
             // The transcript is written asynchronously: the last sends of the turn may land a moment after Stop.
-            // Kept: Claude Code 2.1.331 and later make Claude Desktop write the last reply before Stop hooks run (the
-            // workstation runs 2.1.345 on 13/12/2026), but no minimum Claude Code version is required. Measured on
-            // 2.1.330 (26 isolated SDK turns, a tool call then a final reply, 28/11/2026): the transcript already held
-            // both when the hook started, which proves nothing for older desktop apps or under load.
+            // Read again for a while, unless this very turn shows that there is nothing more to come (Settled): always so for
+            // a conversation alone on 2.1.358, not promised by older versions.
+            bool settled = Settled(entry, transcript);
             var (sent, seen) = Conversation(transcript);
             seen.UnionWith(delivered);
             var pending = Pending(box, me, sent, seen, session);
             // Absent from the transcript: sent in the last moments, or by a sub-agent, which has its own.
             bool Own(RelayMessage ask) => sent.Contains(ask.Id);
-            for (int i = 0; i < 10 && !pending.Any(Own) && box.PostedSince(me, Reservations.Now() - 60); i++)
+            for (int i = 0; i < 10 && !settled && !pending.Any(Own) && box.PostedSince(me, Reservations.Now() - 60); i++)
             {
                 Thread.Sleep(1000);
                 (sent, seen) = Conversation(transcript);
@@ -175,6 +174,27 @@ public static partial class HostRewake
             if (agent is not null) Journal.Note(agent, "await_replies", null, "✗", null, e.GetType().Name);
             return 0;
         }
+    }
+
+    /// <summary>Whether the transcript already holds the whole turn: its last row is the reply Claude Code gives the hook
+    /// (last_assistant_message), the rows before it are then written too, and no background work is left that could still send.
+    /// Measured on 2.1.358 (01/01/2027, 61 isolated turns, under load, with 200 KB results and with sub-agents): always written
+    /// when the hook starts; a sub-agent in the background is listed. A version that says neither is read again as before.</summary>
+    public static bool Settled(JsonObject stop, string transcript)
+    {
+        if (stop["background_tasks"] is not JsonArray { Count: 0 } || stop["last_assistant_message"] is not JsonValue said || !said.TryGetValue(out string? reply) || reply.Length == 0 || !File.Exists(transcript))
+            return false;
+        using var stream = new FileStream(transcript, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        stream.Seek(Math.Max(0, stream.Length - 1024 * 1024), SeekOrigin.Begin);   // the last rows only
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        JsonObject? last = null;
+        while (reader.ReadLine() is string line)
+        {
+            try { if (JsonNode.Parse(line) is JsonObject row && row["type"]?.ToString() is "user" or "assistant") last = row; }
+            catch (System.Text.Json.JsonException) { /* Cut by the window, or being written. */ }
+        }
+        return last?["type"]?.ToString() == "assistant" && last["message"]?["content"] is JsonArray content
+            && string.Concat(content.OfType<JsonObject>().Where(p => p["type"]?.ToString() == "text").Select(p => p["text"]?.ToString())) == reply;
     }
 
     /// <summary>Ids returned by the relay's send tool in this conversation, and the messages the conversation was shown

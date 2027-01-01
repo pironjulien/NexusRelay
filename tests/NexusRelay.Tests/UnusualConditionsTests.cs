@@ -237,6 +237,36 @@ public sealed class UnusualConditionsTests : IDisposable
         Assert.Equal("Antigravity quota: 3% left (Gemini)", reason);
         Assert.Equal("quota", Journal.Cause(reason));
         var info = box.Post("claude", "antigravity", "Context", "langue", info: true);
-        Assert.DoesNotMatch("réponse|Serveur", NativeSidecar.Prompt([info]));
+        Assert.DoesNotMatch("réponse|Serveur|Appels", NativeSidecar.Prompt([info]));
+    }
+
+    /// <summary>Antigravity names a plugin's server "plugin_server"; told "nexus-relay", it looked for the tools in a folder
+    /// that is not there (01/01/2027: 51 calls under the short name, 367 under the right one).</summary>
+    [Fact]
+    public void A_wake_gives_Antigravity_the_calls_under_the_name_it_knows_the_server_by()
+    {
+        iso.Set("NEXUS_RELAY_LANG", "en");
+        var box = iso.Box();
+        RelayMessage ask = box.Post("claude", "antigravity", "Question", "noms"), info = box.Post("claude", "antigravity", "Context", "noms", info: true);
+        string prompt = NativeSidecar.Prompt([ask, info]);
+        foreach (string call in new[]
+        {
+            $$"""ToolName="read", Arguments={"id":"{{ask.Id}}"})""", $$"""ToolName="read", Arguments={"id":"{{info.Id}}"})""",
+            $$"""ToolName="reply", Arguments={"id":"{{ask.Id}}","text":"…","state":"done"})""", $$"""ToolName="progress", Arguments={"id":"{{ask.Id}}","note":"…"})""",
+        }) Assert.Contains("call_mcp_tool(ServerName=\"nexus-relay_nexus-relay\", " + call, prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"reply\"", NativeSidecar.Prompt([info]), StringComparison.Ordinal);   // nothing to answer
+        // Two requests in one wake: a reply for each, or the second, read too, would be left without one.
+        var second = box.Post("claude", "antigravity", "Other question", "noms");
+        string both = NativeSidecar.Prompt([ask, second]);
+        foreach (string id in new[] { ask.Id, second.Id })
+            foreach (string tool in new[] { "reply", "progress" }) Assert.Contains($$"""ToolName="{{tool}}", Arguments={"id":"{{id}}",""", both, StringComparison.Ordinal);
+
+        // Declared in the global file only: the short name. With the plugin too, the plugin's.
+        string config = Path.Join(iso.Gemini, "config"), plugin = Path.Join(config, "plugins", "nexus-relay");
+        Directory.CreateDirectory(plugin);
+        File.WriteAllText(Path.Join(config, "mcp_config.json"), """{"mcpServers":{"nexus-relay":{"serverUrl":"http://127.0.0.1:16181/mcp"}}}""");
+        Assert.Contains("ServerName=\"nexus-relay\"", NativeSidecar.Prompt([ask]), StringComparison.Ordinal);
+        File.Copy(Path.Join(config, "mcp_config.json"), Path.Join(plugin, "mcp_config.json"));
+        Assert.Contains("ServerName=\"nexus-relay_nexus-relay\"", NativeSidecar.Prompt([ask]), StringComparison.Ordinal);
     }
 }

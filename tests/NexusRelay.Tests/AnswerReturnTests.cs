@@ -544,6 +544,28 @@ public sealed class AnswerReturnTests : IDisposable
         var woken = Native.Run(["--await-replies", "claude"], Stop("conv-a", transcript)); Assert.Equal(2, woken.Code); Assert.Contains("Left over", woken.Err);
     }
 
+    /// <summary>The Stop hook reads the transcript again for ten seconds, in case it is late: not when it already holds the reply
+    /// Claude Code says it ended on, unless a sub-agent still works.</summary>
+    [Theory]
+    [InlineData("Done.", "", false)]
+    [InlineData("Done.", "subagent", true)]
+    [InlineData("Another reply, not written yet.", "", true)]
+    [InlineData(null, "", true)]
+    public void A_finished_turn_is_read_once(string? said, string working, bool waits)
+    {
+        Ask("claude", "conv-b", "codex");   // another conversation's, a moment ago
+        string transcript = Transcript("parent");
+        File.AppendAllText(transcript, """{"parentUuid":"x","type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}""" + "\n");
+        var stop = new JsonObject { ["session_id"] = "conv-a", ["transcript_path"] = transcript, ["background_tasks"] = new JsonArray() };
+        if (said is not null) stop["last_assistant_message"] = said;
+        if (working.Length > 0) stop["background_tasks"]!.AsArray().Add((JsonNode)new JsonObject { ["type"] = working, ["status"] = "running" });
+        var hook = Task.Run(() => Native.Run(["--await-replies", "claude"], stop.ToJsonString()));
+        Assert.Equal(waits, !hook.Wait(5000, TestContext.Current.CancellationToken));
+        if (!waits) { Assert.Equal((0, ""), (hook.Result.Code, hook.Result.Err)); return; }
+        var ask = Ask("claude", "conv-a", "codex"); Aged(Reply(ask, "Sent meanwhile"), 61);   // what the sub-agent, or a late transcript, brings
+        Assert.True(hook.Wait(20_000, TestContext.Current.CancellationToken)); Assert.Equal(2, hook.Result.Code); Assert.Contains("Sent meanwhile", hook.Result.Err);
+    }
+
     [Fact]
     public void A_claude_sub_agent_does_not_swallow_what_another_one_asked()
     {

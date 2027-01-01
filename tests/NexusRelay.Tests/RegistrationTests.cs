@@ -322,6 +322,7 @@ public sealed class RegistrationTests : IDisposable
         var entry = (TomlTable)servers["nexus-relay"];
         Assert.Equal("http://127.0.0.1:16181/mcp?agent=codex", entry["url"]);
         Assert.Equal("NEXUS_MCP_TOKEN", entry["bearer_token_env_var"]);
+        Assert.Equal((long)McpServer.ClientTimeoutSeconds, entry["tool_timeout_sec"]);
         Assert.Equal("y", ((TomlTable)servers["autre"])["command"]);
         Assert.Equal("already declared", Registration.Codex(home, 16181, Backups));
         Assert.StartsWith("declared in", Registration.Codex(home, 16999, Backups));  // port changed: replaced in place
@@ -330,16 +331,38 @@ public sealed class RegistrationTests : IDisposable
         Assert.NotEmpty(Directory.EnumerateFiles(Backups));
     }
 
+    /// <summary>Codex gives up a tool call after 300 s and Antigravity after 180 s unless told otherwise: wait_reply waits up to 600 s.</summary>
+    [Fact]
+    public void The_plugin_gives_wait_reply_the_time_it_promises()
+    {
+        JsonNode Declared(string file) => JsonNode.Parse(File.ReadAllText(Path.Join(Paths.Repo(), "plugin", file)))!["mcpServers"]!["nexus-relay"]!;
+        foreach (var declared in new[] { Declared(".codex-mcp.json")["tool_timeout_sec"], Declared("antigravity/mcp_config.json")["timeoutSeconds"] })
+        {
+            Assert.True(declared!.GetValue<int>() > McpServer.WaitMaxSeconds);
+            Assert.Equal(McpServer.ClientTimeoutSeconds, declared.GetValue<int>());
+        }
+    }
+
     [Fact]
     public void Codex_entry_updated_without_losing_any_other_setting()
     {
         string config = Path.Join(codex, "config.toml");
-        const string rest = "enabled = false\nstartup_timeout_sec = 30\n\n[mcp_servers.nexus-relay.tools.send]\napproval_mode = \"approve\"\n\n[[skills.config]]\npath = \"a\"\n\n[features] # mine\nx = true\n\n[tui]\ny = 1\n";
+        const string rest = "enabled = false\nstartup_timeout_sec = 30\ntool_timeout_sec = 120\n\n[mcp_servers.nexus-relay.tools.send]\napproval_mode = \"approve\"\n\n[[skills.config]]\npath = \"a\"\n\n[features] # mine\nx = true\n\n[tui]\ny = 1\n";
         string Entry(int port) => $"[mcp_servers.nexus-relay] # relay\nurl = \"http://127.0.0.1:{port}/mcp?agent=codex\"\nbearer_token_env_var = \"NEXUS_MCP_TOKEN\"\n";
         Write(config, Entry(16181) + rest);
         Assert.Equal("already declared", Registration.Codex(home, 16181, Backups));
         Assert.StartsWith("declared in", Registration.Codex(home, 16999, Backups));
         Assert.Equal(Entry(16999) + rest, File.ReadAllText(config));
+
+        // An entry of an earlier version has no tool timeout: added, and nothing else changes.
+        string old = rest.Replace("tool_timeout_sec = 120\n", "", StringComparison.Ordinal);
+        Write(config, Entry(16181) + old);
+        Assert.StartsWith("declared in", Registration.Codex(home, 16181, Backups));
+        Assert.Equal(Entry(16181) + $"tool_timeout_sec = {McpServer.ClientTimeoutSeconds}\n" + old, File.ReadAllText(config));
+        string inline = "mcp_servers.nexus-relay = { url = \"http://127.0.0.1:16181/mcp?agent=codex\", bearer_token_env_var = \"NEXUS_MCP_TOKEN\" }\n";
+        Write(config, inline);
+        Assert.Equal("already declared", Registration.Codex(home, 16181, Backups));   // works as before, left as it is
+        Assert.Equal(inline, File.ReadAllText(config));
 
         // Our keys written in a form that is not edited line by line: said, and the file is left as it was.
         string quoted = Entry(16181).Replace("url =", "\"url\" =", StringComparison.Ordinal) + rest;

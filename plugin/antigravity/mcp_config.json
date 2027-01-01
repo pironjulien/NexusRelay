@@ -7,7 +7,8 @@
         "/c",
         "${PLUGIN_ROOT}\\scripts\\start.cmd",
         "http://127.0.0.1:16181/mcp?agent=antigravity"
-      ]
+      ],
+      "timeoutSeconds": 660
     }
   }
 }

@@ -302,11 +302,21 @@ public static partial class Reservations
             $"cette conversation est fermée, mais les fichiers réservés ne sont pas tous identiques au dernier commit (ou c'est invérifiable) : regarde d'abord ce travail, puis {release}{(sameAgent ? "" : ", à la demande de l'utilisateur")}");
     }
 
-    /// <summary>Whether the Claude conversation that made this explicit reservation has no process left. Only a conversation
-    /// seen in Claude Code's registry when it reserved can be missed there; Codex's and Antigravity's keep their duration.</summary>
+    /// <summary>Whether the conversation that made this explicit reservation is over. Claude: it has no process left; only one
+    /// seen in Claude Code's registry when it reserved can be missed there. Codex: it is archived, as the relay does with its own
+    /// finished chats. Otherwise, and for Antigravity, the reservation keeps its duration.</summary>
     private static bool Ended(JsonObject held)
-        => held["agent"]?.ToString() == "claude" && !IsAutomatic(held) && AppTransport.Truth(held["registered"])
-            && held["session"]?.ToString() is string session && ClaudeInbox.Open(session) == false;
+        => !IsAutomatic(held) && held["session"]?.ToString() is string session && held["agent"]?.ToString() switch
+        {
+            "claude" => AppTransport.Truth(held["registered"]) && ClaudeInbox.Open(session) == false,
+            "codex" => CodexArchived(session),
+            _ => false,
+        };
+    private static bool CodexArchived(string session)
+    {
+        try { return AppSessions.CodexChats().Any(c => c.Id == session && c.Archived); }
+        catch (RelayError) { return false; } // Not readable: nothing says it is over.
+    }
 
     /// <summary>What the checks of one conflict may take in all: the edit hooks are cut after 15 s, and the edit would pass.</summary>
     private const double EndedCheckSeconds = 4;

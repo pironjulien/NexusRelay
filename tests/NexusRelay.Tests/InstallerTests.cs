@@ -773,6 +773,7 @@ public sealed partial class InstallerTests : IDisposable
         var mcp = JsonNode.Parse(File.ReadAllText(Path.Join(plugin, "mcp_config.json")))!["mcpServers"]!["nexus-relay"]!;
         Assert.Equal($"http://127.0.0.1:{Port}/mcp?agent=antigravity", mcp["serverUrl"]!.ToString());
         Assert.Equal("Bearer " + new string('c', 64), mcp["headers"]!["Authorization"]!.ToString());
+        Assert.Equal(McpServer.ClientTimeoutSeconds, mcp["timeoutSeconds"]!.GetValue<int>());
         var sidecar = JsonNode.Parse(File.ReadAllText(Path.Join(plugin, "sidecars", "relay", "sidecar.json")))!;
         Assert.Equal(exe, sidecar["command"]!.ToString());
         Assert.Equal(["--sidecar"], sidecar["args"]!.AsArray().Select(a => a!.ToString()));
@@ -782,9 +783,12 @@ public sealed partial class InstallerTests : IDisposable
         Assert.Equal(project["id"]!.ToString(), config["sidecars"]!["nexus-relay/relay"]!["projectId"]!.ToString());
 
         // Run again: nothing changes, the task is left as is, no extra engine folder.
-        string specText = File.ReadAllText(SpecPath);
+        // But for the delay a user chose, which is kept.
+        string specText = File.ReadAllText(SpecPath), declared = Path.Join(plugin, "mcp_config.json"), chosen = File.ReadAllText(declared).Replace($"{McpServer.ClientTimeoutSeconds}", "-1", StringComparison.Ordinal);
+        File.WriteAllText(declared, chosen);
         run.Tasks.Log.Clear();
         Install(package, run);
+        Assert.Equal(-1, JsonNode.Parse(File.ReadAllText(declared))!["mcpServers"]!["nexus-relay"]!["timeoutSeconds"]!.GetValue<int>());
         Assert.Equal(specText, File.ReadAllText(SpecPath));
         Assert.Empty(run.Tasks.Log);
         Assert.Equal([key], Directory.EnumerateDirectories(Versions).Select(Path.GetFileName));

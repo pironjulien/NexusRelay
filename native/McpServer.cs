@@ -15,6 +15,8 @@ public sealed partial class McpServer
     public static RelayRuntime? Runtime { get; private set; }
     public static bool RestartPending { get; private set; }
     public const int WaitMaxSeconds = 600;
+    /// <summary>The tool timeout declared to Codex (300 s by default) and Antigravity (180 s by default): longer than any wait_reply.</summary>
+    public const int ClientTimeoutSeconds = WaitMaxSeconds + 60;
     public const int PreviewLength = 309;
     public const int ProgressMax = 500;
     public const int SummaryAnsweredLimit = 6;
@@ -772,7 +774,8 @@ public sealed partial class McpServer
 
     private static JsonObject ExecuteTool(string toolName, JsonObject args, string me, RelayBox box, JsonNode? meta, string[] caller)
     {
-        string? session = toolName is "reserve" or "release" ? ToolCaller.SessionOf(box, meta) : null;
+        // Codex: the same id as its edit hook's session_id and its shells' CODEX_SESSION_ID, which a conversation shares with its sub-agents.
+        string? session = toolName is "reserve" or "release" ? me == "codex" ? caller.FirstOrDefault() : ToolCaller.SessionOf(box, meta) : null;
         return toolName switch
         {
             "send" => ToolSend(args, me, box, meta, caller),

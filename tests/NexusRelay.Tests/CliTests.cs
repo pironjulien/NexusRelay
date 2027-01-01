@@ -165,6 +165,39 @@ public sealed class CliTests : IDisposable
         Assert.Equal([left], Call("conv-b", "release", new() { ["id"] = left })["released"]!.AsArray().Select(r => r!.ToString()));
     }
 
+    /// <summary>The Codex app speaks MCP 2026-07-28, without a session: what tells its conversations apart is the _meta of each call.</summary>
+    [Fact]
+    public void Two_conversations_of_the_Codex_app_share_no_session_and_hold_their_own_requests_and_reservations()
+    {
+        string target = Path.Join(iso.Root, "produit", "a.cs");
+        var box = iso.Box();
+        using var daemon = new Daemon(env: new Dictionary<string, string?> { ["NEXUS_RELAY_HOST"] = "all" });
+        JsonNode Call(string thread, string root, string tool, JsonObject args)
+        {
+            var body = new JsonObject
+            {
+                ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
+                ["params"] = new JsonObject { ["name"] = tool, ["arguments"] = args, ["_meta"] = new JsonObject { [StatelessMcp.MetaVersion] = StatelessMcp.Version, ["threadId"] = thread, ["sessionId"] = root } },
+            };
+            using var response = daemon.Post("codex", body, headers: new Dictionary<string, string> { ["MCP-Protocol-Version"] = StatelessMcp.Version, ["Mcp-Method"] = "tools/call", ["Mcp-Name"] = tool });
+            return JsonNode.Parse(response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult())!["result"]!["content"]![0]!["text"] is { } text ? JsonNode.Parse(text.ToString())! : throw new InvalidOperationException(tool);
+        }
+        string Edit(string session) => Native.Run(["--edit-guard", "codex"], new JsonObject { ["session_id"] = session, ["tool_use_id"] = "patch", ["tool_name"] = "apply_patch", ["tool_input"] = new JsonObject { ["command"] = $"*** Update File: {target}" } }.ToJsonString()).Out;
+        JsonObject Paths(string reason) => new() { ["paths"] = new JsonArray(target), ["reason"] = reason };
+
+        string asked = Call("t-child", "t-a", "send", new() { ["to"] = "claude", ["text"] = "Question", ["topic"] = "sans-session" })["id"]!.ToString();
+        Assert.Equal("t-a", box.Get(asked)!.AskedBy);
+        var answer = box.Post("claude", "codex", "Réponse", "sans-session", replyTo: asked, extra: new() { ["asked_by"] = "t-a" });
+        Assert.Empty(Call("t-b", "t-b", "inbox", new())["unread"]!.AsArray()); Assert.False(box.IsRead(answer));
+
+        string held = Call("t-a", "t-a", "reserve", Paths("travail de A"))["id"]!.ToString();
+        Assert.Contains("deny", Edit("t-b"));
+        Assert.DoesNotContain("deny", Edit("t-a"));   // also its sub-agents': their hooks give the conversation's id
+        Assert.Equal("error", Call("t-b", "t-b", "reserve", Paths("travail de B"))["status"]?.ToString());
+        Assert.Empty(Call("t-b", "t-b", "release", new())["released"]!.AsArray());
+        Assert.Equal([held], Call("t-child", "t-a", "release", new())["released"]!.AsArray().Select(r => r!.ToString()));
+    }
+
     /// <summary>Claude Code's registry entry of a conversation: this test's own process, or its pid given since to another program.</summary>
     private void Registry(string session, bool alive = true)
     {
@@ -280,11 +313,33 @@ public sealed class CliTests : IDisposable
         Kept(held);
         Reservations.Release(box, "claude", held);
 
-        // Codex and Antigravity have no such registry: the duration stays the rule.
+        // Codex and Antigravity have no such registry: the duration stays the rule, until Codex archives the conversation.
         Registry("conv-b");
         string codex = Reservations.Reserve(box, "codex", [target], "refonte", session: "conv-a")["id"]!.ToString();
         Assert.Contains("deny", EditBy("claude", target));
         Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == codex);
+    }
+
+    /// <summary>The relay archives its finished Codex chats: one that forgot release() must not refuse its files to the next chat.</summary>
+    [Fact]
+    public void A_reservation_forgotten_by_an_archived_codex_conversation_ends_when_its_files_are_needed()
+    {
+        string repository = Committed(), target = Path.Join(repository, "Kept.cs"), db = Path.Join(iso.CodexHome, "state_5.sqlite");
+        var box = iso.Box();
+        string Reserve() => Reservations.Reserve(box, "codex", [target], "refonte", session: "chat-a")["id"]!.ToString();
+        string held = Reserve();
+        Sqlite.Run(db, CodexSchema + $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('chat-a',{Sqlite.Q(target)},{Sqlite.Q(repository)},0);");
+        Assert.Contains("deny", EditBy("codex", target));
+        Sqlite.Run(db, "UPDATE threads SET archived=1;");
+        Assert.DoesNotContain("deny", EditBy("codex", target));
+        Assert.Equal("conversation-ended", RelayBox.ReadJson(Path.Join(box.Root, "reservations", held + ".json"))?["released_by"]?.ToString());
+
+        // Work left uncommitted there: kept, and said.
+        held = Reserve();
+        File.WriteAllText(target, "work\n");
+        string refused = EditBy("codex", target);
+        Assert.Contains("deny", refused); Assert.Contains(held, refused);
+        Assert.Contains("conversation est fermée", JsonNode.Parse(refused)!["hookSpecificOutput"]!["permissionDecisionReason"]!.ToString());
     }
 
     [Fact]
@@ -294,9 +349,11 @@ public sealed class CliTests : IDisposable
         var box = iso.Box();
         Registry("conv-a");
         string held = Reservations.Reserve(box, "claude", [target], "refonte", session: "conv-a")["id"]!.ToString();
-        Registry("conv-a", alive: false);
         File.WriteAllText(target, "work\n");
         Native.Git(repository, "add", ".");
+        var open = Native.Run(["--staged"], cwd: repository, env: new Dictionary<string, string?> { ["NEXUS_RELAY_AGENT"] = "claude", ["CLAUDE_CODE_SESSION_ID"] = "other" });
+        Assert.Equal(1, open.Code); Assert.Contains($"release(id=\"{held}\")", open.Err);   // as the edit guard, it says what the id is for
+        Registry("conv-a", alive: false);
         // In a hook, Git names its own repository in these variables: followed, they would show another one, unchanged.
         string clean = Path.Join(iso.Root, "clean");
         Directory.CreateDirectory(clean);

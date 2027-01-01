@@ -643,7 +643,10 @@ public sealed class ProtocolTests : IDisposable
         using var old = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(running, "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
         try
         {
-            File.WriteAllText(Path.Join(iso.Relay, "sidecar-restart.pid"), old.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string marker = Path.Join(iso.Relay, "sidecar-restart.pid");
+            File.WriteAllText(marker, old.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // Written here at once, not by a process that had to start first: the files' clock runs up to 15 ms late on the processes'.
+            File.SetLastWriteTimeUtc(marker, old.StartTime.ToUniversalTime().AddSeconds(1));
             Assert.Equal(old.Id, RestartOwner.Find(iso.Relay, "sidecar", Engine("versions", "b"))?.Pid);
             foreach (string other in new[] { Engine("elsewhere", "versions", "b"), Engine("versions"), Engine("versions", "b", "c"), Path.Join(iso.Root, "versions", "b", "Other.exe") })
                 Assert.Throws<InvalidOperationException>(() => RestartOwner.Find(iso.Relay, "sidecar", other));

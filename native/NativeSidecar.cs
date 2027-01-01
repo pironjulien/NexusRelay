@@ -91,7 +91,24 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
     {
         string asks = AppAutomation.WakeText(messages.Where(m => !m.Info));
         string infos = string.Join(", ", messages.Where(m => m.Info).Select(m => $"read(id=\"{m.Id}\")"));
-        return asks + (infos.Length == 0 ? "" : RelayPaths.Tr($" For information (no reply): {infos}.", $" Pour info (sans réponse) : {infos}.")) + RelayPaths.Tr(" Server: nexus-relay.", " Serveur nexus-relay.");
+        return asks + (infos.Length == 0 ? "" : RelayPaths.Tr($" For information (no reply): {infos}.", $" Pour info (sans réponse) : {infos}.")) + Calls(messages);
+    }
+    /// <summary>The calls as Antigravity makes them (its docs: mcp.md, plugins.md). It names a plugin's server
+    /// "&lt;plugin&gt;_&lt;server&gt;", and one declared in its global mcp_config.json by its name alone: under the wrong name it looks
+    /// for the tools' schemas in a folder that is not there.</summary>
+    public static string Calls(IReadOnlyList<RelayMessage> messages)
+    {
+        string Call(string tool, JsonObject arguments) => $"call_mcp_tool(ServerName=\"{ServerName()}\", ToolName=\"{tool}\", Arguments={arguments.ToJsonString(RelayJsonContext.Relaxed.Options)})";
+        var calls = messages.Select(m => Call("read", new() { ["id"] = m.Id })).ToList();
+        foreach (var request in messages.Where(m => !m.Info && !m.IsAnswer))
+            calls.AddRange([Call("reply", new() { ["id"] = request.Id, ["text"] = "…", ["state"] = "done" }), Call("progress", new() { ["id"] = request.Id, ["note"] = "…" })]);
+        return RelayPaths.Tr(" Exact calls: ", " Appels exacts : ") + string.Join(" ; ", calls) + ".";
+    }
+    private static string ServerName()
+    {
+        string config = Path.Join(RelayPaths.GeminiHome(), "config");
+        static bool Declares(string folder) => (RelayBox.ReadJson(Path.Join(folder, "mcp_config.json"))?["mcpServers"] as JsonObject)?[Registration.Name] is JsonObject;
+        return Declares(config) && !Declares(Path.Join(config, "plugins", Registration.Name)) ? Registration.Name : $"{Registration.Name}_{Registration.Name}";
     }
     public static int Attempt(RelayBox box, RelayMessage message) => Math.Max(1, box.RingState(message.Id)?["attempt"]?.GetValue<int>() ?? 0);
     /// <summary>The conversation that refused this answer, while it is there: the answer waits for it, never handed to another.</summary>
@@ -284,7 +301,7 @@ public sealed class NativeSidecar(RelayBox box, NativeAgentApi api)
             {
                 conversation = exact;
                 if (AnswerReturn.AntigravityOwned(box, exact)) api.Send(exact, prompt, title);
-                else api.Send(exact, AnswerReturn.Text(asked) + RelayPaths.Tr(" Server: nexus-relay.", " Serveur nexus-relay."), "NexusRelay");
+                else api.Send(exact, AnswerReturn.Text(asked) + Calls(asked), "NexusRelay");
             }
             else try { conversation = Hand(topic, folder, asked, prompt, title, ref refusedBy); }
             catch (AntigravityRefusal e) when (folder is not null) // Nothing was created there: the general room takes the message.

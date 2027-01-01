@@ -460,6 +460,7 @@ public static partial class Registration
         current is TomlTable t && t.TryGetValue("url", out var url) && url as string == Url(port, "codex")
         && t.TryGetValue("bearer_token_env_var", out var variable) && variable as string == TokenVar;
 
+    private const string CodexDelay = "tool_timeout_sec";
     public static string? Codex(string home, int port, string backups)
     {
         string folder = CodexHome(home);
@@ -471,21 +472,23 @@ public static partial class Registration
         if (Table(data, "plugins") is { } plugins && plugins.Any(p => p.Key.Split('@')[0] == Name && p.Value is TomlTable t && Enabled(t, false))) return Plugin;
         object? current = Table(data, "mcp_servers") is { } servers && servers.TryGetValue(Name, out var c) ? c : null;
         if (!OursEntry(current)) return "kept (an entry of yours already exists)";
-        if (CodexEntryMatches(current, port)) return "already declared";
-        string lines = $"url = {JsonSerializer.Serialize(Url(port, "codex"), RelayJsonContext.Default.String)}\nbearer_token_env_var = {JsonSerializer.Serialize(TokenVar, RelayJsonContext.Default.String)}\n";
+        bool matches = CodexEntryMatches(current, port);
+        if (matches && ((TomlTable)current!).ContainsKey(CodexDelay)) return "already declared";
+        string lines = $"url = {JsonSerializer.Serialize(Url(port, "codex"), RelayJsonContext.Default.String)}\nbearer_token_env_var = {JsonSerializer.Serialize(TokenVar, RelayJsonContext.Default.String)}\n"
+            + (current is TomlTable its && its.ContainsKey(CodexDelay) ? "" : $"{CodexDelay} = {McpServer.ClientTimeoutSeconds}\n");
         string? updated;
         if (current is null)
         {
             updated = text.TrimEnd('\n', '\r') + (text.Trim().Length > 0 ? "\n\n" : "") + $"[mcp_servers.{Name}]\n" + lines;
             if (!CodexEntryMatches(Table(ReadToml(updated), "mcp_servers")?[Name], port)) return "failed: the edited config.toml would not read back";
         }
-        else if ((updated = UpdateCodexEntry(text, lines, port)) is null) return "kept (entry written in a form this installer does not edit)";
+        else if ((updated = UpdateCodexEntry(text, lines, port)) is null) return matches ? "already declared" : "kept (entry written in a form this installer does not edit)";
         Backup(config, backups);
         WriteAtomic(config, updated);
         return $"declared in {config}";
     }
 
-    /// <summary>The same config.toml with only our entry's address and token variable replaced; null when they cannot be without
+    /// <summary>The same config.toml with only our entry's address and token variable replaced, and the tool timeout added when it has none; null when they cannot be without
     /// changing anything else of the file.</summary>
     private static string? UpdateCodexEntry(string text, string lines, int port)
     {
@@ -501,6 +504,7 @@ public static partial class Registration
         var expected = ReadToml(text);
         var changed = Table(Table(expected, "mcp_servers"), Name)!;
         changed["url"] = Url(port, "codex"); changed["bearer_token_env_var"] = TokenVar;
+        if (!changed.ContainsKey(CodexDelay)) changed[CodexDelay] = (long)McpServer.ClientTimeoutSeconds;
         try { return SameToml(ReadToml(updated), expected) ? updated : null; }
         catch (InvalidDataException) { return null; }
     }

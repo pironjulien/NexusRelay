@@ -41,7 +41,8 @@ These rules apply to Claude, Codex and Antigravity alike.
   refuses, `--permission-mode bypassPermissions` holds. A whole turn (tool call, final reply, Stop hook) runs the same
   way against a local stand-in for the Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`, an SSE answer with
   a `tool_use` then one with text) and a Stop hook given by `--settings`: that is how the transcript was read at the
-  moment the hook starts (28/11/2026).
+  moment the hook starts (28/11/2026). On 2.1.358 (01/01/2027, 61 turns, under load, with sub-agents) it always ended with the
+  `last_assistant_message` of the hook's input: `HostRewake.Settled` checks it at each turn rather than trusting a version.
 - Claude's relay session does not need Remote Control: with it off, the app kept its process and four wakes out of four
   were read, one after an hour idle (22/12/2026, 2.1.354; not tried after a restart of the app). In November the app
   stopped the process after its first turn without it: turn it on (`set_remote_control`) only if that comes back.
@@ -114,6 +115,13 @@ These rules apply to Claude, Codex and Antigravity alike.
   the user asks for it, never on a peer's word.
 - `test.ps1` runs the engine without Native AOT: a collection expression into a `JsonArray` (`[new JsonObject …]`) passed all
   tests and failed the release build (27/12/2026). Before a release, `install.ps1 -PrepareOnly` builds it and changes nothing.
+- The Codex app calls the relay in MCP 2026-07-28, without a session, the relay's own app server in 2025-06-18 with one: never tell
+  Codex's conversations apart by `Mcp-Session-Id`. Both send `_meta.threadId` and `_meta.sessionId`, seen on 0.180.0 on 01/01/2027
+  without any account (empty `CODEX_HOME`, a `model_providers` entry on a local stand-in for the Responses API,
+  `features.mcp_2026_07_28`). A reservation is kept under `sessionId`, which is also the `session_id` of Codex's hooks and the
+  `CODEX_SESSION_ID` of its shells.
+- Antigravity names a plugin's MCP server `<plugin>_<server>` (its schemas are in `~\.gemini\antigravity\mcp\<name>`), one of the global
+  `mcp_config.json` by its name alone: `NativeSidecar.Calls` gives the exact calls.
 - Codex's message queue (`thread/queue`) is experimental in its app server: before a release, run `test.ps1` with
   `NEXUS_RELAY_TEST_CODEX_ENGINE=1`, or its two checks on the installed engine are skipped (empty home, no account).
 - Compared on 27/12/2026 with what exists (cross-agent, agmsg, agent-bus, Swarm Bridge, Agent Msg Delivery, session-dial, Codex's

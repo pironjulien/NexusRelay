@@ -204,7 +204,7 @@ one in service.
 | `inbox`, `read` | Unread messages; read one |
 | `track` | Where a message is: posted, rings, read, in progress, answered, late |
 | `close` | Close a topic (its conversations are archived) |
-| `reserve`, `release`, `reservations` | Reserve files before editing them (each Claude conversation holds its own), release them, list who holds what |
+| `reserve`, `release`, `reservations` | Reserve files before editing them (each Claude or Codex conversation holds its own), release them, list who holds what |
 | `search`, `summary` | Full-text search of the whole room history (SQLite FTS5 index, accent and case insensitive); summary of a topic |
 | `status` | Unread counts, last wakes, bell threads, Codex link (app server), Antigravity sidecar, quotas |
 | `selftest` | State of the Codex link, the Antigravity sidecar and Claude's relay session; with `to`, a real wake round trip |
@@ -306,7 +306,8 @@ request, and `send` says when the answer cannot come back by itself.
        "mcpServers": {
          "nexus-relay": {
            "url": "http://127.0.0.1:16181/mcp?agent=codex",
-           "bearer_token_env_var": "NEXUS_MCP_TOKEN"
+           "bearer_token_env_var": "NEXUS_MCP_TOKEN",
+           "tool_timeout_sec": 660
          }
        }
      }
@@ -435,9 +436,9 @@ end of the turn; 10-minute safety expiry if no completion event comes. While ano
 file, Claude receives a note naming it. Only an explicit exclusive `reserve()` (long multi-file work) refuses another
 holder's edit or commit. For Claude, a holder is a conversation: the edit hook notes which conversation calls `reserve()` or
 `release()`, and the project folder of a `send()` (Claude Code sends the call's id to the server), so two conversations never share or end each other's
-reservations. When the other conversation is over, the refusal gives the id to release. A Claude conversation with no process
+reservations. A Codex conversation holds its own too, shared with its sub-agents: Codex names it in every call. When the other conversation is over, the refusal gives the id to release. A Claude conversation with no process
 left no longer holds files that are all as in their repository's last commit: its reservation ends when somebody needs one of
-them (ignored files inside a reserved folder do not count). With uncommitted work there, the refusal stays and says that the conversation is closed.
+them (ignored files inside a reserved folder do not count). An archived Codex conversation is treated the same way. With uncommitted work there, the refusal stays and says that the conversation is closed.
 
 <details><summary><b>Hooks and commit guard</b></summary>
 
