@@ -56,6 +56,7 @@ public static partial class AppAutomation
             CodexEnded[turn] = $"Codex turn silent for {silent / 60:0} minutes: interrupted";
             foreach (var (item, owner) in CodexItems.ToArray()) if (owner == thread) CodexItems.TryRemove(item, out _);
             if (CodexTurns.TryRemove(turn, out _) && CodexTurns.IsEmpty) codexIdleSince = Reservations.Now();
+            CodexLastEnd[thread] = Reservations.Now();
             stopped++;
         }
         // A sub-agent whose end was never heard must not hold its parent's thread for good.
@@ -89,7 +90,17 @@ public static partial class AppAutomation
         finally { AppTransport.Locks["codex"].Release(); }
         return released;
     }
-    private static void ForgetCodex() { CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear(); CodexRunning.Clear(); CodexHeld.Clear(); }
+    private static void ForgetCodex() { CodexTurns.Clear(); CodexEnded.Clear(); CodexTurnMessages.Clear(); CodexHeard.Clear(); CodexItems.Clear(); CodexRunning.Clear(); CodexHeld.Clear(); CodexLastEnd.Clear(); }
+    /// <summary>When the last turn of each thread ended (wall clock, as a wake's "tried").</summary>
+    private static readonly ConcurrentDictionary<string, double> CodexLastEnd = new();
+    /// <summary>Whether a turn of this thread ended since then: a wake that waited for it has nothing left to wait for.</summary>
+    public static bool CodexTurnEndedSince(string thread, double at) => CodexLastEnd.TryGetValue(thread, out double ended) && ended >= at;
+    private static JsonObject StillWorking(string thread)
+    {
+        var wait = AppTransport.Result("deferred", "Topic chat is still working");
+        wait["busy_thread"] = thread;
+        return wait;
+    }
     /// <summary>The messages each turn was started for, until its end is known.</summary>
     private static readonly ConcurrentDictionary<string, (string Thread, string[] Messages)> CodexTurnMessages = new();
     private static double codexIdleSince = Reservations.Now();
@@ -128,6 +139,7 @@ public static partial class AppAutomation
                     ? $"Codex turn {parameters["turn"]!["status"]}" + (TurnError(parameters["turn"]!["error"]) is { Length: > 0 } why ? $": {why}" : "")
                     : null;
                 if (CodexTurns.TryRemove(turn, out _) && CodexTurns.IsEmpty) codexIdleSince = Reservations.Now();
+                if (parameters["threadId"]?.ToString() is { } over) CodexLastEnd[over] = Reservations.Now();
             };
             codexIdleSince = Reservations.Now();
             return codexServer = server;
@@ -270,7 +282,7 @@ public static partial class AppAutomation
     {
         string workspace = project ?? folder ?? CodexSpace.Configured()["path"]!.ToString(), slot = "codex" + ProjectFolder.Suffix(folder);
         string? existing = topic is null ? null : box.TopicState(topic, slot)?["conversation"]?.ToString();
-        if (existing is not null && CodexTurnRunning(existing)) return (null, AppTransport.Result("deferred", "Topic chat is still working"));
+        if (existing is not null && CodexTurnRunning(existing)) return (null, StillWorking(existing));
         AppChat? known = existing is null ? null : AppSessions.CodexChats().FirstOrDefault(c => c.Id == existing && !c.Archived);
         if (known is not null && CodexSpace.Owns(known, box) && RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) known = null; // Explicit execution-space migration: keep the verified old chat, start only in the chosen workspace.
         if (known is not null)
@@ -279,7 +291,7 @@ public static partial class AppAutomation
             // naming one of this mailbox's messages), never from the topic state alone.
             if (!CodexSpace.Owns(known, box)) CodexSpace.RegisterHistory(box);
             if (!CodexSpace.Owns(known, box) || RelayBox.PlainPath(known.Cwd) != RelayBox.PlainPath(workspace)) return (null, AppTransport.Result("failed", "Stored topic chat has no verified ownership in the configured execution space; nothing sent"));
-            if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return (null, AppTransport.Result("deferred", "Topic chat is still working"));
+            if (!AppSessions.CodexTurn(AppSessions.CodexJournal(known.Path) ?? known.Path).Finished) return (null, StillWorking(known.Id));
         }
         if (known is not null) return ResumeCodexThread(known.Id);
         var server = CodexServer();

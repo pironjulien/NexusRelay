@@ -61,7 +61,8 @@ public static class NativeHooks
             if (!release)
             {
                 var conflicts = Reservations.Blocking(agent, files, box, session);
-                foreach (var conflict in conflicts) Console.Error.WriteLine($"{RelayPaths.Tr($"NexusRelay: {conflict["file"]} reserved by {conflict["agent"]}", $"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]}")} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})");
+                foreach (var conflict in conflicts) Console.Error.WriteLine($"{RelayPaths.Tr($"NexusRelay: {conflict["file"]} reserved by {conflict["agent"]}", $"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]}")} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})"
+                    + (conflict["ended"]!.GetValue<bool>() ? " — " + Reservations.EndedHint(conflict["id"]?.ToString(), conflict["same_agent"]?.GetValue<bool>() == true) : ""));
                 if (conflicts.Count == 0) return 0;
                 // As the edit guard: the holder and a fixed cause, never the file or the reason (they may name private paths).
                 Journal.Note(Journal.Known(agent), CommitAction, conflicts[0]["agent"]?.ToString(), "refus", watch.Elapsed.TotalMilliseconds, "fichier réservé");

@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.8] - 2027-01-01
+
+### Fixed
+- A reservation forgotten by a closed Claude conversation refused the others its files until its duration ran out, up to 24 hours. It now
+  ends as soon as somebody needs one of them, when the conversation has no process left and every reserved file is as in the last
+  commit; files Git ignores inside a reserved folder do not count. With uncommitted work, a reserved path that Git ignores or that is
+  outside Git, or a wildcard path, it still refuses, and says that the conversation is closed and which id to release. Reservations
+  made before this update, those of a conversation Claude Code did not list as open at the time, and Codex's and Antigravity's keep
+  their duration.
+- A follow-up sent to Codex while the relay's own turn was running in its chat goes as soon as that turn ends. It could wait up to
+  five more minutes, as it still can after a turn the user runs in the Codex app.
+
 ## [1.25.7] - 2027-01-01
 
 ### Fixed
@@ -1690,7 +1702,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.8...HEAD
+[1.25.8]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...v1.25.8
 [1.25.7]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...v1.25.7
 [1.25.6]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...v1.25.6
 [1.25.4]: https://github.com/pironjulien/NexusRelay/compare/v1.25.3...v1.25.4

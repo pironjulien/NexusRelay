@@ -293,6 +293,78 @@ public static partial class Reservations
         $"held by another conversation of yours: leave these files to it; only if that conversation is over, release(id=\"{id}\")",
         $"tenue par une autre de tes conversations : laisse-lui ces fichiers ; seulement si cette conversation est finie, release(id=\"{id}\")");
 
+    /// <summary>What to do about a reservation whose conversation is closed but whose files hold work that is not committed.</summary>
+    public static string EndedHint(string? id, bool sameAgent)
+    {
+        string release = sameAgent ? $"release(id=\"{id}\")" : $"release(id=\"{id}\", force=true)";
+        return RelayPaths.Tr(
+            $"that conversation is closed, but the reserved files are not all as in the last commit (or that cannot be checked): look at that work first, then {release}{(sameAgent ? "" : " on the user's request")}",
+            $"cette conversation est fermée, mais les fichiers réservés ne sont pas tous identiques au dernier commit (ou c'est invérifiable) : regarde d'abord ce travail, puis {release}{(sameAgent ? "" : ", à la demande de l'utilisateur")}");
+    }
+
+    /// <summary>Whether the Claude conversation that made this explicit reservation has no process left. Only a conversation
+    /// seen in Claude Code's registry when it reserved can be missed there; Codex's and Antigravity's keep their duration.</summary>
+    private static bool Ended(JsonObject held)
+        => held["agent"]?.ToString() == "claude" && !IsAutomatic(held) && AppTransport.Truth(held["registered"])
+            && held["session"]?.ToString() is string session && ClaudeInbox.Open(session) == false;
+
+    /// <summary>What the checks of one conflict may take in all: the edit hooks are cut after 15 s, and the edit would pass.</summary>
+    private const double EndedCheckSeconds = 4;
+
+    /// <summary>Gives back the reservations a closed conversation forgot, when somebody needs their files and nothing of its work is
+    /// left uncommitted there. Not at SessionEnd: the Claude app stops an idle conversation's process and starts it again later.
+    /// Any doubt leaves the reservation as it is.</summary>
+    private static void ReleaseEnded(RelayBox box, IEnumerable<JsonObject> reservations)
+    {
+        var clock = Stopwatch.StartNew();
+        var changes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var held in reservations.Where(Ended))
+        {
+            try
+            {
+                if (!AsCommitted(held, clock, changes)) continue;
+                string file = Path.Join(Folder(box), $"{held["id"]}.json");
+                lock (SyncLock)
+                {
+                    using var _ = BetweenProcesses(box, Math.Max(0, EndedCheckSeconds - clock.Elapsed.TotalSeconds));
+                    // Extended, released or its conversation open again meanwhile: left alone.
+                    if (RelayBox.ReadJson(file) is not { } now || !JsonNode.DeepEquals(now, held) || !Ended(now)) continue;
+                    now["released"] = Iso(Now()); now["released_by"] = "conversation-ended";
+                    RelayBox.WriteState(file, now);
+                }
+            }
+            catch (Exception e) when (e is RelayError or IOException or UnauthorizedAccessException) { /* Not checked: the reservation stands. */ }
+        }
+    }
+
+    /// <summary>Whether every reserved path is in a Git repository and exactly as in its last commit: nothing modified, staged
+    /// nor untracked there, and not itself ignored. Ignored files inside a reserved folder do not count: nearly every repository has
+    /// some for good (builds, local settings). The whole state is read, then compared as Windows does: a Git path filter minds the case.</summary>
+    private static bool AsCommitted(JsonObject held, Stopwatch clock, Dictionary<string, string?> changes)
+    {
+        string? Ask(string directory, params string[] args)
+            => EndedCheckSeconds - clock.Elapsed.TotalSeconds is > 0 and var left ? Git(directory, (int)(left * 1000), ownRepository: true, args) : null;
+        var paths = (held["paths"] as JsonArray)?.Select(p => p?.ToString() ?? "").ToList() ?? [];
+        foreach (string path in paths)
+        {
+            if (path.Length == 0 || HasWildcard(path) || new FileInfo(path).LinkTarget is not null && !Directory.Exists(path)) return false;
+            string? folder = path; string inside = "";
+            while (folder is not null && !Directory.Exists(folder)) { inside = Path.Join(Path.GetFileName(folder), inside); folder = Path.GetDirectoryName(folder); }
+            if (folder is null || Ask(folder, "rev-parse", "--show-toplevel", "--show-prefix")?.Split('\n') is not [var top, var prefix, ..]) return false;
+            if (!changes.TryGetValue(top, out string? state))
+            {
+                // These two modes name a folder that holds only ignored files by itself, whatever pattern ignores them.
+                changes[top] = state = Ask(top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=normal", "--ignored=traditional", "--ignore-submodules=none");
+            }
+            if (state is null) return false;
+            string mine = @"R:\" + Path.Join(prefix, inside);
+            bool Left(string line) => line.Length < 4 || Overlap(mine, @"R:\" + line[3..])
+                && (!line.StartsWith("!!", StringComparison.Ordinal) || Segments(@"R:\" + line[3..]).Count <= Segments(mine).Count);
+            if (state.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(Left)) return false;
+        }
+        return paths.Count > 0;
+    }
+
     public static string Holder(JsonObject record, string agent)
     {
         var recAgent = record["agent"]?.GetValue<string>() ?? "";
@@ -363,6 +435,7 @@ public static partial class Reservations
         }
         var wanted = dedup.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Value).ToList();
         session = SessionKey(session);
+        ReleaseEnded(box, Conflicts(box, agent, wanted, exclusive, session).Select(c => c.Held).Distinct());
 
         lock (SyncLock)
         {
@@ -393,7 +466,8 @@ public static partial class Reservations
                 return RelayPaths.Tr(
                     $"{c.Mine} overlaps {c.Theirs}, reserved by {Holder(c.Held, agent)} ({rsn}) until {exp}",
                     $"{c.Mine} recouvre {c.Theirs}, réservé par {Holder(c.Held, agent)} ({rsn}) jusqu'à {exp}")
-                    + (c.Held["agent"]?.GetValue<string>() == agent ? " — " + SameAgentHint(c.Held["id"]?.GetValue<string>()) : "");
+                    + (Ended(c.Held) ? " — " + EndedHint(c.Held["id"]?.GetValue<string>(), c.Held["agent"]?.GetValue<string>() == agent)
+                        : c.Held["agent"]?.GetValue<string>() == agent ? " — " + SameAgentHint(c.Held["id"]?.GetValue<string>()) : "");
             });
             var sep = RelayPaths.Tr("; ", " ; ");
             throw new RelayError(RelayPaths.Tr("reservation refused: ", "réservation refusée : ") + string.Join(sep, lines));
@@ -434,6 +508,10 @@ public static partial class Reservations
         record["expires_at"] = expiresAt;
         if (ownerPid is not null)
             record["owner_pid"] = ownerPid.Value;
+        if (!automatic && agent == "claude" && session is not null && ClaudeInbox.Open(session) == true)
+            record["registered"] = true; // What lets its absence from the registry mean, later, that the conversation is closed.
+        else
+            record.Remove("registered");
 
         if (automatic)
         {
@@ -565,9 +643,17 @@ public static partial class Reservations
     public static bool IsAutomatic(JsonObject record)
         => (record["automatic"]?.GetValue<bool>() ?? false) && record["reason"]?.GetValue<string>() == AutoReason;
 
-    /// <summary>Another holder's explicit exclusive reservations covering these files: those refuse the edit or commit.</summary>
+    /// <summary>Another holder's explicit exclusive reservations covering these files: those refuse the edit or commit.
+    /// One that a closed conversation forgot is given back first (<see cref="ReleaseEnded"/>).</summary>
     public static List<JsonObject> Blocking(string agent, IReadOnlyList<string> files, RelayBox? box = null, string? session = null)
-        => Holding(agent, files, box, session, automatic: false);
+    {
+        box ??= new RelayBox();
+        var hits = Holding(agent, files, box, session, automatic: false);
+        var ended = hits.Where(h => h["ended"]!.GetValue<bool>()).Select(h => h["id"]!.ToString()).ToHashSet(StringComparer.Ordinal);
+        if (ended.Count == 0) return hits;
+        ReleaseEnded(box, Active(box).Where(r => ended.Contains(r["id"]?.ToString() ?? "")));
+        return Holding(agent, files, box, session, automatic: false);
+    }
 
     /// <summary>Another holder's automatic leases covering these files: an edit tool of theirs is running right now.
     /// Advisory only, never a refusal: every agent's edit tool compares the expected text before writing.</summary>
@@ -586,6 +672,7 @@ public static partial class Reservations
                 continue;
             var theirPaths = (r["paths"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").Where(s => s.Length > 0).ToList() ?? [];
             var hit = files.Where(f => theirPaths.Any(theirs => Overlap(theirs, Path.GetFullPath(f)))).ToList();
+            bool ended = hit.Count > 0 && Ended(r);
             foreach (var f in hit)
             {
                 list.Add(new JsonObject
@@ -596,13 +683,17 @@ public static partial class Reservations
                     ["reason"] = r["reason"]?.GetValue<string>() ?? "",
                     ["expires"] = r["expires"]?.GetValue<string>() ?? "",
                     ["file"] = f,
+                    ["ended"] = ended,
                 });
             }
         }
         return list;
     }
 
-    public static string? Git(string directory, params string[] args)
+    public static string? Git(string directory, params string[] args) => Git(directory, GitTimeoutMs, ownRepository: false, args);
+
+    /// <param name="ownRepository">The repository of <paramref name="directory"/>, not the one a commit hook names in its variables.</param>
+    private static string? Git(string directory, int timeoutMs, bool ownRepository, string[] args)
     {
         try
         {
@@ -614,6 +705,9 @@ public static partial class Reservations
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
             };
+            if (ownRepository)
+                foreach (string name in psi.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToList())
+                    psi.Environment.Remove(name);
             psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
             psi.ArgumentList.Add("--literal-pathspecs");
             psi.ArgumentList.Add("-c");
@@ -628,8 +722,8 @@ public static partial class Reservations
                 return null;
             // Both streams are drained while waiting: a warning per unreadable folder fills the pipe and git would wait for ever.
             var output = proc.StandardOutput.ReadToEndAsync(); var error = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(GitTimeoutMs)) { proc.Kill(entireProcessTree: true); return null; }
-            if (!Task.WaitAll([output, error], GitTimeoutMs) || proc.ExitCode != 0)
+            if (!proc.WaitForExit(timeoutMs)) { proc.Kill(entireProcessTree: true); return null; }
+            if (!Task.WaitAll([output, error], timeoutMs) || proc.ExitCode != 0)
                 return null;
             return output.Result;
         }

@@ -171,6 +171,46 @@ public sealed class CodexAppServerTests : IDisposable
         Assert.Equal(2, fake.Calls("turn/start").Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // Codex's journal says the end a little later
+    public void A_follow_up_goes_as_soon_as_the_turn_it_waited_for_has_ended(bool journalReady)
+    {
+        var box = iso.Box();
+        iso.Set("NEXUS_RELAY_HOST", "all");
+        string workspace = CodexSpace.Configured()["path"]!.ToString(), journal = Path.Join(iso.Root, "follow-up.jsonl");
+        Assert.Equal("started", AppAutomation.WakeCodex(box, [box.Post("claude", "codex", "First", "follow-up")])["status"]?.ToString());
+        void Journal(bool ended) => File.WriteAllText(journal, "{\"timestamp\":\"" + Reservations.Iso(Reservations.Now()) + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n" + (ended ? "{\"timestamp\":\"" + Reservations.Iso(Reservations.Now()) + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n" : ""));
+        Journal(ended: false);
+        Sqlite.Run(Path.Join(iso.CodexHome, "state_5.sqlite"), "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,archived INTEGER,source TEXT DEFAULT 'vscode'); CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);" +
+            $"INSERT INTO threads(id,rollout_path,cwd,archived) VALUES('thread-1',{Sqlite.Q(journal)},{Sqlite.Q(@"\\?\" + workspace)},0);");
+        using var runtime = new RelayRuntime(box);
+        Assert.True(runtime.Ring(box.Post("claude", "codex", "Follow-up", "follow-up")));
+        JsonObject? wake = null;
+        Assert.True(AppTransport.Wait(() => (wake = runtime.Step("codex")) is not null, 10));
+        Assert.Equal(("deferred", "Topic chat is still working"), (wake!["status"]?.ToString(), wake["reason"]?.ToString()));
+        // As after many tries; another topic's hold, of another cause, is not this turn's business.
+        var state = (JsonObject)box.State("wake-codex")!.DeepClone();
+        foreach (var (_, hold) in state["holds"]!.AsObject()) hold!["streak"] = 9;
+        state["holds"]!["elsewhere"] = new JsonObject { ["status"] = "failed", ["streak"] = 9, ["tried"] = Reservations.Now(), ["reason"] = "broken" };
+        box.SetState("wake-codex", state);
+        Assert.Null(runtime.Step("codex"));   // the turn still runs: the growing wait holds
+
+        void Ended(string thread, string turn) => fake.Send(new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = thread, ["turn"] = new JsonObject { ["id"] = turn, ["status"] = "completed" } } });
+        Ended("sub-agent", "turn-x"); Thread.Sleep(200);
+        Assert.Null(runtime.Step("codex"));
+        Journal(ended: journalReady);
+        Ended("thread-1", "turn-1");
+        Assert.True(AppTransport.Wait(() => AppAutomation.CodexTurnEndedSince("thread-1", 0), 5));
+        Thread.Sleep(50);   // a step running at that very moment would try once more at the next one
+        Assert.True(AppTransport.Wait(() => (wake = runtime.Step("codex")) is not null, 3), "the follow-up did not go at the end of the turn");
+        Assert.Equal(journalReady ? "started" : "deferred", wake!["status"]?.ToString());
+        Assert.Equal(9, wake["holds"]!["elsewhere"]!["streak"]!.GetValue<int>());
+        if (journalReady) return;
+        Assert.Equal(1, wake["streak"]!.GetValue<int>());   // 20 s, not five minutes
+        Assert.Null(runtime.Step("codex"));                 // and not at every step
+    }
+
     [Fact]
     public void A_refused_turn_is_uncertain_only_once_submitted_and_the_idle_server_stops()
     {

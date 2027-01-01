@@ -435,7 +435,9 @@ end of the turn; 10-minute safety expiry if no completion event comes. While ano
 file, Claude receives a note naming it. Only an explicit exclusive `reserve()` (long multi-file work) refuses another
 holder's edit or commit. For Claude, a holder is a conversation: the edit hook notes which conversation calls `reserve()` or
 `release()`, and the project folder of a `send()` (Claude Code sends the call's id to the server), so two conversations never share or end each other's
-reservations. When the other conversation is over, the refusal gives the id to release.
+reservations. When the other conversation is over, the refusal gives the id to release. A Claude conversation with no process
+left no longer holds files that are all as in their repository's last commit: its reservation ends when somebody needs one of
+them (ignored files inside a reserved folder do not count). With uncommitted work there, the refusal stays and says that the conversation is closed.
 
 <details><summary><b>Hooks and commit guard</b></summary>
 

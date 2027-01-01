@@ -61,6 +61,26 @@ public static class ClaudeInbox
     public static string? HostSession(string? conversation, string folder)
         => conversation is null ? null : Running("sessionId", conversation).Where(e => ProjectFolder.SameFolder(e["cwd"]?.ToString(), folder)).Select(e => e["hostSessionId"]?.ToString()).FirstOrDefault(ClaudeReopen.IsSessionId);
 
+    /// <summary>Whether a process of this conversation runs; null when the registry cannot say (absent, or an entry that is not
+    /// readable or names no conversation): never taken for an end.</summary>
+    public static bool? Open(string conversation)
+    {
+        try
+        {
+            if (!Directory.Exists(SessionsDirectory())) return null;
+            bool? open = false;
+            foreach (string file in Directory.EnumerateFiles(SessionsDirectory(), "*.json"))
+            {
+                if (RelayBox.ReadJson(file) is not { } entry || !int.TryParse(entry["pid"]?.ToString(), out _)) { if (File.Exists(file)) open = null; continue; }
+                if (!Alive(entry, out _)) continue;
+                if (Reservations.SessionKey(entry["sessionId"]?.ToString()) is not string id) open = null;
+                else if (id == conversation) return true;
+            }
+            return open;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>The entry's process still runs: the pid is alive and started when the entry says (procStart, a FILETIME).
     /// After a power cut the entry stays and Windows gives its pid to another program.</summary>
     internal static bool Alive(JsonObject entry, out int pid)

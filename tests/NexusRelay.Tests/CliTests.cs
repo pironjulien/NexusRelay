@@ -165,6 +165,149 @@ public sealed class CliTests : IDisposable
         Assert.Equal([left], Call("conv-b", "release", new() { ["id"] = left })["released"]!.AsArray().Select(r => r!.ToString()));
     }
 
+    /// <summary>Claude Code's registry entry of a conversation: this test's own process, or its pid given since to another program.</summary>
+    private void Registry(string session, bool alive = true)
+    {
+        string sessions = Path.Join(iso.Root, "claude-sessions");
+        iso.Set("NEXUS_RELAY_CLAUDE_SESSIONS", sessions);
+        Directory.CreateDirectory(sessions);
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        File.WriteAllText(Path.Join(sessions, session + ".json"), new JsonObject { ["pid"] = me.Id, ["sessionId"] = session, ["procStart"] = (me.StartTime.ToFileTimeUtc() - (alive ? 0 : 1)).ToString(System.Globalization.CultureInfo.InvariantCulture) }.ToJsonString());
+    }
+
+    private string Committed(string name = "Kept.cs")
+    {
+        string repository = Path.Join(iso.Root, "repo");
+        Directory.CreateDirectory(repository);
+        Native.Git(repository, "init", "-q");
+        File.WriteAllText(Path.Join(repository, ".gitignore"), "*.private\nlocal/*\n");
+        File.WriteAllText(Path.Join(repository, name), "committed\n");
+        Native.Git(repository, "add", ".");
+        Native.Git(repository, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c");
+        return repository;
+    }
+
+    private static string EditBy(string agent, string file) => Native.Run(["--edit-guard", agent], (agent == "antigravity"
+        ? new JsonObject { ["conversationId"] = "other", ["stepIdx"] = 1, ["toolCall"] = new JsonObject { ["args"] = new JsonObject { ["TargetFile"] = file } } }
+        : new JsonObject { ["session_id"] = "other", ["tool_use_id"] = "call", ["tool_name"] = "Edit", ["tool_input"] = new JsonObject { ["file_path"] = file } }).ToJsonString()).Out;
+
+    [Theory]
+    [InlineData("claude", false)]
+    [InlineData("claude", true)]
+    [InlineData("antigravity", false)]
+    public void A_reservation_forgotten_by_a_closed_claude_conversation_ends_when_its_files_are_needed(string other, bool powerCut)
+    {
+        string repository = Committed(), target = Path.Join(repository, "Kept.cs");
+        var box = iso.Box();
+        Registry("conv-a");
+        string held = Reservations.Reserve(box, "claude", [Path.Join(repository, "kept.cs"), Path.Join(repository, "new", "planned.cs")], "refonte", 600, session: "conv-a")["id"]!.ToString();
+        Assert.Contains("refonte", EditBy(other, target));   // open, even idle: it keeps its files
+        Assert.Throws<RelayError>(() => Reservations.Reserve(box, other, [target], "suite", session: "other"));
+
+        if (powerCut) Registry("conv-a", alive: false); else File.Delete(Path.Join(iso.Root, "claude-sessions", "conv-a.json"));
+        Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == held);   // nobody needed them: kept for a conversation that comes back
+        Assert.DoesNotContain("deny", EditBy(other, target));
+        Assert.DoesNotContain(Reservations.Active(box), r => r["id"]?.ToString() == held);
+        Assert.Equal("conversation-ended", RelayBox.ReadJson(Path.Join(box.Root, "reservations", held + ".json"))?["released_by"]?.ToString());
+
+        // A whole repository, with the ignored files nearly every one has: all is committed, it ends too.
+        Directory.CreateDirectory(Path.Join(repository, "local", "deep"));
+        File.WriteAllText(Path.Join(repository, "local", "deep", "settings.json"), "{}");
+        File.WriteAllText(Path.Join(repository, "Key.private"), "local\n");
+        Registry("conv-a");
+        Reservations.Reserve(box, "claude", [repository], "refonte", 600, session: "conv-a");
+        Registry("conv-a", alive: false);
+        Assert.Equal(other, Reservations.Reserve(box, other, [target], "suite", session: "other")["agent"]?.ToString());
+    }
+
+    [Theory]
+    [InlineData("modified")]
+    [InlineData("staged")]
+    [InlineData("deleted")]
+    [InlineData("untracked")]
+    [InlineData("ignored")]
+    [InlineData("ignored folder")]
+    [InlineData("in an ignored folder")]
+    [InlineData("folder with work")]
+    [InlineData("wildcard")]
+    [InlineData("outside Git")]
+    public void A_closed_conversation_with_work_left_or_unverifiable_keeps_its_reservation(string left)
+    {
+        string repository = Committed(), target = Path.Join(repository, "Kept.cs");
+        string other = Path.Join(repository, left switch { "untracked" => "New.cs", "ignored" => "Key.private", "ignored folder" => "local", "in an ignored folder" => @"local\deep\notes.txt", "folder with work" => "src", "wildcard" => "*.cs", "outside Git" => @"..\loose.txt", _ => "Kept.cs" });
+        var box = iso.Box();
+        Registry("conv-a");
+        // Typed in another case than on disk: Git's own path filter would find nothing there.
+        string held = Reservations.Reserve(box, "claude", [target.ToLowerInvariant(), other.ToLowerInvariant()], "refonte", 600, session: "conv-a")["id"]!.ToString();
+        Registry("conv-a", alive: false);
+        if (left == "deleted") File.Delete(target);
+        else if (left is "ignored folder" or "in an ignored folder" or "folder with work")
+        {
+            string inside = left == "folder with work" ? "src" : @"local\deep";
+            Directory.CreateDirectory(Path.Join(repository, inside));
+            File.WriteAllText(Path.Join(repository, inside, "notes.txt"), "work\n");
+        }
+        else if (left != "wildcard") File.WriteAllText(other, "work\n");
+        if (left == "staged") { Native.Git(repository, "add", "."); }
+
+        string refused = JsonNode.Parse(EditBy("claude", target))!["hookSpecificOutput"]!["permissionDecisionReason"]!.ToString();
+        Assert.Contains("conversation est fermée", refused); Assert.Contains($"release(id=\"{held}\")", refused);
+        Assert.Contains($"release(id=\"{held}\", force=true)", EditReason(EditBy("antigravity", target)));
+        Assert.Contains("conversation est fermée", Assert.Throws<RelayError>(() => Reservations.Reserve(box, "claude", [target], "suite", session: "other")).Message);
+        Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == held);
+        static string EditReason(string output) => JsonNode.Parse(output)!["reason"]!.ToString();
+    }
+
+    [Fact]
+    public void Nothing_proves_a_conversation_closed_when_the_registry_cannot_say()
+    {
+        string repository = Committed(), target = Path.Join(repository, "Kept.cs"), sessions = Path.Join(iso.Root, "claude-sessions");
+        var box = iso.Box();
+        void Kept(string id) { Assert.Contains(id, EditBy("claude", target)); Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == id); }
+        Registry("conv-b");
+        string unseen = Reservations.Reserve(box, "claude", [target], "jamais vue au registre", session: "conv-a")["id"]!.ToString();
+        Kept(unseen);
+        Reservations.Release(box, "claude", unseen);
+
+        Registry("conv-a");
+        string held = Reservations.Reserve(box, "claude", [target], "refonte", session: "conv-a")["id"]!.ToString();
+        File.Delete(Path.Join(sessions, "conv-a.json"));
+        File.WriteAllText(Path.Join(sessions, "1.json"), "{");
+        Kept(held);
+        File.WriteAllText(Path.Join(sessions, "1.json"), new JsonObject { ["pid"] = Environment.ProcessId }.ToJsonString());   // alive, conversation not said
+        Kept(held);
+        Directory.Delete(sessions, true);
+        Kept(held);
+        Reservations.Release(box, "claude", held);
+
+        // Codex and Antigravity have no such registry: the duration stays the rule.
+        Registry("conv-b");
+        string codex = Reservations.Reserve(box, "codex", [target], "refonte", session: "conv-a")["id"]!.ToString();
+        Assert.Contains("deny", EditBy("claude", target));
+        Assert.Contains(Reservations.Active(box), r => r["id"]?.ToString() == codex);
+    }
+
+    [Fact]
+    public void Commit_guard_says_when_the_holder_is_a_closed_conversation_and_checks_the_right_repository()
+    {
+        string repository = Committed(), target = Path.Join(repository, "Kept.cs");
+        var box = iso.Box();
+        Registry("conv-a");
+        string held = Reservations.Reserve(box, "claude", [target], "refonte", session: "conv-a")["id"]!.ToString();
+        Registry("conv-a", alive: false);
+        File.WriteAllText(target, "work\n");
+        Native.Git(repository, "add", ".");
+        // In a hook, Git names its own repository in these variables: followed, they would show another one, unchanged.
+        string clean = Path.Join(iso.Root, "clean");
+        Directory.CreateDirectory(clean);
+        Native.Git(clean, "init", "-q");
+        var refused = Native.Run(["--staged"], cwd: repository, env: new Dictionary<string, string?> { ["NEXUS_RELAY_AGENT"] = "claude", ["CLAUDE_CODE_SESSION_ID"] = "other" });
+        Assert.Equal(1, refused.Code);
+        Assert.Contains("conversation est fermée", refused.Err); Assert.Contains(held, refused.Err);
+        iso.Set("GIT_DIR", Path.Join(clean, ".git")); iso.Set("GIT_WORK_TREE", clean);
+        Assert.Contains("deny", EditBy("claude", target));
+    }
+
     [Fact]
     public void Reservations_without_a_known_conversation_are_never_mixed_up()
     {

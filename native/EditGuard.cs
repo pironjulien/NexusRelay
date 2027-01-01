@@ -110,6 +110,11 @@ public static partial class EditGuard
                     $"{h["file"]?.GetValue<string>()} réservé par {h["agent"]?.GetValue<string>()} ({Reason(h)}) jusqu'à {h["expires"]?.GetValue<string>()}")));
             static string Reason(JsonObject h) => h["same_agent"]?.GetValue<bool>() == true ? h["reason"]?.GetValue<string>() ?? "" : PeerText.Frame(h["reason"]?.GetValue<string>() ?? "");
             var firstHolder = hits[0]["agent"]?.GetValue<string>() ?? "";
+            if (hits[0]["ended"]!.GetValue<bool>())
+            {
+                string hint = Reservations.EndedHint(hits[0]["id"]?.GetValue<string>(), hits[0]["same_agent"]?.GetValue<bool>() == true);
+                return RelayPaths.Tr($"NexusRelay: {lines}. Do not edit it: {hint}", $"NexusRelay : {lines}. Ne pas le modifier : {hint}");
+            }
             if (hits[0]["same_agent"]?.GetValue<bool>() == true)
             {
                 string hint = Reservations.SameAgentHint(hits[0]["id"]?.GetValue<string>());

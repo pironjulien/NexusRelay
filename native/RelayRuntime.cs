@@ -387,6 +387,11 @@ public sealed class RelayRuntime : IDisposable
         }
         var previous = box.State($"wake-{agent}") ?? new();
         var holds = LiveHolds(previous["holds"] as JsonObject, now);
+        // A wake that only waited for the end of its chat's turn goes as soon as that turn has ended. The whole hold goes: should
+        // Codex's journal be late, the next try comes 20 s later. A turn the relay does not run keeps the growing wait.
+        if (agent == "codex")
+            foreach (string slot in holds.Where(h => h.Value?["busy_thread"]?.ToString() is string busy && AppAutomation.CodexTurnEndedSince(busy, h.Value["tried"]!.GetValue<double>())).Select(h => h.Key).ToList())
+                holds.Remove(slot);
         // An answer goes to the conversation that asked; the rest, one conversation per topic and folder; Antigravity's sidecar sorts its own.
         var groups = ready.GroupBy(m => m.OwedTo ?? ProjectFolder.Slot(m.Topic, agent == "antigravity" ? null : ProjectFolder.Place(box, m))
             + (m.ContextFolder is null ? "" : " | " + m.ContextFolder)
@@ -523,7 +528,7 @@ public sealed class RelayRuntime : IDisposable
         if (FailedWake(status))
             RememberFailure(box, new JsonObject { ["kind"] = "wake", ["agent"] = agent, ["topic"] = topic, ["status"] = status, ["reason"] = result["reason"]?.DeepClone(), ["via"] = result["via"]?.DeepClone(), ["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()) });
         int failed = status is "deferred" or "failed" or "refused" ? (holds[slot]?["streak"]?.GetValue<int>() ?? 0) + 1 : 0;
-        holds[slot] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone(), ["retry_s"] = result["retry_s"]?.DeepClone() };
+        holds[slot] = new JsonObject { ["status"] = status, ["streak"] = failed, ["tried"] = now, ["reason"] = result["reason"]?.DeepClone(), ["retry_s"] = result["retry_s"]?.DeepClone(), ["busy_thread"] = result["busy_thread"]?.DeepClone() };
         if ((messages[0].OwedTo ?? (agent == "antigravity" ? null : messages[0].ReturnsTo(box))) is string asker && status is "started" or "handed" or "uncertain") AnswerReturn.Count(box, agent, asker, now);
         result["at"] = RelayBox.NowIso(); result["tried"] = now; result["topic"] = topic; result["holds"] = holds.DeepClone(); result["streak"] = failed;
         result["messages"] = new JsonArray(messages.Select(m => JsonValue.Create(m.Id)).ToArray()); box.SetState($"wake-{agent}", result);
