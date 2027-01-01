@@ -251,6 +251,73 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, legacy.Code);
     }
 
+    /// <summary>The commit guard under a parent that is gone, as npm started from Git Bash leaves it: cmd starts a second cmd and
+    /// ends; only then does the second one run the engine.</summary>
+    private Ran StagedWithoutParent(string repository, Dictionary<string, string?> session)
+    {
+        string run = Path.Join(iso.Root, "orphan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(run);
+        File.WriteAllText(Path.Join(run, "first.cmd"), "@start \"\" /b cmd /d /c \"%RUN%\\second.cmd\" >nul 2>nul <nul\r\n");
+        File.WriteAllText(Path.Join(run, "second.cmd"), "@echo off\r\n:wait\r\nif not exist \"%RUN%\\go\" (ping -n 2 127.0.0.1 >nul & goto wait)\r\n"
+            + "\"%ENGINE%\" --staged >\"%RUN%\\out\" 2>\"%RUN%\\err\"\r\n>\"%RUN%\\code.part\" echo %errorlevel%\r\nmove /y \"%RUN%\\code.part\" \"%RUN%\\code\" >nul\r\n");
+        var env = new Dictionary<string, string?>(session) { ["NEXUS_RELAY_AGENT"] = null, ["RUN"] = run, ["ENGINE"] = Native.Exe };
+        // Kept open until the end: Windows gives its pid to no other process meanwhile.
+        using var parent = System.Diagnostics.Process.Start(Native.Start("cmd", ["/d", "/c", Path.Join(run, "first.cmd")], repository, env))!;
+        Assert.True(parent.WaitForExit(20_000), "the parent did not end");
+        File.WriteAllText(Path.Join(run, "go"), "");
+        Wait.Until(() => File.Exists(Path.Join(run, "code")), 30, "the orphan commit guard");
+        return new(int.Parse(File.ReadAllText(Path.Join(run, "code")), System.Globalization.CultureInfo.InvariantCulture), File.ReadAllText(Path.Join(run, "out")), File.ReadAllText(Path.Join(run, "err")));
+    }
+
+    [Theory]
+    [InlineData("claude", "CLAUDE_CODE_SESSION_ID", "codex", "CODEX_THREAD_ID")]
+    [InlineData("codex", "CODEX_THREAD_ID", "antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
+    [InlineData("codex", "CODEX_SESSION_ID", "claude", "CLAUDE_CODE_SESSION_ID")]
+    [InlineData("antigravity", "ANTIGRAVITY_CONVERSATION_ID", "claude", "CLAUDE_CODE_SESSION_ID")]
+    public void Commit_guard_recognizes_the_session_when_the_parent_chain_is_cut(string agent, string variable, string otherAgent, string otherVariable)
+    {
+        // 2026-12-31: npm started from Git Bash left a parent that is gone; the guard took Claude for the user and refused its own files.
+        string repository = Path.Join(iso.Root, "repo");
+        Directory.CreateDirectory(repository);
+        Native.Git(repository, "init", "-q");
+        string target = Path.Join(repository, "a.py");
+        File.WriteAllText(target, "change = 1\n");
+        Native.Git(repository, "add", "a.py");
+        Reservations.Reserve(iso.Box(), agent, [target], "my work", session: "chat-a");
+        void Refused(Dictionary<string, string?> session, string journaled)
+        {
+            string file = Path.Join(iso.Root, "journal", "relay", journaled, $"{DateTime.UtcNow:yyyy-MM}.jsonl");
+            int before = File.Exists(file) ? File.ReadAllLines(file).Length : 0;
+            var ran = StagedWithoutParent(repository, session);
+            Assert.Equal(1, ran.Code);
+            Assert.Contains("a.py", ran.Err);
+            string line = Assert.Single(File.ReadAllLines(file).Skip(before));
+            var row = JsonNode.Parse(line)!;
+            // As for a refused edit, `app` names a peer: null for another conversation of the same AI.
+            Assert.Equal(("commit_guard", "refus", journaled == agent ? null : agent, "fichier réservé", journaled), (row["action"]!.ToString(), row["issue"]!.ToString(), row["app"]?.ToString(), row["erreur"]!.ToString(), row["agent"]!.ToString()));
+            Assert.DoesNotContain("a.py", line); Assert.DoesNotContain("my work", line);
+        }
+
+        var same = StagedWithoutParent(repository, new() { [variable] = "chat-a" });
+        Assert.True(same.Code == 0, same.Err);
+        Refused(new() { [variable] = "chat-b" }, agent);
+        Refused(new() { [otherVariable] = "chat-a" }, otherAgent);
+        // Two AIs' ids do not say which one commits, and CLAUDECODE alone names no conversation: nobody's files pass.
+        Refused(new() { [variable] = "chat-a", [otherVariable] = "chat-c" }, "unknown");
+        Refused(new() { ["CLAUDECODE"] = "1" }, "unknown");
+    }
+
+    [Fact]
+    public void Commit_guard_failure_refuses_the_commit_and_is_journaled()
+    {
+        string plain = Path.Join(iso.Root, "no-repository");
+        Directory.CreateDirectory(plain);
+        var ran = Native.Run(["--staged"], cwd: plain, env: new Dictionary<string, string?> { ["GIT_CEILING_DIRECTORIES"] = iso.Root });
+        Assert.Equal(1, ran.Code);
+        var row = JsonNode.Parse(Assert.Single(File.ReadAllLines(Path.Join(iso.Root, "journal", "relay", "claude", $"{DateTime.UtcNow:yyyy-MM}.jsonl"))))!;
+        Assert.Equal(("commit_guard", "✗", "IOException"), (row["action"]!.ToString(), row["issue"]!.ToString(), row["erreur"]!.ToString()));
+    }
+
     [Fact]
     public void Commit_guard_defaults_to_the_repositories_under_the_system_drive_Nexus_folder()
     {

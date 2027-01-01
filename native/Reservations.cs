@@ -712,11 +712,14 @@ public static partial class Reservations
         }
     }
 
+    /// <summary>The variables each AI gives its shells for the conversation's id, the first one set wins.</summary>
+    private static readonly (string Agent, string[] Names)[] SessionVariables =
+        [("claude", ["CLAUDE_CODE_SESSION_ID"]), ("codex", Lists.CodexThreadVariables), ("antigravity", ["ANTIGRAVITY_CONVERSATION_ID"])];
+
     public static string? SessionFromEnv(string agent)
     {
-        string? specific = agent switch { "claude" => "CLAUDE_CODE_SESSION_ID", "codex" => "CODEX_THREAD_ID", "antigravity" => "ANTIGRAVITY_CONVERSATION_ID", _ => null };
-        var names = new[] { "NEXUS_RELAY_SESSION", agent == "codex" ? "CODEX_SESSION_ID" : null, specific };
-        return names.Where(n => n is not null).Select(n => Environment.GetEnvironmentVariable(n!)).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+        string[] names = ["NEXUS_RELAY_SESSION", .. SessionVariables.FirstOrDefault(v => v.Agent == agent).Names ?? []];
+        return names.Select(Environment.GetEnvironmentVariable).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
     }
 
     #region WhoAmI (Parent process tree inspection)
@@ -799,7 +802,16 @@ public static partial class Reservations
             if (exe.StartsWith("antigravity", StringComparison.Ordinal))
                 return "antigravity";
         }
-        return RelayPaths.NormalizeParty("user");
+        return FromSessionVariables() ?? RelayPaths.NormalizeParty("user");
+    }
+
+    /// <summary>The AI whose conversation id this process inherited, for a parent chain cut before its app (npm started from Git
+    /// Bash leaves a parent that is gone). Only an id counts: an agent without a conversation passes for all of its own. The ids
+    /// of two AIs (one started from the other's shell) do not say which one acts: nobody, so every reservation holds.</summary>
+    private static string? FromSessionVariables()
+    {
+        var found = SessionVariables.Where(v => v.Names.Any(n => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(n)))).Select(v => v.Agent).ToList();
+        return found.Count == 1 ? found[0] : null;
     }
 
     public static int? AncestorPid(string executable)

@@ -43,11 +43,15 @@ public static class NativeHooks
         if (process.ExitCode != 0) throw new IOException("git command failed: " + error.Result);
         return output.Result;
     }
+    private const string CommitAction = "commit_guard";
+
     public static int Commit(string[] args)
     {
+        var watch = Stopwatch.StartNew();
+        string agent = "user";
         try
         {
-            string agent = Reservations.WhoAmI();
+            agent = Reservations.WhoAmI();
             string? session = Reservations.SessionFromEnv(agent);
             string root = Git("rev-parse", "--show-toplevel").Trim();
             var box = new RelayBox();
@@ -58,12 +62,15 @@ public static class NativeHooks
             {
                 var conflicts = Reservations.Blocking(agent, files, box, session);
                 foreach (var conflict in conflicts) Console.Error.WriteLine($"{RelayPaths.Tr($"NexusRelay: {conflict["file"]} reserved by {conflict["agent"]}", $"NexusRelay : {conflict["file"]} réservé par {conflict["agent"]}")} ({(conflict["same_agent"]?.GetValue<bool>() == true ? conflict["reason"]?.ToString() : PeerText.Frame(conflict["reason"]?.ToString() ?? ""))}, {conflict["id"]})");
-                return conflicts.Count > 0 ? 1 : 0;
+                if (conflicts.Count == 0) return 0;
+                // As the edit guard: the holder and a fixed cause, never the file or the reason (they may name private paths).
+                Journal.Note(Journal.Known(agent), CommitAction, conflicts[0]["agent"]?.ToString(), "refus", watch.Elapsed.TotalMilliseconds, "fichier réservé");
+                return 1;
             }
             Reservations.ReleaseCommitted(agent, files, session, box);
             return 0;
         }
         catch (Exception e) // Boundary: the guard reports and fails closed (except after a commit), never crashes git.
-        { Console.Error.WriteLine($"NexusRelay commit guard: {e.Message}"); return args.Contains("--release-committed", StringComparer.Ordinal) ? 0 : 1; }
+        { Console.Error.WriteLine($"NexusRelay commit guard: {e.Message}"); Journal.Note(Journal.Known(agent), CommitAction, null, "✗", watch.Elapsed.TotalMilliseconds, e.GetType().Name); return args.Contains("--release-committed", StringComparer.Ordinal) ? 0 : 1; }
     }
 }

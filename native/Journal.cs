@@ -9,7 +9,8 @@ namespace NexusRelay;
 /// <summary>
 /// Common journal of the Nexus tools (NexusShared/journal/FORMAT.md, v1), product "relay": one line per action (send,
 /// reply, read, wait_reply, cancel, close, wake, livraison, tour, expiration; edit_guard for a refused edit, a lease
-/// that could not be written or a failed edit hook; await_replies and notice for a failed Claude hook) in
+/// that could not be written or a failed edit hook; commit_guard for a refused commit or a failed guard; await_replies and
+/// notice for a failed Claude hook) in
 /// %USERPROFILE%\.nexus\journal\relay\&lt;agent&gt;\&lt;YYYY-MM&gt;.jsonl.
 /// `agent`: the AI that acts (for a wake, a delivery or a stopped turn: the one that sent the request); `app`: the
 /// targeted peer; `appel`: the message id, only when it has the shape of an id. NEVER the text of a message: `erreur`
@@ -85,13 +86,18 @@ public static partial class Journal
         return CleanError(reason);
     }
 
+    /// <summary>The journal's name for a committer: its AI, else "unknown" (FORMAT.md), so that a refusal always leaves a line.</summary>
+    public static string Known(string agent) => RelayPaths.Agents.Contains(agent) ? agent : Unknown;
+
+    private const string Unknown = "unknown";
+
     public static void Note(string agent, string action, string? app, string issue, double? ms = null, string? erreur = null,
         string? appel = null, string? technique = null, bool premierPlan = false)
     {
         if (Environment.GetEnvironmentVariable("NEXUS_JOURNAL") is "0" or "off" or "false" or "no") return;
         try
         {
-            if (!RelayPaths.Agents.Contains(agent)) return;
+            if (agent != Unknown && !RelayPaths.Agents.Contains(agent)) return;
             var now = DateTimeOffset.UtcNow;
             var row = new JsonObject
             {

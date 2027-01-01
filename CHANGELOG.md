@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.7] - 2027-01-01
+
+### Fixed
+- The commit guard refused an AI's own reserved files when the commit went through npm started from Git Bash, which cuts the chain of
+  parent processes the guard follows. It then recognizes the AI by the conversation id it inherited. Another conversation's or another
+  AI's files are still refused, and so is every reserved file when the ids of two AIs are present.
+- A refused commit, or a commit guard that fails, now writes a line in the common journal, as a refused edit already did.
+
 ## [1.25.6] - 2026-12-30
 
 ### Fixed
@@ -1682,7 +1690,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...HEAD
+[1.25.7]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...v1.25.7
 [1.25.6]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...v1.25.6
 [1.25.4]: https://github.com/pironjulien/NexusRelay/compare/v1.25.3...v1.25.4
 [1.25.3]: https://github.com/pironjulien/NexusRelay/compare/v1.25.2...v1.25.3
