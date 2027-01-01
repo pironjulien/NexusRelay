@@ -612,10 +612,23 @@ public sealed class ProtocolTests : IDisposable
         Mark(self.Id, self.StartTime.ToUniversalTime().AddMinutes(-1));
         Assert.Null(RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
         // A process of Windows, which cannot be read: only a marker older than the PC's last start proves its owner gone.
-        Mark(4, DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64).AddHours(-1));
+        Mark(4, InstallNative.Started.AddHours(-1));
         Assert.Null(RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
         Mark(4, DateTime.UtcNow);
         Assert.Throws<InvalidOperationException>(() => RestartOwner.Find(iso.Relay, "sidecar", Native.Exe));
+    }
+
+    [Fact]
+    public void A_relay_started_before_the_PC_slept_is_still_asked_to_restart()
+    {
+        // 01/01/2027: started 31/12 at 21:29, the PC slept 11 h, and two updates left it on its old version without a word.
+        // Every process is younger than Windows' start, whatever the PC slept since.
+        var oldest = DateTime.MaxValue;
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+            using (process)
+                try { if (process.StartTime.ToUniversalTime() is var birth && birth < oldest) oldest = birth; }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { /* A process of Windows, or one that has just ended. */ }
+        Assert.True(InstallNative.Started <= oldest.AddSeconds(5), $"Windows started {InstallNative.Started:o}, a process {oldest:o}");
     }
 
     [Fact]

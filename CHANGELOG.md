@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.9] - 2027-01-01
+
+### Fixed
+- An update asks a relay started before the PC slept to restart, like any other. It was taken for a leftover of an earlier start of Windows
+  and went on in its old version, without a word. An update now says so when the relay at work cannot be identified.
+
 ## [1.25.8] - 2027-01-01
 
 ### Fixed
@@ -1702,7 +1708,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.8...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.9...HEAD
+[1.25.9]: https://github.com/pironjulien/NexusRelay/compare/v1.25.8...v1.25.9
 [1.25.8]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...v1.25.8
 [1.25.7]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...v1.25.7
 [1.25.6]: https://github.com/pironjulien/NexusRelay/compare/v1.25.4...v1.25.6

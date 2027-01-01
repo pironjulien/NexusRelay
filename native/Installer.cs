@@ -140,6 +140,8 @@ public sealed class Installer
         {
             daemonOwner = RestartOwner.Find(mailbox, "daemon", previousExe, previousSpec?["port"]?.GetValue<int>() ?? options.Port);
             sidecarOwner = RestartOwner.Find(mailbox, "sidecar", previousSidecarExe);
+            if (daemonOwner is null && InstallNative.PortOpen(previousSpec?["port"]?.GetValue<int>() ?? options.Port))
+                Warn(Tr("The relay at work could not be identified: it is not asked to restart and keeps its version until it ends.", "Le relais en marche n'a pas pu être identifié : aucune relance ne lui est demandée, il garde sa version jusqu'à son arrêt."));
         }
 
         if (options.Mirror && !options.PrepareOnly && !options.PromoteOnly) MirrorApp();

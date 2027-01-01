@@ -139,6 +139,12 @@ public static partial class InstallNative
     private const int ErrorInvalidParameter = 87;
     private const uint StillActive = 259;
 
+    /// <summary>When Windows started, the PC's sleep included: Environment.TickCount64 no longer counts it since .NET 11.</summary>
+    public static DateTime Started => DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64());
+
+    [LibraryImport("kernel32.dll")]
+    private static partial ulong GetTickCount64();
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
 
@@ -638,7 +644,7 @@ public static class RestartOwner
         // The marker is written by its own process. Older than the process that has its number now, or than the PC's last
         // start, it names one that has ended (a closed sidecar after a restart): Windows gave the number to another program.
         var written = File.GetLastWriteTimeUtc(marker);
-        if (process.Exited || written < process.Birth || written < DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64)) return null;
+        if (process.Exited || written < process.Birth || written < InstallNative.Started) return null;
         if (process.Birth is not { } birth || process.Image is null) throw new InvalidOperationException($"Relay {name}: process {knownPid} cannot be read; no restart requested.");
         // A retired Python runtime is not an engine this installer can identify: nothing is asked of it.
         if (Path.GetFileName(expectedExecutable).StartsWith("python", StringComparison.OrdinalIgnoreCase)) return null;
