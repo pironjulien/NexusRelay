@@ -256,7 +256,6 @@ public sealed class Installer
         string fingerprint = $"sha256:{InstallFiles.Sha256(RelayPaths.CodeFile(nativeExe)).ToLowerInvariant()} ";
         bool forced = specChanged || ReadText(daemonRequest).StartsWith("force", StringComparison.Ordinal);
         RestartOwner.Request(daemonRequest, daemonOwner, forced ? "force" : "code", fingerprint);
-        RestartOwner.Request(Path.Join(mailbox, "sidecar-restart.request"), sidecarOwner, specChanged ? "force" : "code", fingerprint);
         host.Step("restart");
 
         // Without the shared Nexus supervisor: logon task "NexusRelay" running the relay's small supervisor
@@ -275,6 +274,8 @@ public sealed class Installer
         host.Step("task");
 
         string agyResult = Antigravity(settings, french, nativeExe, token, packTargets);
+        // Now that sidecar.json names the new engine: Antigravity starts the sidecar again at once.
+        RestartOwner.Request(Path.Join(mailbox, "sidecar-restart.request"), sidecarOwner, specChanged ? "force" : "code", fingerprint);
         host.Step("antigravity");
 
         // --- Edit hook of Codex and Antigravity (the engine by its stable path): refuses a file reserved by another

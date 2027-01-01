@@ -630,6 +630,17 @@ public static class RestartOwner
         catch (IOException) { return Path.GetFullPath(path); }
     }
 
+    /// <summary>The installed engine, or an earlier one of the same installation (versions\&lt;key&gt;\NexusRelay.exe): a relay that
+    /// missed a restart may be several updates behind.</summary>
+    private static bool Installed(string image, string expected)
+    {
+        if (string.Equals(image, expected, StringComparison.OrdinalIgnoreCase)) return true;
+        string? versions = Path.GetDirectoryName(Path.GetDirectoryName(expected));
+        return string.Equals(Path.GetFileName(versions), "versions", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetDirectoryName(Path.GetDirectoryName(image)), versions, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(image), Path.GetFileName(expected), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static Owner? Find(string mailbox, string name, string? expectedExecutable, int port = 0)
     {
         if (string.IsNullOrEmpty(expectedExecutable)) return null;
@@ -641,14 +652,15 @@ public static class RestartOwner
             return null;
         }
         var process = InstallNative.Read(knownPid);
-        // The marker is written by its own process. Older than the process that has its number now, or than the PC's last
-        // start, it names one that has ended (a closed sidecar after a restart): Windows gave the number to another program.
+        // The marker is written by its own process. Older than the process that has its number now (than the PC's last start,
+        // when that process cannot be read), it names one that has ended (a closed sidecar after a restart): Windows gave the
+        // number to another program.
         var written = File.GetLastWriteTimeUtc(marker);
-        if (process.Exited || written < process.Birth || written < InstallNative.Started) return null;
+        if (process.Exited || written < (process.Birth ?? InstallNative.Started)) return null;
         if (process.Birth is not { } birth || process.Image is null) throw new InvalidOperationException($"Relay {name}: process {knownPid} cannot be read; no restart requested.");
         // A retired Python runtime is not an engine this installer can identify: nothing is asked of it.
         if (Path.GetFileName(expectedExecutable).StartsWith("python", StringComparison.OrdinalIgnoreCase)) return null;
-        if (!string.Equals(Physical(process.Image), Physical(expectedExecutable), StringComparison.OrdinalIgnoreCase))
+        if (!Installed(Physical(process.Image), Physical(expectedExecutable)))
             throw new InvalidOperationException($"Relay {name}: executable identity does not match the installed runtime; no restart requested.");
         if (port > 0)
         {

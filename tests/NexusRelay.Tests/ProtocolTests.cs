@@ -632,6 +632,39 @@ public sealed class ProtocolTests : IDisposable
     }
 
     [Fact]
+    public void A_relay_several_updates_behind_is_asked_to_restart_and_does_not_stop_the_update()
+    {
+        // 01/01/2027: 1.25.6 at work, 1.25.8 installed: 1.25.9 was refused.
+        Directory.CreateDirectory(iso.Relay);
+        string Engine(params string[] folder) => Path.Join([iso.Root, .. folder, "NexusRelay.exe"]);
+        string running = Engine("versions", "a");
+        Directory.CreateDirectory(Path.GetDirectoryName(running)!);
+        File.Copy(Path.Join(Environment.SystemDirectory, "ping.exe"), running);
+        using var old = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(running, "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            File.WriteAllText(Path.Join(iso.Relay, "sidecar-restart.pid"), old.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(old.Id, RestartOwner.Find(iso.Relay, "sidecar", Engine("versions", "b"))?.Pid);
+            foreach (string other in new[] { Engine("elsewhere", "versions", "b"), Engine("versions"), Engine("versions", "b", "c"), Path.Join(iso.Root, "versions", "b", "Other.exe") })
+                Assert.Throws<InvalidOperationException>(() => RestartOwner.Find(iso.Relay, "sidecar", other));
+        }
+        finally { old.Kill(); old.WaitForExit(); }
+    }
+
+    [Fact]
+    public void A_second_daemon_refused_by_the_port_leaves_the_marker_of_the_one_at_work()
+    {
+        using var daemon = new Daemon();
+        var start = Native.Start(Native.Exe, ["--http", daemon.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--protocol-fixture"],
+            env: new Dictionary<string, string?> { ["NEXUS_RELAY_HOST"] = "claude", ["NEXUS_MCP_TOKEN"] = Daemon.Token });
+        using var second = System.Diagnostics.Process.Start(start)!;
+        second.StandardInput.Close();
+        Assert.True(second.WaitForExit(15_000));
+        Assert.NotEqual(0, second.ExitCode);
+        Assert.Equal(daemon.Process.Id, RestartOwner.Find(iso.Relay, "daemon", Native.Exe, daemon.Port)?.Pid);
+    }
+
+    [Fact]
     public void Targeted_installer_restart_preserves_another_instance_on_another_port()
     {
         // The installer asks only the process named by the ownership marker, running the installed engine and owning

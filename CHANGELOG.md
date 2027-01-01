@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.10] - 2027-01-01
+
+### Fixed
+- A relay that missed a restart no longer stops the next update: 1.25.9 refused to install over a relay left two versions behind, as the fault
+  it fixes leaves them. Any earlier version of the same installation is now asked to restart.
+- A relay at work is still found by an update after a second one was started by mistake, or after Windows corrected the PC's clock.
+- Antigravity's side of the relay is asked to restart once its new version is in place: asked before, it could come back in the old one.
+
 ## [1.25.9] - 2027-01-01
 
 ### Fixed
@@ -1708,7 +1716,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - English tool descriptions with titles and MCP annotations; `reply` accepts `done`/`refused`/`failed` and
   `agree`/`disagree`.
 
-[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.9...HEAD
+[Unreleased]: https://github.com/pironjulien/NexusRelay/compare/v1.25.10...HEAD
+[1.25.10]: https://github.com/pironjulien/NexusRelay/compare/v1.25.9...v1.25.10
 [1.25.9]: https://github.com/pironjulien/NexusRelay/compare/v1.25.8...v1.25.9
 [1.25.8]: https://github.com/pironjulien/NexusRelay/compare/v1.25.7...v1.25.8
 [1.25.7]: https://github.com/pironjulien/NexusRelay/compare/v1.25.6...v1.25.7

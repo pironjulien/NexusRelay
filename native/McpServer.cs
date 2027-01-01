@@ -2087,9 +2087,10 @@ public sealed partial class McpServer
                 catch (OperationCanceledException) { return; }
             }
         }, CancellationToken.None); // the loop itself stops on shutdown
-        RelayPaths.MarkRestartable("daemon");
         using var listener = new TcpListener(IPAddress.Loopback, port);
         listener.Start();
+        // Once the port is its own: a second daemon, refused here, must not take the marker of the one at work.
+        RelayPaths.MarkRestartable("daemon");
         try
         {
             using var reg = cancellationToken.Register(() => { try { listener.Stop(); } catch (SocketException) { /* Already stopped. */ } });
